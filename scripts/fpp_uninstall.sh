@@ -42,6 +42,18 @@ if [ "${FPP_PLUGIN_REINSTALL:-0}" != "1" ]; then
               /etc/apt/sources.list.d/fpp-remote-buttons-tailscale.list \
               /etc/apt/preferences.d/fpp-remote-buttons-tailscale
     fi
+    # The sample clips install copied into the music folder: only those still exactly as copied.
+    MUSIC="${MEDIADIR}/music/RemoteButtons"
+    RECORD="${MEDIADIR}/plugindata/${REPO}/sample-audio.cksum"
+    if [ -f "$RECORD" ]; then
+        while read -r crc size name; do
+            case "$name" in ""|*/*) continue ;; esac
+            if [ -f "$MUSIC/$name" ] && [ "$(cksum < "$MUSIC/$name" | awk '{ print $1 " " $2 }')" = "$crc $size" ]; then
+                rm -f "$MUSIC/$name"
+            fi
+        done < "$RECORD"
+        rmdir "$MUSIC" 2>/dev/null || true      # only if nothing else is in it
+    fi
     rm -rf "${MEDIADIR}/plugindata/${REPO}"
     rm -f "${MEDIADIR}/config/plugin.${REPO}"
     # The dark playlists the plugin made for its pause buttons.

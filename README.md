@@ -1,6 +1,6 @@
 # Remote Buttons for FPP
 
-Give neighbors, family and helpers their own link to a page of big show buttons on their phone.
+Give neighbors, family and helpers their own link to a page of show buttons on their phone.
 No app, no account and no password: each person gets a private link (and a QR code), and sees
 only the buttons you choose for them.
 
@@ -34,9 +34,11 @@ Manager's search box.) Then open **Content Setup > Remote Buttons**.
 
 1. **Status**: turn **Remote Buttons** on. The checklist below the switch shows what's left
    to set up, with a button to the right tab.
-2. **Buttons**: a new install starts with sample buttons. The two sample announcements need
-   audio files: upload short clips (3 to 10 seconds) in **Content Setup > File Manager >
-   Audio**, then choose them in each button. Until then, people don't see those buttons.
+2. **Buttons**: a new install starts with sample buttons, including three announcements with
+   sample clips ("please turn your radio down", "please don't block driveways" and "the show is
+   taking a short break"). The clips are copied to FPP's music folder under `RemoteButtons/`.
+   To use your own recordings, upload short clips (3 to 10 seconds) in **Content Setup > File
+   Manager > Audio** and choose them in a button, or replace the sample files.
 3. **People & links**: add each person and choose their **profile** (which set of buttons they
    get), then **Save changes**. Each person gets a link and a QR code to send them.
 4. **Remote access** (optional): read the warning, choose **I understand the risks**, then
@@ -83,7 +85,9 @@ on purpose. Only each person's link, with its private code, opens their buttons.
 ## Uninstall
 
 Plugin Manager's Uninstall removes the plugin's services, settings, people, links, log and its
-`RemoteButtons_Pause_<minutes>` playlists, and takes the button page off the internet. Tailscale
+`RemoteButtons_Pause_<minutes>` playlists, and takes the button page off the internet. It also
+removes the sample clips from `music/RemoteButtons/`, but only those you haven't changed or replaced;
+your own files there are kept. Tailscale
 is removed too, but only if the plugin installed it; a Tailscale you installed yourself is left
 alone.
 
@@ -130,4 +134,8 @@ Try changes on a **development** FPP, never a show player. The script checks the
 
 ## License
 
-[MIT](LICENSE)
+The code is under the [MIT License](LICENSE).
+
+The sample announcement clips in `audio/` are **not** covered by the MIT License. They were
+generated with [ElevenLabs](https://elevenlabs.io) (voices by ElevenLabs) and are provided for
+use with this plugin, for non-commercial use only. See [audio/LICENSE](audio/LICENSE).

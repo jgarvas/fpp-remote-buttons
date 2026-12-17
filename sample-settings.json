@@ -14,14 +14,16 @@
      "confirm": "Pause the show for 10 minutes? It continues by itself.",
      "action": {"type": "pause", "minutes": 10, "playlist": "RemoteButtons_Pause_10"}},
     {"id": "resume", "label": "Resume show now", "action": {"type": "resume"}},
+    {"id": "break", "label": "Announce a short break", "cooldown": 120,
+     "action": {"type": "announce", "file": "RemoteButtons/show-break.mp3", "duck": 25}},
     {"id": "stop", "label": "Stop show after this song", "alert": true, "priority": "high",
      "confirm": "Stop the show for the rest of tonight?",
      "action": {"type": "stop", "mode": "graceful"}}
   ],
   "profiles": [
-    {"id": "owner", "name": "Owner", "buttons": ["radio", "driveway", "pause", "resume", "stop"]},
+    {"id": "owner", "name": "Owner", "buttons": ["radio", "driveway", "pause", "resume", "break", "stop"]},
     {"id": "family", "name": "Family", "alert_all": true, "max_per_hour": 20,
-     "buttons": ["radio", "driveway", "pause", "resume", "stop"]},
+     "buttons": ["radio", "driveway", "pause", "resume", "break", "stop"]},
     {"id": "neighbor", "name": "Neighbor", "alert_all": true, "max_per_hour": 6, "buttons": ["radio", "driveway", "pause"]}
   ],
   "links": []

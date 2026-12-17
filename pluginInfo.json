@@ -75,7 +75,7 @@
 			}
 		],
 		"closedCode": false,
-		"other": "Anyone who has a person's link can press that person's buttons without a password; links can be revoked at any time. The plugin's settings endpoints under /api/plugin/fpp-remote-buttons are reachable like FPP's own pages (no password by default) and can create links and turn the button page on. Names you give the people you invite are kept with the plugin's settings until you remove them. Pause buttons use small dark playlists named RemoteButtons_Pause_<minutes>, which the plugin creates and removes on uninstall."
+		"other": "Anyone who has a person's link can press that person's buttons without a password; links can be revoked at any time. The plugin's settings endpoints under /api/plugin/fpp-remote-buttons are reachable like FPP's own pages (no password by default) and can create links and turn the button page on. Names you give the people you invite are kept with the plugin's settings until you remove them. Pause buttons use small dark playlists named RemoteButtons_Pause_<minutes>, which the plugin creates and removes on uninstall. Install copies three sample announcement clips into the music folder (music/RemoteButtons/); it never overwrites a file you put there, and uninstall removes only the clips you haven't changed."
 	},
 	"dependencies": {
 		"packages": [

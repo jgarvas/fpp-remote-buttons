@@ -133,3 +133,59 @@ def test_log_belongs_to_fpp(fpp):
         fpp.calls.unlink(missing_ok=True)
         assert fpp.run(script).returncode == 0
         assert f"chown fpp:fpp {log}" in fpp.systemctl(), script
+
+
+def clips(fpp):
+    music = fpp.media / "music/RemoteButtons"
+    return sorted(p.name for p in music.iterdir()) if music.exists() else []
+
+
+def test_install_adds_the_sample_clips(fpp):
+    assert fpp.run("fpp_install.sh").returncode == 0
+    assert clips(fpp) == sorted(p.name for p in (ROOT / "audio").glob("*.mp3")) and clips(fpp)
+    assert (fpp.media / "music/RemoteButtons/radio-down.mp3").read_bytes() == (ROOT / "audio/radio-down.mp3").read_bytes()
+
+
+def test_install_never_overwrites_the_owners_clip(fpp):
+    music = fpp.media / "music/RemoteButtons"
+    music.mkdir(parents=True)
+    (music / "radio-down.mp3").write_bytes(b"my own recording")
+    assert fpp.run("fpp_install.sh").returncode == 0
+    assert (music / "radio-down.mp3").read_bytes() == b"my own recording"
+    assert fpp.run("fpp_install.sh").returncode == 0          # an update: still theirs
+    assert (music / "radio-down.mp3").read_bytes() == b"my own recording"
+
+
+def test_an_update_brings_a_newer_clip_only_over_our_own_copy(fpp, tmp_path):
+    assert fpp.run("fpp_install.sh").returncode == 0
+    record = fpp.data / "sample-audio.cksum"
+    # Pretend the installed copy came from an older release: our record matches what's on disk,
+    # but the plugin now ships something different.
+    old = fpp.media / "music/RemoteButtons/driveways.mp3"
+    old.write_bytes(b"older clip")
+    crc = subprocess.run(["cksum"], input=b"older clip", capture_output=True).stdout.decode().split()
+    lines = [x for x in record.read_text().splitlines() if not x.endswith(" driveways.mp3")]
+    record.write_text("\n".join(lines + [f"{crc[0]} {crc[1]} driveways.mp3"]) + "\n")
+    assert fpp.run("fpp_install.sh").returncode == 0
+    assert old.read_bytes() == (ROOT / "audio/driveways.mp3").read_bytes()
+
+
+def test_uninstall_removes_only_unchanged_clips(fpp):
+    assert fpp.run("fpp_install.sh").returncode == 0
+    music = fpp.media / "music/RemoteButtons"
+    (music / "driveways.mp3").write_bytes(b"replaced by the owner")
+    (music / "my-own.mp3").write_bytes(b"owner's extra clip")
+    assert fpp.run("fpp_uninstall.sh").returncode == 0
+    assert clips(fpp) == ["driveways.mp3", "my-own.mp3"]
+
+
+def test_uninstall_removes_the_folder_when_only_our_clips_were_there(fpp):
+    assert fpp.run("fpp_install.sh").returncode == 0
+    assert fpp.run("fpp_uninstall.sh").returncode == 0
+    assert not (fpp.media / "music/RemoteButtons").exists()
+
+
+def test_reinstall_keeps_the_clips(fpp):
+    assert fpp.run("fpp_install.sh").returncode == 0
+    assert fpp.run("fpp_uninstall.sh", FPP_PLUGIN_REINSTALL="1").returncode == 0
+    assert len(clips(fpp)) == 3

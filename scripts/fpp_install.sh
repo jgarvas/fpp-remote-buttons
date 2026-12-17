@@ -34,6 +34,34 @@ if [ ! -f "$DATA/secrets.json" ]; then
     chmod 0600 "$DATA/secrets.json"
 fi
 
+# Sample announcement clips (audio/, own license: audio/LICENSE) go into FPP's music folder, where
+# announcement buttons find their files. A clip is copied only where no file of that name exists, or
+# where the file is still the copy this script made (so an update can bring a newer clip). A file the
+# owner put there or changed is never overwritten. The record lets uninstall remove only our copies.
+MUSIC="${MEDIADIR}/music/RemoteButtons"
+RECORD="$DATA/sample-audio.cksum"
+for src in "$HERE"/audio/*.mp3; do
+    [ -f "$src" ] || continue
+    name="$(basename "$src")"
+    dest="$MUSIC/$name"
+    ours="$(awk -v n="$name" '$3 == n { print $1 " " $2 }' "$RECORD" 2>/dev/null || true)"
+    now="$(cksum < "$dest" 2>/dev/null | awk '{ print $1 " " $2 }')"
+    new="$(cksum < "$src" | awk '{ print $1 " " $2 }')"
+    if [ "$now" = "$new" ]; then
+        : # already there
+    elif [ ! -e "$dest" ] || { [ -n "$ours" ] && [ "$now" = "$ours" ]; }; then
+        install -d -m 0755 -o fpp -g fpp "$MUSIC"
+        install -m 0644 -o fpp -g fpp "$src" "$dest"
+        log "Added the sample clip music/RemoteButtons/$name."
+    else
+        log "Kept your own music/RemoteButtons/$name."
+        continue
+    fi
+    { awk -v n="$name" '$3 != n' "$RECORD" 2>/dev/null || true; echo "$new $name"; } > "$RECORD.new"
+    mv "$RECORD.new" "$RECORD"
+done
+if [ -f "$RECORD" ]; then chown fpp:fpp "$RECORD"; fi
+
 for unit in fpp-remote-buttons.service fpp-remote-buttons-apply.service fpp-remote-buttons-apply.path; do
     sed -e "s|@PLUGINDIR@|${HERE}|g" -e "s|@MEDIADIR@|${MEDIADIR}|g" \
         -e "s|@LOGDIR@|${LOGDIR}|g" -e "s|@FPPDIR@|${FPPDIR}|g" \
