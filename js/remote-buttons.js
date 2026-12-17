@@ -781,7 +781,7 @@
     var tok = saved ?
       'Tunnel <code>' + esc(String(cf.token.tunnel).slice(0, 8)) + '…</code> saved. ' + button('cf-forget', 'Use a different tunnel', 'btn-outline-secondary btn-sm ms-1') :
       '<ol class="mb-2"><li>In Cloudflare, open ' + link('https://one.dash.cloudflare.com/', 'Zero Trust') +
-        ' &gt; <b>Networks</b> &gt; <b>Tunnels</b> and click <b>Create a tunnel</b>. Choose <b>Cloudflared</b> and give it a name, e.g. <code>fpp-show</code>.</li>' +
+        ' &gt; <b>Networking</b> &gt; <b>Tunnels</b> and click <b>Create a tunnel</b>. Choose <b>Cloudflared</b> and give it a name, e.g. <code>fpp-show</code>.</li>' +
         '<li>Cloudflare then shows commands to install and run it. <b>Don\'t run them anywhere.</b> Copy any one of them (each contains the tunnel\'s token) ' +
         'and paste it below.</li>' +
         '<li>Click <b>Next</b> in Cloudflare and add a <b>public hostname</b> (Cloudflare may call it a <i>published application route</i>):' + hostRule + '</li></ol>' +
