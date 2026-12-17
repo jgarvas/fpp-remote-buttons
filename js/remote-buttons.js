@@ -757,17 +757,18 @@
     var link = function (url, text) { return '<a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + esc(text || url) + '</a>'; };
     var hhmm = function (t) { return new Date(t * 1000).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}); };
     var saved = cf.token && cf.token.saved;
-    var hostRule = '<ul class="mb-2"><li><b>Subdomain:</b> anything you like, e.g. <code>lights</code></li>' +
-      '<li><b>Domain:</b> your domain</li>' +
-      '<li><b>Service URL:</b> paste <code class="user-select-all">http://127.0.0.1:' + esc(state.port) + '</code> (the button page, and nothing else)</li></ul>' +
-      '<p class="small text-body-secondary mb-2">If Cloudflare asks for a service type and URL separately instead, choose <code>HTTP</code> and enter ' +
-      '<code>127.0.0.1:' + esc(state.port) + '</code>.</p>';
+    var routeSteps = '<ol class="mb-2">' +
+      '<li>If Cloudflare\'s tunnel setup is still open, click <b>Continue</b> to finish it: it now sees this player.</li>' +
+      '<li>Click your tunnel\'s name, open <b>Routes</b>, click <b>Add route</b> and choose <b>Published application</b>.</li>' +
+      '<li><b>Domain:</b> pick yours from the list. <b>Subdomain:</b> anything you like, e.g. <code>lights</code>. ' +
+        '<b>Service URL:</b> paste <code class="user-select-all">http://127.0.0.1:' + esc(state.port) + '</code> (the button page, and nothing else).</li>' +
+      '<li>Click <b>Add route</b>.</li></ol>';
     var steps = [], current = -1;
 
     steps.push({title: 'A Cloudflare account with your domain', done: cf.on,
       body: '<p class="mb-0">A free account at ' + link('https://dash.cloudflare.com/sign-up', 'dash.cloudflare.com') +
-        ', with your domain added so Cloudflare runs its DNS. The button page gets a subdomain of it, e.g. lights.example.com; ' +
-        'the rest of your domain is unaffected.</p>'});
+        ', with your domain <b>already added to it</b> (Cloudflare runs its DNS), so it appears in Cloudflare\'s list of your domains. ' +
+        'The button page gets a subdomain of it, e.g. lights.example.com; the rest of your domain is unaffected.</p>'});
 
     var install;
     if (cf.installed) {
@@ -782,15 +783,12 @@
 
     var tok = saved ?
       'Tunnel <code>' + esc(String(cf.token.tunnel).slice(0, 8)) + '…</code> saved. ' + button('cf-forget', 'Use a different tunnel', 'btn-outline-secondary btn-sm ms-1') :
-      '<ol class="mb-2"><li>In Cloudflare, open ' + link('https://one.dash.cloudflare.com/', 'Zero Trust') +
-        ' &gt; <b>Networking</b> &gt; <b>Tunnels</b>, click <b>Create a tunnel</b> and give it a name, e.g. <code>fpp-show</code>.</li>' +
-        '<li>Cloudflare then shows how to install and run cloudflared. <b>Skip the install</b> (this player already has it) and ' +
-        '<b>don\'t run the commands anywhere</b>. Copy the command that starts with <code>sudo cloudflared service install eyJ…</code> ' +
-        '(any operating system you pick shows the same token) and paste it below. The tunnel\'s ID alone isn\'t enough: ' +
-        'the token in that command includes the secret this player needs.</li>' +
-        '<li>Click <b>Make the button page public</b> below once the token is saved: Cloudflare waits for this player to connect before it lets you ' +
-        'continue. Then click <b>Continue</b> in Cloudflare and add a route, choosing <b>Published application</b> (older screens call it a ' +
-        '<i>public hostname</i>):' + hostRule + '</li></ol>' +
+      '<ol class="mb-2"><li>In ' + link('https://dash.cloudflare.com/', 'Cloudflare') + ', open <b>Zero Trust</b> &gt; <b>Networking</b> &gt; ' +
+        '<b>Tunnels</b> and click <b>Create a tunnel</b>.</li>' +
+        '<li>Name it, e.g. <code>fpp-show</code>, and click <b>Create tunnel</b>.</li>' +
+        '<li>On the next page, choose <b>Debian</b> and <b>arm64</b> to show the commands. Copy the one under <b>Install as a service</b> ' +
+        '(it starts with <code>sudo cloudflared service install</code>) and paste it below. <b>Don\'t run it anywhere</b>: this player ' +
+        'already has cloudflared, and only the token inside the command is used.</li></ol>' +
       '<textarea class="form-control font-monospace small mb-2" id="rb-cf-token" rows="3" spellcheck="false" autocomplete="off" ' +
         'placeholder="Paste the command or token from Cloudflare (it contains a long code starting with eyJ)" aria-label="Tunnel token"></textarea>' +
       button('cf-token', 'Save token') +
@@ -826,15 +824,16 @@
         pub = '<p class="mb-0">Connecting to Cloudflare…</p>';
       } else {
         badge.text('One more step').attr('class', 'badge text-bg-warning');
-        pub = '<p><b>Connected, but no address leads to the button page yet.</b> In Cloudflare, open the tunnel and add a route, choosing <b>Published application</b> ' +
-          '(older screens call it a <i>public hostname</i>):</p>' + hostRule +
-          '<p class="small text-body-secondary">This page continues by itself once Cloudflare sends the change, usually within seconds.</p>' +
+        pub = '<p><b>The tunnel is connected.</b> Now finish in Cloudflare and give the button page its address:</p>' + routeSteps +
+          '<p class="small text-body-secondary">This page continues by itself once Cloudflare sends the route, usually within seconds.</p>' +
           othersWarn + button('cf-off', 'Cancel', 'btn-outline-secondary');
       }
     } else {
-      pub = '<p>Starts the tunnel. Visitors then reach the button page at the public hostname you set for it in Cloudflare.</p>' +
+      // Cloudflare's setup won't continue until this player connects, so this comes before the route.
+      pub = '<p>Connects this player to your tunnel. Cloudflare waits for this before it lets you continue, then you add the button page\'s address there. ' +
+        'Nothing is published until you do.</p>' +
         (!state.enabled ? '<p class="mb-0 text-body-secondary">Turn Remote Buttons on (Status tab) first.</p>' :
-          cf.installed && saved ? button('cf-on', 'Make the button page public') : '');
+          cf.installed && saved ? button('cf-on', 'Connect the tunnel') : '');
     }
     steps.push({title: 'Publish the button page', done: pubDone, body: pub});
 
@@ -1105,7 +1104,7 @@
     });
     $('#rb-cf-steps').on('click', '.rb-cf-do', function () {
       var action = $(this).data('action');
-      if (action === 'cf-on' && !confirm('Publish the button page on the internet? Anyone with a person\'s link can then press their buttons from anywhere.')) { return; }
+      if (action === 'cf-on' && !confirm('Connect this player to your Cloudflare tunnel? Once the tunnel has a route to the button page, anyone with a person\'s link can press their buttons from anywhere.')) { return; }
       if (action === 'cf-forget' && !confirm('Forget this tunnel token? The tunnel stops until you paste a token again. The tunnel stays in your Cloudflare account.')) { return; }
       if (action === 'cf-token') {
         var text = $('#rb-cf-token').val().trim();
