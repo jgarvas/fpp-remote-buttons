@@ -868,6 +868,28 @@
     if (keep) { $('#rb-cf-token').val(keep); }
   }
 
+  // The question before switching from one way in to another: what stops, and what's kept for switching back.
+  function switchQuestion(r, now, want) {
+    var name = function (m) { return m === 'portforward' ? 'Port forwarding' : MODE_NAME[m]; };
+    var lines = ['Switch from ' + name(now) + ' to ' + name(want) + '?'];
+    if (isPublic(r)) {
+      lines.push('The button page goes off the internet now. Everyone\'s links stop working away from home, and change once ' +
+        name(want) + ' is set up.');
+    } else {
+      lines.push(name(now) + ' stops, and you start ' + name(want) + '\'s steps.');
+    }
+    var cf = r.cloudflare || {}, pf = r.portforward || {};
+    var kept = {
+      tailscale: r.installed ? 'Tailscale stays installed' + (r.state === 'Running' ? ' and signed in' : '') : '',
+      cloudflare: cf.installed || (cf.token && cf.token.saved) ?
+        [cf.installed ? 'cloudflared stays installed' : '', cf.token && cf.token.saved ? 'your tunnel token is kept' : ''].filter(Boolean).join(' and ') : '',
+      portforward: pf.configured ? 'your name (' + pf.host + '), its token and the certificate are kept' : ''
+    }[now];
+    if (kept) { lines.push(kept.charAt(0).toUpperCase() + kept.slice(1) + ', so switching back later doesn\'t mean starting over.'); }
+    if (now === 'portforward') { lines.push('The port on this player closes. If you won\'t switch back, remove the rule from your router too.'); }
+    return lines.join('\n\n');
+  }
+
   // Port forwarding as four steps: a name for the home, the address and certificate (automatic), open the port,
   // then the router rule and a test from a phone. remote_buttons/pfctl.py does the work.
   var pfProvider = 'duckdns';
@@ -1259,9 +1281,8 @@
     $('.rb-mode').on('change', function () {
       var want = $(this).val(), now = accessMode(remote || {});
       if (want === now || !MODE_NAME[want]) { return; }
-      // One way in at a time: switching takes the other one's public address off (links change).
-      if (isPublic(remote) && !confirm('Switch to ' + MODE_NAME[want] +
-          '? The current public address stops working, and everyone\'s links change once the new one is set up.')) {
+      // One way in at a time. Moving away from one the owner has started setting up always asks first.
+      if (now !== 'home' && !confirm(switchQuestion(remote || {}, now, want))) {
         renderRemote();
         return;
       }
