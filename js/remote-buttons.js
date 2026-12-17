@@ -781,9 +781,11 @@
     var tok = saved ?
       'Tunnel <code>' + esc(String(cf.token.tunnel).slice(0, 8)) + '…</code> saved. ' + button('cf-forget', 'Use a different tunnel', 'btn-outline-secondary btn-sm ms-1') :
       '<ol class="mb-2"><li>In Cloudflare, open ' + link('https://one.dash.cloudflare.com/', 'Zero Trust') +
-        ' &gt; <b>Networking</b> &gt; <b>Tunnels</b> and click <b>Create a tunnel</b>. Choose <b>Cloudflared</b> and give it a name, e.g. <code>fpp-show</code>.</li>' +
-        '<li>Cloudflare then shows commands to install and run it. <b>Don\'t run them anywhere.</b> Copy any one of them (each contains the tunnel\'s token) ' +
-        'and paste it below.</li>' +
+        ' &gt; <b>Networking</b> &gt; <b>Tunnels</b>, click <b>Create a tunnel</b> and give it a name, e.g. <code>fpp-show</code>.</li>' +
+        '<li>Cloudflare then shows how to install and run cloudflared. <b>Skip the install</b> (this player already has it) and ' +
+        '<b>don\'t run the commands anywhere</b>. Copy the command that starts with <code>sudo cloudflared service install eyJ…</code> ' +
+        '(any operating system you pick shows the same token) and paste it below. The tunnel\'s ID alone isn\'t enough: ' +
+        'the token in that command includes the secret this player needs.</li>' +
         '<li>Click <b>Next</b> in Cloudflare and add a <b>public hostname</b> (Cloudflare may call it a <i>published application route</i>):' + hostRule + '</li></ol>' +
       '<textarea class="form-control font-monospace small mb-2" id="rb-cf-token" rows="3" spellcheck="false" autocomplete="off" ' +
         'placeholder="Paste the command or token from Cloudflare (it contains a long code starting with eyJ)" aria-label="Tunnel token"></textarea>' +
