@@ -79,6 +79,10 @@ def press(client, button, token=OWNER):
     return client.post(f"/{token}/api/trigger/{button}")
 
 
+def names(fpp):
+    return [c for c, _ in fpp.commands]
+
+
 def audit(app):
     return [json.loads(x) for x in (app.relay.data / "audit.log").read_text().splitlines()]
 
@@ -445,3 +449,35 @@ def test_resume_when_nothing_is_paused_does_nothing(app, fpp):
 def test_sample_settings_have_no_separate_resume_button():
     sample = json.loads((ROOT / "sample-settings.json").read_text())
     assert not any(b["action"]["type"] == "resume" for b in sample["buttons"])
+
+
+# A pause can explain itself with an announcement
+
+def test_pause_plays_its_announcement_once_the_show_is_dark(build, fpp):
+    app = build(lambda c: c["buttons"][2]["action"].update(
+        then={"type": "announce", "file": "Show/radio.mp3", "duck": 25}))
+    c = app.test_client()
+    assert press(c, "pause", NEIGHBOR).json["ok"]
+    sent = names(fpp)
+    assert sent.index("Insert Playlist Immediate") < sent.index("Play Media")   # dark first, then the clip
+    assert ("Play Media", ["Show/radio.mp3", "1", "0", "2"]) in fpp.commands
+
+
+def test_pause_still_pauses_when_its_announcement_file_is_gone(build, fpp):
+    app = build(lambda c: c["buttons"][2]["action"].update(
+        then={"type": "announce", "file": "Show/deleted.mp3"}))
+    c = app.test_client()
+    assert press(c, "pause", NEIGHBOR).json["ok"]
+    assert "Play Media" not in names(fpp) and fpp.levels == 2
+
+
+def test_pause_announcement_must_be_an_announcement(build):
+    with pytest.raises(ValueError, match="announcement"):
+        build(lambda c: c["buttons"][2]["action"].update(then={"type": "stop", "mode": "now"}))
+
+
+def test_sample_pause_explains_the_break():
+    sample = json.loads((ROOT / "sample-settings.json").read_text())
+    pause = next(b for b in sample["buttons"] if b["action"]["type"] == "pause")
+    assert pause["action"]["then"]["file"] == "RemoteButtons/show-break.mp3"
+    assert (ROOT / "audio/show-break.mp3").is_file()

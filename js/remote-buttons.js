@@ -210,7 +210,7 @@
     switch (a.type) {
       case 'announce': return 'Plays ' + a.file;
       case 'aa': return 'Announcement Assistant slot ' + a.slot;
-      case 'pause': return 'Pauses for ' + a.minutes + ' minutes';
+      case 'pause': return 'Pauses for ' + a.minutes + ' minutes' + (pauseClip(a) ? ', then plays ' + pauseClip(a) : '');
       case 'resume': return 'Ends a pause';
       case 'playlist': return 'Plays ' + a.playlist;
       case 'stop': return a.mode === 'graceful' ? 'Stops after the current song' : 'Stops now' + (a.playlist ? ', then plays ' + a.playlist : '');
@@ -220,6 +220,7 @@
   }
   // An announcement whose audio file isn't in FPP's music folder (e.g. a sample button on a new install).
   // The button page hides it until there is one. Unknown until FPP's file list has loaded.
+  function pauseClip(a) { return a.then && a.then.type === 'announce' ? clipPath(a.then.file) : ''; }
   function missingFile(b) {
     var a = b.action || {};
     if (a.type !== 'announce' || !lists.music) { return false; }
@@ -281,8 +282,11 @@
       if (i < 0) { return; }
       var b = draft.buttons[i], kind = (b.action || {}).type, bg = b.color || DEFAULT_COLORS[kind] || '#245c9c';
       var lock = state.pins[profile.id] && (TYPES[kind] || {}).risk === 'caution';
-      var note = missingFile(b) ? 'Hidden until it has an audio file' : kind === 'resume' ? 'Only shown while the show is paused' : kind === 'pause' ? 'Becomes "Resume show now" while paused' : '';
-      html += '<button type="button" class="rb-pv-btn' + (kind === 'pause' ? ' rb-pv-pause' : '') + (note ? ' rb-pv-hidden' : '') +
+      // hiddenNote: people don't see this button now (dashed). hint: they do; it just behaves specially.
+      var hiddenNote = missingFile(b) ? 'Hidden until it has an audio file' : kind === 'resume' ? 'Only shown while the show is paused' : '';
+      var hint = kind === 'pause' ? 'Becomes "Resume show now" while paused' : '';
+      var note = hiddenNote || hint;
+      html += '<button type="button" class="rb-pv-btn' + (kind === 'pause' ? ' rb-pv-pause' : '') + (hiddenNote ? ' rb-pv-hidden' : '') +
         '" data-i="' + i + '" data-bg="' + esc(bg) + '" data-fg="' + textColor(bg) + '" title="Edit this button">' +
         esc(b.label) + (lock ? ' 🔒' : '') + (note ? '<span class="rb-pv-note">' + note + '</span>' : '') + '</button>';
       shown++;
@@ -307,15 +311,20 @@
       if (missingFile(b)) {
         risk += ' <span class="badge text-bg-danger" title="People don\'t see this button until its audio file is in FPP\'s music folder">needs an audio file</span>';
       }
+      var clip = (b.action || {}).type === 'announce' ? b.action.file : pauseClip(b.action || {});
+      var clipThere = clip && lists.music.indexOf(clipPath(clip)) >= 0;
+      if ((b.action || {}).type === 'pause' && clip && !clipThere && lists.music.length) {
+        risk += ' <span class="badge text-bg-warning" title="The pause still works; it just plays no announcement until the file is back">announcement file missing</span>';
+      }
       list.append(
         '<li class="list-group-item d-flex flex-wrap align-items-center gap-2">' +
-        '<div class="me-auto">' + swatch + '<b>' + esc(b.label) + '</b>' + risk +
+        '<div class="me-auto rb-row-text">' + swatch + '<b>' + esc(b.label) + '</b>' + risk +
         '<div class="small text-body-secondary">' + esc(t.name) + ': ' + esc(describe(b)) + '</div></div>' +
-        ((b.action || {}).type === 'announce' && b.action.file && !missingFile(b)
-          ? '<button type="button" class="btn btn-sm btn-outline-success rb-listen" data-file="' + esc(b.action.file) + '" aria-pressed="false" title="Play this clip here, in your browser (not through the show)"><i class="fas fa-play me-1"></i>Play</button>' : '') +
+        '<div class="d-flex gap-2 flex-shrink-0">' + (clipThere
+          ? '<button type="button" class="btn btn-sm btn-outline-success rb-listen" data-file="' + esc(clip) + '" aria-pressed="false" title="Play this clip here, in your browser (not through the show)"><i class="fas fa-play me-1"></i>Play</button>' : '') +
         '<button type="button" class="btn btn-sm btn-outline-secondary rb-up" data-i="' + i + '" title="Move up"' + (i ? '' : ' disabled') + '>↑</button>' +
         '<button type="button" class="btn btn-sm btn-outline-primary rb-edit" data-i="' + i + '">Edit</button>' +
-        '<button type="button" class="btn btn-sm btn-outline-danger rb-del" data-i="' + i + '">Delete</button></li>');
+        '<button type="button" class="btn btn-sm btn-outline-danger rb-del" data-i="' + i + '">Delete</button></div></li>');
     });
     // Set from script: FPP's content policy blocks style attributes in markup.
     list.find('.rb-swatch').each(function () { this.style.backgroundColor = $(this).attr('data-color'); });
@@ -377,7 +386,13 @@
     } else if (a.type === 'pause') {
       html += field('rb-e-minutes', 'Minutes', '<input type="number" class="form-control" id="rb-e-minutes" min="1" max="120" value="' + esc(a.minutes || 10) + '">',
                     'The plugin creates a dark playlist for this.', 3,
-                    'How long the show pauses. The lights and music stop for this long, then the show carries on where it left off. Resume ends a pause early.');
+                    'How long the show pauses. The lights and music stop for this long, then the show carries on where it left off. Resume ends a pause early.') +
+        field('rb-e-pause-clip', 'Announcement when it pauses (optional)', '<div class="input-group"><select class="form-select" id="rb-e-pause-clip">' +
+                options([''].concat(lists.music.indexOf(pauseClip(a)) < 0 && pauseClip(a) ? [pauseClip(a)] : [], lists.music), pauseClip(a),
+                        ['(none)'].concat(lists.music.indexOf(pauseClip(a)) < 0 && pauseClip(a) ? [pauseClip(a)] : [], lists.music)) + '</select>' +
+                '<button type="button" class="btn btn-outline-success rb-listen" data-from="#rb-e-pause-clip" aria-pressed="false" title="Play the chosen clip here, in your browser (not through the show)"><i class="fas fa-play me-1"></i>Listen</button></div>',
+              'Plays once the show has gone dark, to explain the break.', 9,
+              'An audio file from FPP\'s music folder, played right after the show pauses, for example "The show is taking a short break." It plays over the silence, so it never talks over the music.');
     } else if (a.type === 'playlist') {
       html += field('rb-e-playlist', 'Playlist', pick('rb-e-playlist', lists.playlists, a.playlist), '', 6,
                     'The FPP playlist to play. The show is interrupted while it plays, then continues where it left off.');
@@ -433,6 +448,8 @@
     } else if (type === 'pause') {
       a.minutes = num('#rb-e-minutes') || 10;
       a.playlist = 'RemoteButtons_Pause_' + a.minutes;
+      var clip = val('#rb-e-pause-clip');
+      a.then = clip ? {type: 'announce', file: clip, duck: 25} : undefined;
     } else if (type === 'playlist') {
       a.playlist = val('#rb-e-playlist');
     } else if (type === 'stop') {
@@ -446,7 +463,7 @@
     // Keep the old fields only when the type is unchanged (a new type starts clean).
     // Same type: keep fields this editor doesn't show (e.g. a stop's closing announcement).
     b.action = same ? $.extend({}, b.action, a) : a;
-    if (type !== 'stop' || a.mode !== 'now') { delete b.action.then; }
+    if (type === 'pause' ? !a.then : (type !== 'stop' || a.mode !== 'now')) { delete b.action.then; }
     if (type === 'stop' && !a.playlist) { delete b.action.playlist; }
     b.label = $('#rb-e-label').val().trim();
     if ($('#rb-e-color-auto').prop('checked')) { delete b.color; } else { b.color = $('#rb-e-color').val(); }

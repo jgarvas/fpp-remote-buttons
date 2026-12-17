@@ -140,13 +140,19 @@ class Announcement(Action):
 
 
 class Pause(Action):
-    """Inserts a dark playlist for N minutes; FPP then continues the song where it left off."""
+    """Inserts a dark playlist for N minutes; FPP then continues the song where it left off.
+    Optionally plays an announcement once the show is dark, e.g. "the show is taking a short break"."""
     type = "pause"
     uses_hours = True
 
     def validate(self):
         _need(self.spec, "minutes", int, lambda v: v > 0)
         _need(self.spec, "playlist", str, bool)
+        self.then = None
+        if "then" in self.spec:
+            self.then = build(self.spec["then"], self.relay)
+            if self.then.type not in ("aa", "announce"):
+                raise ValueError("'then' must be an announcement")
 
     def run(self, link):
         r = self.relay
@@ -159,9 +165,18 @@ class Pause(Action):
             if r.is_running_extra(status):
                 return "refused", "Something else is on, so the show is already on hold."
             # If this runs past closing time, FPP finishes the song and closes normally.
-            if r.insert(self.spec["playlist"]):
-                return "ok", f"Show paused. It continues in {self.spec['minutes']} minutes."
-            return "not_confirmed", "Pause was sent, but the show hasn't paused yet."
+            if not r.insert(self.spec["playlist"]):
+                return "not_confirmed", "Pause was sent, but the show hasn't paused yet."
+        if self.then:
+            # Once the show is dark, so the explanation never talks over the music. The pause stands
+            # even if the clip can't play (e.g. its file was deleted).
+            try:
+                result = self.then.run(link)[0] if self.then.ready() else "missing file"
+                if result != "ok":
+                    r.log.warning("show paused, but its announcement did not play: %s", result)
+            except FPPError as e:
+                r.log.warning("show paused, but its announcement failed: %s", e)
+        return "ok", f"Show paused. It continues in {self.spec['minutes']} minutes."
 
 
 class Resume(Action):

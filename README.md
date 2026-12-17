@@ -34,9 +34,11 @@ Manager's search box.) Then open **Content Setup > Remote Buttons**.
 
 1. **Status**: turn **Remote Buttons** on. The checklist below the switch shows what's left
    to set up, with a button to the right tab.
-2. **Buttons**: a new install starts with sample buttons, including three announcements with
-   sample clips ("please turn your radio down", "please don't block driveways" and "the show is
-   taking a short break"). The clips are copied to FPP's music folder under `RemoteButtons/`.
+2. **Buttons**: a new install starts with sample buttons and three sample clips: two
+   announcements ("please turn your radio down", "please don't block driveways") and a pause that
+   explains itself ("the show is taking a short break"), played once the show has gone dark.
+   While paused, the pause button becomes **Resume show now**. The clips are copied to FPP's music
+   folder under `RemoteButtons/`.
    To use your own recordings, upload short clips (3 to 10 seconds) in **Content Setup > File
    Manager > Audio** and choose them in a button, or replace the sample files.
 3. **People & links**: add each person and choose their **profile** (which set of buttons they
