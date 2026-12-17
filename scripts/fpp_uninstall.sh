@@ -30,10 +30,14 @@ if [ "${FPP_PLUGIN_REINSTALL:-0}" != "1" ]; then
         done
         if [ -f "${TS_DIR}/installed-by-plugin" ]; then
             tailscale logout >/dev/null 2>&1 || true
-            DEBIAN_FRONTEND=noninteractive apt-get remove -y -qq tailscale >/dev/null 2>&1 || true
         fi
     fi
     if [ -f "${TS_DIR}/installed-by-plugin" ]; then
+        # The plugin installed Tailscale, so leave nothing of it behind: purge (package and its
+        # configuration) rather than remove, and delete its saved state, which holds this player's
+        # machine key. A Tailscale the owner installed is never touched.
+        DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq tailscale >/dev/null 2>&1 || true
+        rm -rf "${TS_STATE_DIR:-/var/lib/tailscale}"
         rm -f /etc/apt/keyrings/fpp-remote-buttons-tailscale.gpg \
               /etc/apt/sources.list.d/fpp-remote-buttons-tailscale.list \
               /etc/apt/preferences.d/fpp-remote-buttons-tailscale

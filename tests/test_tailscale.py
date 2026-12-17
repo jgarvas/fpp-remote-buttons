@@ -235,9 +235,22 @@ def test_uninstall_removes_tailscale_it_installed(ts):
     ts.state(RUNNING, OURS_443)
     ts.ts_dir.mkdir(parents=True)
     (ts.ts_dir / "installed-by-plugin").touch()
-    assert ts.run("fpp_uninstall.sh").returncode == 0
+    state = ts.ts_dir.parent.parent / "var-lib-tailscale"
+    (state / "files").mkdir(parents=True)
+    (state / "tailscaled.state").write_text("{}")
+    assert ts.run("fpp_uninstall.sh", TS_STATE_DIR=str(state)).returncode == 0
     assert "tailscale logout" in ts.calls_of("tailscale")
-    assert ts.calls_of("apt-get") == ["apt-get remove -y -qq tailscale"]
+    assert ts.calls_of("apt-get") == ["apt-get purge -y -qq tailscale"]
+    assert not state.exists()
+
+
+def test_uninstall_leaves_the_owners_tailscale_state_alone(ts):
+    ts.state(RUNNING, OURS_443)
+    state = ts.ts_dir.parent.parent / "var-lib-tailscale"
+    state.mkdir(parents=True)
+    (state / "tailscaled.state").write_text("{}")
+    assert ts.run("fpp_uninstall.sh", TS_STATE_DIR=str(state)).returncode == 0
+    assert (state / "tailscaled.state").exists() and ts.calls_of("apt-get") == []
 
 
 def test_reinstall_keeps_tailscale_and_the_public_address(ts):
