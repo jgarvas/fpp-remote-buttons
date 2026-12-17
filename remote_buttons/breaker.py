@@ -1,7 +1,8 @@
 """The safety switch: takes the button page off the internet when it is flooded, so the show keeps
 the player's CPU. Counts only requests that arrive from the internet: through Tailscale Funnel
 (Tailscale marks them with a Tailscale-Funnel-Request header) or a Cloudflare tunnel (Cloudflare adds
-a Cf-Ray header), so people on the home network can't trip it by just using their links.
+a Cf-Ray header), or straight from a public address through a port forwarded on the router, so
+people on the home network can't trip it by just using their links.
 
 Every SAMPLE seconds it looks at two numbers:
   - internet requests a minute (measured over the last SAMPLE seconds), counting misses too;
@@ -9,10 +10,12 @@ Every SAMPLE seconds it looks at two numbers:
     page, as a share of the whole player.
 If either stays over its limit for long enough, it writes breaker.json with "tripped": true.
 scripts/apply.sh (root, started by a path unit watching that file) then removes the plugin's
-Funnel entry, or stops the Cloudflare tunnel, without changing the owner's "public" setting. After retry_minutes it clears the
+Funnel entry, stops the Cloudflare tunnel, or closes the forwarded port, without changing the
+owner's "public" setting. After retry_minutes it clears the
 trip and Funnel comes back; a second trip within TRIP_MEMORY stays off until the owner clicks
 "Make public" (which resets this file).
 """
+import ipaddress
 import json
 import logging
 import os
@@ -60,6 +63,17 @@ def limits(cfg):
     return out
 
 
+def is_public(addr):
+    """True for an internet address: a visitor through a forwarded port, not the home network."""
+    try:
+        ip = ipaddress.ip_address(str(addr or "").split("%")[0])
+    except ValueError:
+        return False
+    if ip.version == 6 and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return ip.is_global
+
+
 def _proc_cpu_seconds(pid):
     """CPU seconds (user + system) used so far by one process, from /proc; 0 if unknown."""
     try:
@@ -102,8 +116,8 @@ class Breaker:
 
     # Counting
 
-    def hit(self, headers):
-        if headers.get(FUNNEL_HEADER) or headers.get(CLOUDFLARE_HEADER):
+    def hit(self, headers, remote_addr=None):
+        if headers.get(FUNNEL_HEADER) or headers.get(CLOUDFLARE_HEADER) or is_public(remote_addr):
             with self.lock:
                 self.hits.append(self.clock())
 

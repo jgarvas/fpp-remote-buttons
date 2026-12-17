@@ -20,13 +20,18 @@ buttons on their link.
 ## Requirements
 
 - FPP 10.0 or later (any 10.x), on a Raspberry Pi or other FPP OS player.
-- To reach the buttons from away from home, either:
-  - a free [Tailscale](https://tailscale.com) account (no domain needed), or
+- To reach the buttons from away from home, one of:
+  - a free [Tailscale](https://tailscale.com) account (no domain needed);
   - a free [Cloudflare](https://www.cloudflare.com) account with a domain that uses Cloudflare,
-    for links on your own domain.
+    for links on your own domain;
+  - access to your router's settings to forward one port, and a free
+    [DuckDNS](https://www.duckdns.org) name (or a domain on Cloudflare). This doesn't work with
+    internet providers that share one address among many homes (common with Starlink, T-Mobile
+    and Verizon home internet).
 
-  The plugin installs and sets up Tailscale or Cloudflare's `cloudflared` for you. Without
-  either, links work on your home network.
+  The plugin installs and sets up Tailscale or Cloudflare's `cloudflared` for you, or keeps the
+  name and HTTPS certificate current for port forwarding. Without any of them, links work on
+  your home network.
 
 ## Install
 
@@ -58,6 +63,12 @@ Manager's search box.) Then open **Content Setup > Remote Buttons**.
      the tunnel: a **Published application** on your domain (e.g. `lights.example.com`) with the
      Service URL `http://127.0.0.1:8098`. The plugin reads the address from the tunnel and warns you if the tunnel
      publishes anything else.
+   - **Port forwarding**: enter a DuckDNS subdomain and token (or a name on your Cloudflare
+     domain and an API token made from the "Edit zone DNS" template). The plugin keeps the name
+     pointed at your home and gets a Let's Encrypt certificate by itself. Click **Open the
+     port**, add the rule it shows to your router (outside port 8443 to this player, port 8443,
+     TCP), and open the test address on your phone with Wi-Fi off. The address is
+     `https://<name>.duckdns.org:8443/`.
 
    Everyone's links then work from anywhere, on Wi-Fi or mobile data. One way in is active at a
    time; switching changes everyone's links.
@@ -96,6 +107,10 @@ with its private code, opens their buttons.
   your phone.
 - **Tailscale** or **Cloudflare** (only the one you turn on): visitors' requests reach this
   player through that company's servers. A Cloudflare tunnel token you paste stays on the player.
+- **Port forwarding** (only if you choose it): every 5 minutes, your home's public IP address goes
+  to DuckDNS or Cloudflare's DNS, so the name you chose points at it; that makes the address public.
+  The name goes to Let's Encrypt for the certificate (no email address). Visitors connect straight
+  to this player. The token you paste stays on the player.
 - Nothing else leaves the player. No analytics.
 
 ## Uninstall
@@ -106,16 +121,14 @@ removes the sample clips from `music/RemoteButtons/`, but only those you haven't
 your own files there are kept. Tailscale and cloudflared
 are removed too, but only if the plugin installed them; ones you installed yourself are left
 alone. The plugin deletes your Cloudflare tunnel token; the tunnel itself stays in your
-Cloudflare account until you delete it there.
+Cloudflare account until you delete it there. For port forwarding, it deletes the token and
+certificate; remove the rule from your router, and the name at DuckDNS or Cloudflare if you no
+longer want it.
 
 Plugin Manager's **Reinstall** keeps everything on FPP 10.4 and later. **On FPP 10.0 to 10.3,
 Reinstall erases your buttons, people and links** (everyone needs a new link), because those
 versions don't tell a plugin that an uninstall is part of a Reinstall. Updates keep everything
 on every version.
-
-## Coming later
-
-Port forwarding is shown as "Coming soon" on the Remote access tab.
 
 ## Credits
 
@@ -131,6 +144,8 @@ Buttons also works with. No code is shared.
 | The button page | `remote_buttons/` (Flask + waitress), port 8098 | `fpp-remote-buttons.service`, sandboxed |
 | On/off, port, Tailscale and Cloudflare steps | `fpp-remote-buttons-apply.path` runs `scripts/apply.sh` | root |
 | Cloudflare tunnel | `fpp-remote-buttons-cloudflared.service` runs `cloudflared` with your token | its own throwaway user, sandboxed |
+| Port forwarding: DNS name and certificate | `fpp-remote-buttons-pf.timer` runs `remote_buttons/pfctl.py` (certbot, DNS check) every 5 minutes | fpp, sandboxed |
+| Port forwarding: HTTPS | the button page also serves HTTPS (cheroot) on the forwarded port | `fpp-remote-buttons.service` |
 
 Data lives in `media/plugindata/fpp-remote-buttons/`; the log is
 `logs/plugin-fpp-remote-buttons.log` (no names, tokens or keys are written there).

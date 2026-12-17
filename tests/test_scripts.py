@@ -10,7 +10,7 @@ import pytest
 
 ROOT = Path(__file__).parents[1]
 UNITS = ["fpp-remote-buttons.service", "fpp-remote-buttons-apply.service", "fpp-remote-buttons-apply.path",
-         "fpp-remote-buttons-cloudflared.service"]
+         "fpp-remote-buttons-cloudflared.service", "fpp-remote-buttons-pf.service", "fpp-remote-buttons-pf.timer"]
 
 
 @pytest.fixture

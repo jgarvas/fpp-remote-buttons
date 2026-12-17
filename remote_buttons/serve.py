@@ -8,7 +8,10 @@ import logging
 import logging.handlers
 import os
 import re
+import ssl
 import sys
+import threading
+import time
 from pathlib import Path
 
 REPO = "fpp-remote-buttons"
@@ -71,8 +74,48 @@ def main(argv=None):
         log.error("settings can't be used, so the guest pages are off: %s", e)
         return 3
     log.info("guest pages listening on port %d", port)
+    threading.Thread(target=https_listener, args=(app, data, log), daemon=True).start()
     serve(app, **waitress_options(port))
     return 0
+
+
+def https_listener(app, data, log, wait=30):
+    """Port forwarding: serves the same pages over HTTPS on the port scripts/apply.sh names in
+    portforward/listen, once remote_buttons.pfctl has a certificate. Same process as the home-network
+    listener, so cooldowns, hourly caps and the press log are shared. A renewed certificate is
+    picked up without a restart. apply.sh restarts this service to stop listening."""
+    from . import pfctl
+    listen_file = pfctl.pf_dir(data) / "listen"
+    try:
+        port = int(listen_file.read_text().strip())
+    except (OSError, ValueError):
+        return                                   # port forwarding isn't on
+    cert, key = pfctl.cert_paths(data)
+    while not (cert.exists() and key.exists()):
+        time.sleep(wait)                         # the timer job is still getting the certificate
+    try:
+        from cheroot import wsgi
+        from cheroot.ssl.builtin import BuiltinSSLAdapter
+    except ImportError:
+        log.error("port forwarding needs python3-cheroot; reinstall the plugin from Plugin Manager")
+        return
+    adapter = BuiltinSSLAdapter(str(cert), str(key))
+    adapter.context.minimum_version = ssl.TLSVersion.TLSv1_2
+    server = wsgi.Server(("0.0.0.0", port), app, numthreads=8, server_name="remote-buttons",
+                         request_queue_size=32, timeout=10, accepted_queue_timeout=5)
+    server.ssl_adapter = adapter
+    log.info("guest pages listening for the internet on port %d (HTTPS)", port)
+    threading.Thread(target=server.safe_start, daemon=True).start()
+    seen = cert.stat().st_mtime
+    while True:
+        time.sleep(3600)
+        try:
+            if cert.stat().st_mtime != seen:
+                adapter.context.load_cert_chain(str(cert), str(key))
+                seen = cert.stat().st_mtime
+                log.info("loaded the renewed HTTPS certificate")
+        except (OSError, ssl.SSLError) as e:
+            log.warning("couldn't load the renewed certificate: %s", e)
 
 
 def waitress_options(port):

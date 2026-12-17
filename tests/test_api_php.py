@@ -191,7 +191,9 @@ def test_remote_status_without_tailscale(media, monkeypatch):
     monkeypatch.setenv("REMOTE_BUTTONS_TAILSCALE", str(media / "no-such-tailscale"))
     r = call(media, "fppremotebuttonsRemote")
     assert r["ok"] and r["installed"] in (True, False) and r["funnel"]["on"] is False
-    assert r["want"] == {"install": False, "funnel": False, "cf_install": False, "cloudflare": False, "access": ""}
+    assert r["want"] == {"install": False, "funnel": False, "cf_install": False, "cloudflare": False,
+                         "portforward": False, "access": ""}
+    assert r["portforward"]["configured"] is False and r["portforward"]["port"] == 8443
     assert r["cloudflare"]["on"] is False and r["cloudflare"]["token"]["saved"] is False
 
 
@@ -283,3 +285,59 @@ def test_forgetting_the_token_stops_the_tunnel(media):
     call(media, "fppremotebuttonsRemoteAction", {"action": "cf-on"})
     r = call(media, "fppremotebuttonsRemoteAction", {"action": "cf-forget"})
     assert not r["cloudflare"]["token"]["saved"] and conf(media)["RemoteButtonsCloudflare"] == "0"
+
+
+# Port forwarding on the Remote access tab
+
+DUCK_TOKEN = "a7c4d0ad-114e-40ef-ba1d-d217904a50f2"
+
+
+def test_port_forwarding_name_and_token_are_saved_privately(media):
+    r = call(media, "fppremotebuttonsRemoteAction",
+             {"action": "pf-dns", "provider": "duckdns", "name": "MyShow.duckdns.org", "token": DUCK_TOKEN})
+    assert r["ok"] and r["portforward"]["host"] == "myshow.duckdns.org" and r["portforward"]["configured"]
+    assert DUCK_TOKEN not in json.dumps(r)
+    saved = media / "plugindata/fpp-remote-buttons/portforward/dns.json"
+    assert json.loads(saved.read_text()) == {"provider": "duckdns", "name": "myshow", "token": DUCK_TOKEN}
+    assert stat.S_IMODE(saved.stat().st_mode) == 0o600
+    assert "RemoteButtonsPFSetup" in conf(media)                      # wakes apply.sh to check it now
+    assert r["portforward"]["port"] == 8443 and r["portforward"]["url"] == "https://myshow.duckdns.org:8443/"
+
+
+@pytest.mark.parametrize("body, error", [
+    ({"provider": "duckdns", "name": "my show", "token": DUCK_TOKEN}, "DuckDNS subdomain"),
+    ({"provider": "duckdns", "name": "myshow", "token": "secret"}, "token shown at the top"),
+    ({"provider": "cloudflare", "name": "example", "token": "x" * 40}, "full name"),
+    ({"provider": "cloudflare", "name": "lights.example.com", "token": "x\ny" * 20}, "API token"),
+    ({"provider": "../../etc", "name": "a", "token": "b"}, "Choose DuckDNS or Cloudflare"),
+])
+def test_port_forwarding_bad_settings_are_refused(media, body, error):
+    r = call(media, "fppremotebuttonsRemoteAction", dict(body, action="pf-dns"))
+    assert not r["ok"] and error in r["error"]
+    assert not (media / "plugindata/fpp-remote-buttons/portforward/dns.json").exists()
+
+
+def test_port_forwarding_is_one_way_in_too(media):
+    call(media, "fppremotebuttonsRemoteAction", {"action": "use-portforward"})
+    call(media, "fppremotebuttonsRemoteAction", {"action": "pf-on"})
+    assert conf(media)["RemoteButtonsPF"] == "1" and conf(media)["RemoteButtonsAccess"] == "portforward"
+    r = call(media, "fppremotebuttonsRemoteAction", {"action": "use-cloudflare"})
+    assert conf(media)["RemoteButtonsPF"] == "0" and not r["want"]["portforward"]
+    call(media, "fppremotebuttonsRemoteAction", {"action": "use-portforward"})
+    call(media, "fppremotebuttonsRemoteAction", {"action": "pf-on"})
+    call(media, "fppremotebuttonsRemoteAction", {"action": "use-home"})
+    assert conf(media)["RemoteButtonsPF"] == "0"
+
+
+def test_port_forwarding_forget_closes_the_port(media):
+    call(media, "fppremotebuttonsRemoteAction", {"action": "pf-dns", "provider": "duckdns", "name": "myshow", "token": DUCK_TOKEN})
+    call(media, "fppremotebuttonsRemoteAction", {"action": "pf-on"})
+    r = call(media, "fppremotebuttonsRemoteAction", {"action": "pf-forget"})
+    assert not r["portforward"]["configured"] and conf(media)["RemoteButtonsPF"] == "0"
+    assert not (media / "plugindata/fpp-remote-buttons/portforward/dns.json").exists()
+
+
+def test_port_forwarding_outside_port(media):
+    r = call(media, "fppremotebuttonsRemoteAction", {"action": "pf-port", "outside": 443})
+    assert r["ok"] and r["portforward"]["outside_port"] == 443
+    assert not call(media, "fppremotebuttonsRemoteAction", {"action": "pf-port", "outside": 0})["ok"]

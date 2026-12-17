@@ -1,5 +1,7 @@
 Flask>=2.2,<4
 waitress>=2.1
+cheroot>=8.6        # HTTPS for port forwarding (Debian: python3-cheroot)
+certbot>=2.1        # port forwarding certificates (Debian: python3-certbot)
 requests>=2.28,<3
 qrcode>=7.3
 tzdata

@@ -168,8 +168,9 @@
     var r = remote;
     if (r) {
       var safe = r.safety || {}, mode = accessMode(r);
-      var how = mode === 'cloudflare' ? 'your Cloudflare tunnel' : 'Tailscale Funnel';
-      var wantOn = mode === 'cloudflare' ? r.want.cloudflare : r.want.funnel;
+      var how = {cloudflare: 'your Cloudflare tunnel', portforward: 'port forwarding'}[mode] || 'Tailscale Funnel';
+      var wantOn = {cloudflare: r.want.cloudflare, portforward: r.want.portforward}[mode];
+      if (mode === 'tailscale') { wantOn = r.want.funnel; }
       if (mode === 'home' && !wantsInternet) {
         add('info', 'Links work on your home network only. To let people use them from anywhere, set up remote access.', 'remote', 'Remote access');
       } else if (safe.tripped && wantOn) {
@@ -182,7 +183,7 @@
       } else if (!state.enabled) {
         add('info', 'Remote access is set up, but nothing is reachable while Remote Buttons is off.', 'remote', 'Remote access');
       } else {
-        add('todo', 'Finish setting up ' + (mode === 'cloudflare' ? 'Cloudflare Tunnel' : 'Tailscale Funnel') + ', so links work from anywhere.', 'remote', 'Remote access');
+        add('todo', 'Finish setting up ' + MODE_NAME[mode] + ', so links work from anywhere.', 'remote', 'Remote access');
       }
     }
     if (state.pushover) { add('done', 'Phone alerts are on.', 'alerts', 'Alerts'); }
@@ -549,17 +550,24 @@
     renderLinks();
   }
 
-  var remote = null;      // the last reply from GET remote (Tailscale and Cloudflare)
+  var remote = null;      // the last reply from GET remote (Tailscale, Cloudflare and port forwarding)
+  var MODE_NAME = {tailscale: 'Tailscale Funnel', cloudflare: 'Cloudflare Tunnel', portforward: 'port forwarding'};
+  // Port forwarding is public once the button page serves HTTPS for the internet (apply.sh closes it while the safety switch is tripped).
+  function pfOn(r) {
+    var pf = r.portforward || {};
+    return !!(r.want && r.want.portforward && pf.listening && pf.url && state && state.enabled);
+  }
   // The button page's public address, if the chosen way in has one working: links use it.
   function publicUrl(r) {
     if (!r) { return null; }
     var mode = accessMode(r), cf = r.cloudflare || {};
     if (mode === 'cloudflare') { return cf.on && cf.url ? cf.url : null; }
     if (mode === 'tailscale') { return r.funnel && r.funnel.on && r.funnel.url ? r.funnel.url : null; }
+    if (mode === 'portforward') { return pfOn(r) ? r.portforward.url : null; }
     return null;
   }
   function isPublic(r) {
-    return !!(r && ((r.funnel && r.funnel.on) || (r.cloudflare && r.cloudflare.on)));
+    return !!(r && ((r.funnel && r.funnel.on) || (r.cloudflare && r.cloudflare.on) || pfOn(r)));
   }
   function guestUrl(token) {
     var base = publicUrl(remote);
@@ -600,10 +608,15 @@
       remote = r;
       renderRemote();
       if (publicUrl(r) !== was) { renderLinks(); }
-    }, function (msg) { $('#rb-ts-steps, #rb-cf-steps').html('<li class="list-group-item">' + esc(msg) + '</li>'); });
+    }, function (msg) { $('#rb-ts-steps, #rb-cf-steps, #rb-pf-steps').html('<li class="list-group-item">' + esc(msg) + '</li>'); });
   }
   function busy(r) {
-    var cf = r.cloudflare || {};
+    var cf = r.cloudflare || {}, pf = r.portforward || {};
+    if (accessMode(r) === 'portforward') {
+      // Waiting for the first address check or certificate, or for the owner's phone test.
+      return pf.configured && (!pf.dns || (pf.cert && pf.cert.working) || (pf.dns.ok && !pf.cert) ||
+        (pfOn(r) && !pf.last_visit));
+    }
     if (accessMode(r) === 'cloudflare') {
       return cf.installing || (r.want && r.want.cloudflare && cf.installed && cf.token && cf.token.saved && !cf.on);
     }
@@ -618,7 +631,7 @@
     });
   }
   function remoteAction(action, extra) {
-    $('#rb-ts-steps button, #rb-cf-steps button, .rb-mode').prop('disabled', true);
+    $('#rb-ts-steps button, #rb-cf-steps button, #rb-pf-steps button, .rb-mode').prop('disabled', true);
     call('POST', 'remote', $.extend({action: action}, extra)).then(function (r) { remote = r; renderRemote(); renderLinks(); pollRemote(); }, function (msg) {
       fail(msg); renderRemote();
     });
@@ -629,7 +642,7 @@
   var wantsInternet = false;     // ticked "I understand the risks" but hasn't picked an option yet
   // The way in: the owner's choice, or, before the first choice, whatever is already set up.
   function accessMode(r) {
-    if (r.want && ['home', 'tailscale', 'cloudflare'].indexOf(r.want.access) >= 0) { return r.want.access; }
+    if (r.want && ['home', 'tailscale', 'cloudflare', 'portforward'].indexOf(r.want.access) >= 0) { return r.want.access; }
     if ((r.want && r.want.cloudflare) || (r.cloudflare && r.cloudflare.on)) { return 'cloudflare'; }
     return (r.want && r.want.funnel) || (r.funnel && r.funnel.on) ? 'tailscale' : 'home';
   }
@@ -642,12 +655,12 @@
     $('#rb-remote-warn').prop('hidden', state.enabled);
     $('#rb-risk-' + (internet ? 'internet' : 'home')).prop('checked', true);
     $('#rb-internet-options').prop('hidden', !internet);
-    $('.rb-mode').prop('disabled', function () { return $(this).is('#rb-mode-portforward'); });
+    $('.rb-mode').prop('disabled', false);
     $('.rb-mode').prop('checked', function () { return $(this).val() === mode; });
     // Agreed to the risks but no option chosen yet: say what to do next, and point at the one that works today.
     var choosing = internet && mode === 'home';
     $('#rb-mode-prompt').prop('hidden', !choosing);
-    $('label[for="rb-mode-tailscale"], label[for="rb-mode-cloudflare"]').toggleClass('rb-mode-next', choosing);
+    $('label[for^="rb-mode-"]').toggleClass('rb-mode-next', choosing);
     $('.rb-access').each(function () {
       var m = $(this).data('mode');
       $(this).prop('hidden', m === 'home' ? internet : m !== mode);
@@ -655,9 +668,11 @@
     var kept = [];
     if (r.installed && r.state === 'Running') { kept.push('Tailscale is still installed and signed in'); }
     if (r.cloudflare && r.cloudflare.token && r.cloudflare.token.saved) { kept.push('your Cloudflare tunnel token is kept'); }
+    if (r.portforward && r.portforward.configured) { kept.push('your port forwarding name and certificate are kept'); }
     $('#rb-home-note').text(kept.length ? kept.join('; ') + ' on this player; only the button page\'s public address is off.' : '');
     if (mode === 'tailscale') { renderTailscale(r); }
     if (mode === 'cloudflare') { renderCloudflare(r); }
+    if (mode === 'portforward') { renderPortForward(r); }
     renderChecklist();
   }
   // Tailscale as four steps. Done steps show a tick and one line; the current step shows what to do.
@@ -851,6 +866,155 @@
         (open ? '<div class="mt-2">' + st.body + '</div>' : '') + '</li>';
     }).join(''));
     if (keep) { $('#rb-cf-token').val(keep); }
+  }
+
+  // Port forwarding as four steps: a name for the home, the address and certificate (automatic), open the port,
+  // then the router rule and a test from a phone. remote_buttons/pfctl.py does the work.
+  var pfProvider = 'duckdns';
+  function renderPortForward(r) {
+    var pf = r.portforward || {}, badge = $('#rb-pf-badge'), safe = r.safety || {}, want = r.want || {};
+    var dns = pf.dns || {}, cert = pf.cert || {};
+    var button = function (action, label, cls) {
+      return '<button type="button" class="buttons ' + (cls || 'btn-primary') + ' rb-pf-do" data-action="' + action + '">' + label + '</button>';
+    };
+    var out = function (text) { return text ? '<pre class="small border rounded p-2 mt-2 mb-0 rb-pre">' + esc(text) + '</pre>' : ''; };
+    var link = function (url, text) { return '<a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + esc(text || url) + '</a>'; };
+    var hhmm = function (t) { return new Date(t * 1000).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}); };
+    var day = function (t) { return new Date(t * 1000).toLocaleDateString([], {month: 'short', day: 'numeric'}); };
+    var steps = [], current = -1, on = pfOn(r);
+    var testUrl = pf.url ? pf.url + 'rb-test' : '';
+
+    // 1. A name for the home
+    var name;
+    if (pf.configured) {
+      name = '<code>' + esc(pf.host) + '</code> (' + (pf.provider === 'duckdns' ? 'DuckDNS' : 'Cloudflare DNS') + ') ' +
+        button('pf-forget', 'Change', 'btn-outline-secondary btn-sm ms-1');
+    } else {
+      var duck = pfProvider === 'duckdns';
+      name = '<div class="btn-group btn-group-sm mb-2" role="group" aria-label="DNS service">' +
+          '<button type="button" class="btn ' + (duck ? 'btn-primary' : 'btn-outline-primary') + ' rb-pf-provider" data-provider="duckdns">DuckDNS (free, no domain)</button>' +
+          '<button type="button" class="btn ' + (duck ? 'btn-outline-primary' : 'btn-primary') + ' rb-pf-provider" data-provider="cloudflare">My domain on Cloudflare</button></div>' +
+        (duck ?
+          '<ol class="mb-2"><li>Go to ' + link('https://www.duckdns.org/', 'duckdns.org') + ' and sign in (with Google, GitHub and others; it\'s free).</li>' +
+            '<li>Under <b>domains</b>, type a name, e.g. <code>myshow</code>, and click <b>add domain</b>. You get <code>myshow.duckdns.org</code>.</li>' +
+            '<li>Copy your <b>token</b>, shown near the top of the page, and enter both below.</li></ol>' +
+            '<div class="row g-2 mb-2"><div class="col-md-5"><div class="input-group input-group-sm"><input class="form-control" id="rb-pf-name" ' +
+              'placeholder="myshow" aria-label="DuckDNS subdomain" autocomplete="off" spellcheck="false"><span class="input-group-text">.duckdns.org</span></div></div>' +
+            '<div class="col-md-7"><input class="form-control form-control-sm font-monospace" id="rb-pf-token" placeholder="Token, e.g. a7c4d0ad-…" ' +
+              'aria-label="DuckDNS token" autocomplete="off" spellcheck="false"></div></div>' :
+          '<p class="mb-2">Your domain must already be in your Cloudflare account. This player creates one address record (an <b>A record</b>) for the name you choose, ' +
+            'and keeps it pointed at your home.</p>' +
+            '<ol class="mb-2"><li>In ' + link('https://dash.cloudflare.com/profile/api-tokens', 'Cloudflare') + ', open your profile\'s <b>API Tokens</b> ' +
+              'and click <b>Create Token</b>.</li>' +
+            '<li>Next to <b>Edit zone DNS</b>, click <b>Use template</b>. Under <b>Zone Resources</b>, choose <b>Specific zone</b> and your domain.</li>' +
+            '<li>Click <b>Continue to summary</b>, then <b>Create Token</b>, copy the token and enter it below with the name you want, e.g. <code>lights.example.com</code>. ' +
+              'Pick a name that isn\'t used yet (not one used by a Cloudflare tunnel).</li></ol>' +
+            '<div class="row g-2 mb-2"><div class="col-md-5"><input class="form-control form-control-sm" id="rb-pf-name" placeholder="lights.example.com" ' +
+              'aria-label="Name for the button page" autocomplete="off" spellcheck="false"></div>' +
+            '<div class="col-md-7"><input class="form-control form-control-sm font-monospace" id="rb-pf-token" placeholder="API token" ' +
+              'aria-label="Cloudflare API token" autocomplete="off" spellcheck="false"></div></div>') +
+        button('pf-dns', 'Save') +
+        '<p class="small text-body-secondary mt-2 mb-0">The token stays on this player and is never shown again.</p>';
+    }
+    steps.push({title: 'A name for your home', done: pf.configured, body: name});
+
+    // 2. Address and certificate (automatic)
+    var auto, autoDone = !!(dns.ok && cert.ok);
+    if (!pf.configured) {
+      auto = '<p class="mb-0">Automatic: this player keeps the name pointed at your home and gets a free HTTPS certificate from Let\'s Encrypt.</p>';
+    } else if (pf.packages === false) {
+      auto = '<div class="alert alert-danger mb-0">A part this needs is missing (python3-certbot or python3-cheroot). Reinstall the plugin from Plugin Manager.</div>';
+    } else if (!pf.dns) {
+      auto = '<p class="mb-0">Checking your home\'s internet address…</p>';
+    } else if (!dns.ok) {
+      auto = '<p><b>Couldn\'t update the name.</b></p>' + out(dns.error) + '<p class="small mt-2">Fix it, then ' + button('pf-check', 'Try again', 'btn-outline-primary btn-sm') +
+        ', or click <b>Change</b> above to enter the name and token again.</p>';
+    } else {
+      var lines = ['<li><code>' + esc(pf.host) + '</code> points at your home\'s internet address, <code>' + esc(dns.ip) + '</code>. Checked every 5 minutes.</li>'];
+      if (cert.ok) {
+        lines.push('<li>HTTPS certificate from Let\'s Encrypt, valid until ' + esc(day(cert.not_after)) + '. It renews by itself.</li>');
+      } else if (cert.working || !pf.cert) {
+        lines.push('<li>Getting an HTTPS certificate from Let\'s Encrypt. This takes a minute or two.</li>');
+      } else {
+        lines.push('<li><b>Couldn\'t get the HTTPS certificate.</b> It tries again within the hour.' + out(cert.error) + '</li>');
+      }
+      auto = '<ul class="mb-' + (cert.ok || cert.working || !pf.cert ? '0' : '2') + '">' + lines.join('') + '</ul>' +
+        (!cert.ok && !cert.working && pf.cert ? button('pf-check', 'Try now', 'btn-outline-primary btn-sm') : '');
+    }
+    steps.push({title: 'Your address and HTTPS certificate', done: autoDone, body: autoDone ?
+      '<code>' + esc(dns.ip) + '</code>, certificate until ' + esc(day(cert.not_after)) + '.' : auto});
+
+    // 3. Open the port
+    var open, openDone = on;
+    if (safe.tripped && want.portforward) {
+      openDone = false;
+      badge.text('Paused for safety').attr('class', 'badge text-bg-danger');
+      open = '<div class="alert alert-danger mb-2"><b>Closed by the safety switch' + (safe.since ? ' at ' + esc(hhmm(safe.since)) : '') +
+        '.</b> ' + esc(safe.reason || '') + '. ' +
+        (safe.until ? 'It opens again by itself at ' + esc(hhmm(safe.until)) + '.' : 'It stays closed until you open it again.') +
+        ' Links still work on your home network.</div>' + button('pf-on', 'Open the port now', 'btn-outline-primary');
+    } else if (on) {
+      open = 'The button page listens for the internet with HTTPS on port <code>' + esc(pf.port) + '</code>. ' + button('pf-off', 'Close the port', 'btn-outline-danger btn-sm ms-1');
+    } else if (want.portforward && state.enabled && autoDone) {
+      open = '<p class="mb-0">Opening…</p>';
+    } else {
+      open = '<p>The button page, and nothing else, starts listening with HTTPS on port <code>' + esc(pf.port || 8443) + '</code>. ' +
+        'Nobody outside your home reaches it until you forward that port on your router (next step).</p>' +
+        (!state.enabled ? '<p class="mb-0 text-body-secondary">Turn Remote Buttons on (Status tab) first.</p>' :
+          autoDone ? button('pf-on', 'Open the port') : '');
+    }
+    steps.push({title: 'Open the port on this player', done: openDone, body: open});
+
+    // 4. Router rule and test
+    var visited = pf.last_visit && on;
+    var rule = '<table class="table table-sm w-auto mb-2"><tbody>' +
+      '<tr><th class="fw-normal text-body-secondary">Outside (external) port</th><td><code>' + esc(pf.outside_port || pf.port || 8443) + '</code></td></tr>' +
+      '<tr><th class="fw-normal text-body-secondary">Inside (internal) IP address</th><td><code>' + esc(pf.lan_ip || 'this player\'s address') + '</code></td></tr>' +
+      '<tr><th class="fw-normal text-body-secondary">Inside (internal) port</th><td><code>' + esc(pf.port || 8443) + '</code></td></tr>' +
+      '<tr><th class="fw-normal text-body-secondary">Protocol</th><td><code>TCP</code></td></tr></tbody></table>';
+    var router = '<p class="mb-2">In your router\'s app or web page, find <b>Port forwarding</b> (also called <i>Virtual server</i>, <i>NAT</i> or ' +
+        '<i>Applications</i>) and add this rule:</p>' + rule +
+      '<p class="small text-body-secondary mb-2">Also reserve this player\'s address in the router (<i>DHCP reservation</i> or <i>static lease</i>), ' +
+        'so the rule keeps pointing at it.</p>';
+    var test = '<p class="mb-2"><b>Test it from your phone with Wi-Fi off</b> (many routers can\'t reach their own address from inside the home): open ' +
+      '<code class="user-select-all">' + esc(testUrl) + '</code>. It should say "It works", and this step turns green.</p>';
+    var trouble = '<details class="small"><summary>It doesn\'t work</summary><ul class="mt-2 mb-0">' +
+      '<li>Check the rule above, port numbers included, and that it\'s turned on. Some routers need a restart after a change.</li>' +
+      '<li>If your router shows its own internet (WAN) address and it isn\'t <code>' + esc(dns.ip || '') + '</code>, or it starts with ' +
+        '<code>100.64</code>–<code>100.127</code>, your internet provider shares one address among many homes (common with Starlink, ' +
+        'T-Mobile, Verizon home internet and some fiber). Port forwarding can\'t work there: choose <b>Tailscale Funnel</b> or ' +
+        '<b>Cloudflare Tunnel</b> above instead.</li>' +
+      '<li>Some providers block incoming connections, or need you to turn them on in their own app.</li></ul></details>';
+    var fwd;
+    if (visited) {
+      if (!badge.hasClass('text-bg-danger')) { badge.text('Public').attr('class', 'badge text-bg-success'); }
+      fwd = '<div class="alert alert-success mb-2"><p class="mb-2"><b>The button page is public.</b> Reached from the internet at ' + esc(hhmm(pf.last_visit)) +
+        '. Its address is <code class="rb-base-url">' + esc(pf.url) + '</code></p>' +
+        '<p class="mb-0">That address on its own always shows "Not found", to anyone, on purpose. Only each person\'s own link opens their buttons: ' +
+        'the address plus their private code, from the People &amp; links tab. Those links now use this address and work from anywhere.</p></div>' +
+        '<details class="small"><summary>The router rule</summary>' + rule + '</details>';
+    } else if (on) {
+      fwd = router + test + trouble;
+    } else {
+      fwd = router;
+    }
+    steps.push({title: 'Forward the port on your router and test it', done: !!visited, body: fwd});
+
+    for (var i = 0; i < steps.length; i++) { if (!steps[i].done) { current = i; break; } }
+    if (!badge.hasClass('text-bg-danger') && !visited) {
+      badge.text(current === 0 ? 'Not set up' : on ? 'Waiting for a test' : 'Step ' + (current + 1) + ' of 4').attr('class', 'badge text-bg-' + (on ? 'warning' : 'secondary'));
+    }
+    var keepName = $('#rb-pf-name').val(), keepToken = $('#rb-pf-token').val();
+    $('#rb-pf-steps').html(steps.map(function (st, k) {
+      var mark = st.done ? '<span class="text-success fw-bold">✓</span> ' : '';
+      var open = k === current || (k === 3 && visited);
+      var cls = 'list-group-item' + (k === current ? ' list-group-item-primary' : '') + (!st.done && k > current && current >= 0 ? ' text-body-secondary' : '');
+      return '<li class="' + cls + '"><span class="fw-semibold">' + mark + st.title + '</span>' +
+        (st.done && !open ? '<span class="small ms-2">' + st.body + '</span>' : '') +
+        (open ? '<div class="mt-2">' + st.body + '</div>' : '') + '</li>';
+    }).join(''));
+    if (keepName) { $('#rb-pf-name').val(keepName); }
+    if (keepToken) { $('#rb-pf-token').val(keepToken); }
   }
 
   // Advanced: the safety switch and link-guessing limits (only on the page at FPP's Advanced level)
@@ -1083,9 +1247,10 @@
       }
       wantsInternet = false;
       if (mode === 'home') { renderRemote(); return; }
-      if (remote && (isPublic(remote) || remote.want.funnel || remote.want.cloudflare) &&
+      if (remote && (isPublic(remote) || remote.want.funnel || remote.want.cloudflare || remote.want.portforward) &&
           !confirm('Take the button page off the internet? Links stop working away from home. ' +
-                   (mode === 'cloudflare' ? 'cloudflared stays installed and your tunnel token is kept.' : 'Tailscale stays installed and signed in.'))) {
+                   ({cloudflare: 'cloudflared stays installed and your tunnel token is kept.',
+                     portforward: 'The port closes; remove the rule from your router too.'}[mode] || 'Tailscale stays installed and signed in.'))) {
         renderRemote();
         return;
       }
@@ -1093,14 +1258,31 @@
     });
     $('.rb-mode').on('change', function () {
       var want = $(this).val(), now = accessMode(remote || {});
-      if (want === now || (want !== 'tailscale' && want !== 'cloudflare')) { return; }
+      if (want === now || !MODE_NAME[want]) { return; }
       // One way in at a time: switching takes the other one's public address off (links change).
-      if (isPublic(remote) && !confirm('Switch to ' + (want === 'cloudflare' ? 'Cloudflare Tunnel' : 'Tailscale Funnel') +
+      if (isPublic(remote) && !confirm('Switch to ' + MODE_NAME[want] +
           '? The current public address stops working, and everyone\'s links change once the new one is set up.')) {
         renderRemote();
         return;
       }
-      remoteAction(want === 'cloudflare' ? 'use-cloudflare' : 'use-tailscale');
+      remoteAction('use-' + want);
+    });
+    $('#rb-pf-steps').on('click', '.rb-pf-provider', function () {
+      pfProvider = $(this).data('provider');
+      $('#rb-pf-name, #rb-pf-token').val('');
+      renderRemote();
+    }).on('click', '.rb-pf-do', function () {
+      var action = $(this).data('action');
+      if (action === 'pf-on' && !confirm('Open the port? Once your router forwards it, anyone with a person\'s link can press their buttons from anywhere.')) { return; }
+      if (action === 'pf-off' && !confirm('Close the port? Links stop working away from home until you open it again.')) { return; }
+      if (action === 'pf-forget' && !confirm('Enter a different name? The port closes until the new name has its certificate. ' +
+          'The old name stays at DuckDNS or Cloudflare until you delete it there.')) { return; }
+      if (action === 'pf-dns') {
+        var name = $('#rb-pf-name').val().trim(), token = $('#rb-pf-token').val().trim();
+        if (!name || !token) { return fail('Enter the name and the token first.'); }
+        return remoteAction('pf-dns', {provider: pfProvider, name: name, token: token});
+      }
+      remoteAction(action);
     });
     $('#rb-cf-steps').on('click', '.rb-cf-do', function () {
       var action = $(this).data('action');

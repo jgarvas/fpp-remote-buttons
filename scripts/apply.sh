@@ -11,6 +11,8 @@
 #   RemoteButtonsCloudflareInstall = 1         install cloudflared (pinned source), if missing
 #   RemoteButtonsCloudflare = 1 / 0            run or stop the owner's Cloudflare tunnel
 #   RemoteButtonsCloudflareToken = <number>    a new tunnel token was saved: restart the tunnel with it
+#   RemoteButtonsPF = 1 / 0, RemoteButtonsPFPort   port forwarding: the button page serves HTTPS on that port
+#   RemoteButtonsPFSetup = <number>            new port forwarding settings: check the address and certificate now
 #   (and plugindata/.../breaker.json)          the safety switch: off while "tripped" is true
 : "${FPPDIR:=/opt/fpp}"
 . "${FPPDIR}/scripts/common"
@@ -23,6 +25,7 @@ DATA="${MEDIADIR}/plugindata/${REPO}"
 TS_DIR="${DATA}/tailscale"
 CF_DIR="${DATA}/cloudflare"
 CF_UNIT=fpp-remote-buttons-cloudflared.service
+PF_DIR="${DATA}/portforward"
 PLUGIN_LOG="${LOGDIR}/plugin-${REPO}.log"
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') apply: $*" >> "$PLUGIN_LOG"; }
 # The log is shared with the button page, which runs as fpp: keep it owned by fpp, like FPP's own logs.
@@ -34,10 +37,37 @@ setting() {   # the value of one `key = "value"` line, quotes optional
 PORT="$(setting RemoteButtonsPort)"
 case "$PORT" in ''|*[!0-9]*) PORT=8098 ;; esac
 
+# The safety switch (remote_buttons/breaker.py) takes the public address off while tripped, without
+# changing the owner's setting; it comes back when the trip clears.
+tripped="$(python3 -c 'import json,sys; print(1 if json.load(open(sys.argv[1])).get("tripped") else 0)' "$DATA/breaker.json" 2>/dev/null)"
+
+# --- Port forwarding: decided first, because the button page itself serves the HTTPS port ----
+pf_port=""
+pf_why=""
+if [ "$(setting RemoteButtonsAccess)" = "portforward" ] && [ "$(setting RemoteButtonsPF)" = "1" ]; then
+    if [ "$tripped" = "1" ]; then
+        pf_why=" by the safety switch"
+    else
+        pf_port="$(setting RemoteButtonsPFPort)"
+        case "$pf_port" in ''|*[!0-9]*) pf_port=8443 ;; esac
+        if [ "$pf_port" -le 1024 ] || [ "$pf_port" -gt 65535 ] || [ "$pf_port" = "$PORT" ]; then pf_port=8443; fi
+    fi
+fi
+if [ -n "$pf_port" ] && [ "$(setting RemoteButtonsEnabled)" = "1" ]; then
+    if [ "$(cat "$PF_DIR/listen" 2>/dev/null)" != "$pf_port" ]; then
+        install -d -m 0700 -o fpp -g fpp "$PF_DIR"
+        echo "$pf_port" > "$PF_DIR/listen"; chown fpp:fpp "$PF_DIR/listen"
+        log "port forwarding on: HTTPS on port $pf_port"
+    fi
+elif [ -f "$PF_DIR/listen" ]; then
+    rm -f "$PF_DIR/listen"
+    log "port forwarding off${pf_why}"
+fi
+
 # --- The button page ---------------------------------------------------------------------
 applied="${DATA}/.applied"          # what was last applied; fpp_install.sh removes it to force a restart
 if [ "$(setting RemoteButtonsEnabled)" = "1" ]; then
-    want="on $PORT"
+    want="on $PORT${pf_port:+ https $pf_port}"
     if [ "$(cat "$applied" 2>/dev/null)" != "$want" ] || ! systemctl is-active --quiet "$SERVICE"; then
         systemctl enable "$SERVICE" 2>/dev/null
         if systemctl restart "$SERVICE"; then
@@ -68,9 +98,6 @@ job() {       # run a long step as its own job, so it outlives this script; outp
     systemd-run --quiet --collect --unit="$name" -p StandardOutput="truncate:$dir/$out" \
         -p StandardError=inherit -p TimeoutStopSec=5 "$@"
 }
-# The safety switch (remote_buttons/breaker.py) takes the public address off while tripped, without
-# changing the owner's setting; it comes back when the trip clears.
-tripped="$(python3 -c 'import json,sys; print(1 if json.load(open(sys.argv[1])).get("tripped") else 0)' "$DATA/breaker.json" 2>/dev/null)"
 supported_debian() {   # the releases the plugin installs Tailscale or cloudflared on
     . "${REMOTE_BUTTONS_OS_RELEASE:-/etc/os-release}"   # tests point this elsewhere
     case "${ID}:${VERSION_CODENAME}" in debian:bookworm|debian:trixie) return 0 ;; *) return 1 ;; esac
@@ -185,5 +212,23 @@ elif systemctl is-enabled --quiet "$CF_UNIT" 2>/dev/null || systemctl is-active 
     systemctl disable --now "$CF_UNIT" 2>/dev/null
     rm -f "$cf_applied"
     log "Cloudflare tunnel off${cf_why}"
+fi
+
+# --- Port forwarding: the address and certificate job ---------------------------------------
+# Runs as fpp every 5 minutes (fpp-remote-buttons-pf.timer) while port forwarding is chosen and set up.
+PF_TIMER=fpp-remote-buttons-pf.timer
+if [ "$(setting RemoteButtonsAccess)" = "portforward" ] && [ -s "$PF_DIR/dns.json" ]; then
+    if ! systemctl is-active --quiet "$PF_TIMER"; then
+        systemctl enable --now "$PF_TIMER" 2>/dev/null && log "port forwarding: keeping the address and certificate current"
+    fi
+    setup="$(setting RemoteButtonsPFSetup)"
+    case "$setup" in *[!0-9]*) setup="" ;; esac
+    if [ -n "$setup" ] && [ "$setup" != "$(cat "$PF_DIR/setup.done" 2>/dev/null)" ]; then
+        echo "$setup" > "$PF_DIR/setup.done"
+        systemctl start --no-block fpp-remote-buttons-pf.service
+    fi
+elif systemctl is-enabled --quiet "$PF_TIMER" 2>/dev/null || systemctl is-active --quiet "$PF_TIMER"; then
+    systemctl disable --now "$PF_TIMER" 2>/dev/null
+    log "port forwarding: stopped keeping the address current"
 fi
 exit 0

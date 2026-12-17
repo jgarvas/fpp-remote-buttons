@@ -1,0 +1,12 @@
+# Installed by scripts/fpp_install.sh from systemd/fpp-remote-buttons-pf.timer.in. Enabled by
+# scripts/apply.sh only while port forwarding is chosen and set up; removed on uninstall.
+[Unit]
+Description=Remote Buttons for FPP: keep the port forwarding address and certificate current
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+RandomizedDelaySec=30s
+
+[Install]
+WantedBy=timers.target

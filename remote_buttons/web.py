@@ -14,7 +14,7 @@ from pathlib import Path
 from flask import Flask, abort, g, jsonify, redirect, render_template, request
 
 from .alerts import Alerts
-from .breaker import Breaker
+from .breaker import Breaker, is_public
 from .config import load
 from .fpp import FPPError
 from .pins import COOKIE
@@ -164,9 +164,24 @@ def create_app(config_path=None, secrets_path=None, data_dir=None, alerts=None,
             return request.headers["Cf-Connecting-IP"].strip()[:64]
         return peer
 
+    pf_visit = {"at": 0.0}
+
     @app.before_request
     def count_for_breaker():
-        app.breaker.hit(request.headers)
+        app.breaker.hit(request.headers, request.remote_addr)
+        if is_public(request.remote_addr) and time.time() - pf_visit["at"] > 60:
+            # Port forwarding: the settings page shows "reached from the internet" from this.
+            pf_visit["at"] = time.time()
+            try:
+                (Path(app.relay.data) / "portforward" / "last-visit").write_text(f"{pf_visit['at']:.0f}\n")
+            except OSError:
+                pass
+
+    @app.get("/rb-test")
+    def reachable():
+        # The owner's test for port forwarding: the same answer for anyone, nothing private.
+        return ("<!doctype html><meta name=viewport content='width=device-width'><title>Remote Buttons</title>"
+                "<h1>It works</h1><p>Remote Buttons is reachable from here. You can close this page.</p>")
 
     @app.before_request
     def refuse_guessers():

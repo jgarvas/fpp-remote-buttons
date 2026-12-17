@@ -388,12 +388,19 @@ function fppremotebuttonsRemote() {
     $status['ok'] = true;
     $cf = json_decode((string)fppremotebuttonsTool('status', '', 'remote_buttons.cfctl', array(fppremotebuttonsPath('data'), (string)$port)), true);
     $status['cloudflare'] = is_array($cf) ? $cf : array('installed' => false, 'error' => 'Could not read the Cloudflare tunnel\'s state. See the plugin log.');
+    $outside = intval(fppremotebuttonsSetting('RemoteButtonsPFExternal', fppremotebuttonsSetting('RemoteButtonsPFPort', '8443')));
+    $pf = json_decode((string)fppremotebuttonsTool('status', '', 'remote_buttons.pfctl', array(fppremotebuttonsPath('data'), (string)$outside)), true);
+    $status['portforward'] = is_array($pf) ? $pf : array('configured' => false, 'error' => 'Could not read the port forwarding state. See the plugin log.');
+    $status['portforward']['port'] = intval(fppremotebuttonsSetting('RemoteButtonsPFPort', '8443'));
+    $status['portforward']['outside_port'] = $outside;
+    $status['portforward']['lan_ip'] = fppremotebuttonsLanIp();
     $status['want'] = array(
         'install' => fppremotebuttonsSetting('RemoteButtonsTailscaleInstall', '0') === '1',
         'funnel' => fppremotebuttonsSetting('RemoteButtonsFunnel', '') === '1',
         'cf_install' => fppremotebuttonsSetting('RemoteButtonsCloudflareInstall', '0') === '1',
         'cloudflare' => fppremotebuttonsSetting('RemoteButtonsCloudflare', '') === '1',
-        // The way in chosen on the Remote access tab: "home", "tailscale" or "cloudflare" ("" before the first choice).
+        'portforward' => fppremotebuttonsSetting('RemoteButtonsPF', '') === '1',
+        // The way in chosen on the Remote access tab: "home", "tailscale", "cloudflare" or "portforward" ("" before the first choice).
         'access' => fppremotebuttonsSetting('RemoteButtonsAccess', ''),
     );
     return fppremotebuttonsReply($status);
@@ -421,6 +428,53 @@ function fppremotebuttonsCloudflareToken($text) {
 // cloudflared, start a Tailscale login, turn the plugin's Funnel entry or Cloudflare tunnel on or
 // off, or records the chosen way in. Only these values, nothing else. One way in at a time:
 // choosing one turns the other's public address off, so links have one address.
+// This player's address on the home network, for the router's port forwarding rule.
+function fppremotebuttonsLanIp() {
+    $ip = isset($_SERVER['SERVER_ADDR']) ? $_SERVER['SERVER_ADDR'] : '';
+    if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) && !preg_match('/^127\./', $ip)) {
+        return $ip;
+    }
+    foreach (preg_split('/\s+/', trim((string)@shell_exec('hostname -I 2>/dev/null'))) as $candidate) {
+        if (filter_var($candidate, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) && !preg_match('/^(127|169\.254|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\./', $candidate)) {
+            return $candidate;
+        }
+    }
+    return null;
+}
+
+// Port forwarding's name and token, from the settings page. DuckDNS: the subdomain (a full
+// "x.duckdns.org" is accepted) and the account token. Cloudflare: the full hostname and an API token.
+function fppremotebuttonsPortForwardDns($body) {
+    $provider = isset($body['provider']) ? (string)$body['provider'] : '';
+    $name = strtolower(trim(isset($body['name']) ? (string)$body['name'] : ''));
+    $token = trim(isset($body['token']) ? (string)$body['token'] : '');
+    if ($provider === 'duckdns') {
+        $name = preg_replace('/\.duckdns\.org\.?$/', '', preg_replace('#^https?://#', '', $name));
+        if (!preg_match('/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/', $name)) {
+            return 'Enter your DuckDNS subdomain, e.g. myshow (for myshow.duckdns.org).';
+        }
+        if (!preg_match('/^[0-9a-f-]{36}$/', $token)) {
+            return 'Paste the token shown at the top of duckdns.org after you sign in.';
+        }
+    } else if ($provider === 'cloudflare') {
+        $name = rtrim(preg_replace('#^https?://#', '', $name), '/.');
+        if (!preg_match('/^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/', $name)) {
+            return 'Enter the full name for the button page, e.g. lights.example.com.';
+        }
+        if (!preg_match('/^[A-Za-z0-9_-]{30,100}$/', $token)) {
+            return 'Paste the Cloudflare API token (made from the "Edit zone DNS" template).';
+        }
+    } else {
+        return 'Choose DuckDNS or Cloudflare.';
+    }
+    $dir = fppremotebuttonsPath('portforward');
+    if (!is_dir($dir)) {
+        @mkdir($dir, 0700, true);
+    }
+    $json = json_encode(array('provider' => $provider, 'name' => $name, 'token' => $token), JSON_UNESCAPED_SLASHES);
+    return fppremotebuttonsWriteRaw('portforward/dns.json', $json . "\n") ? null : 'Could not save. See the plugin log.';
+}
+
 function fppremotebuttonsRemoteAction() {
     $body = fppremotebuttonsBody();
     $action = isset($body['action']) ? (string)$body['action'] : '';
@@ -444,15 +498,53 @@ function fppremotebuttonsRemoteAction() {
             WriteSettingToFile('RemoteButtonsAccess', 'home', FPPREMOTEBUTTONS_REPO);
             WriteSettingToFile('RemoteButtonsFunnel', '0', FPPREMOTEBUTTONS_REPO);
             WriteSettingToFile('RemoteButtonsCloudflare', '0', FPPREMOTEBUTTONS_REPO);
+            WriteSettingToFile('RemoteButtonsPF', '0', FPPREMOTEBUTTONS_REPO);
             break;
         case 'use-tailscale':
             // Only shows the Tailscale steps; nothing is installed or published until those buttons are clicked.
             WriteSettingToFile('RemoteButtonsAccess', 'tailscale', FPPREMOTEBUTTONS_REPO);
             WriteSettingToFile('RemoteButtonsCloudflare', '0', FPPREMOTEBUTTONS_REPO);
+            WriteSettingToFile('RemoteButtonsPF', '0', FPPREMOTEBUTTONS_REPO);
             break;
         case 'use-cloudflare':
             WriteSettingToFile('RemoteButtonsAccess', 'cloudflare', FPPREMOTEBUTTONS_REPO);
             WriteSettingToFile('RemoteButtonsFunnel', '0', FPPREMOTEBUTTONS_REPO);
+            WriteSettingToFile('RemoteButtonsPF', '0', FPPREMOTEBUTTONS_REPO);
+            break;
+        case 'use-portforward':
+            WriteSettingToFile('RemoteButtonsAccess', 'portforward', FPPREMOTEBUTTONS_REPO);
+            WriteSettingToFile('RemoteButtonsFunnel', '0', FPPREMOTEBUTTONS_REPO);
+            WriteSettingToFile('RemoteButtonsCloudflare', '0', FPPREMOTEBUTTONS_REPO);
+            break;
+        case 'pf-dns':
+            $error = fppremotebuttonsPortForwardDns($body);
+            if ($error !== null) {
+                return fppremotebuttonsReply(array('ok' => false, 'error' => $error));
+            }
+            WriteSettingToFile('RemoteButtonsPFSetup', (string)time(), FPPREMOTEBUTTONS_REPO);    // check it now
+            break;
+        case 'pf-check':
+            WriteSettingToFile('RemoteButtonsPFSetup', (string)time(), FPPREMOTEBUTTONS_REPO);
+            break;
+        case 'pf-forget':
+            WriteSettingToFile('RemoteButtonsPF', '0', FPPREMOTEBUTTONS_REPO);
+            @unlink(fppremotebuttonsPath('portforward/dns.json'));
+            WriteSettingToFile('RemoteButtonsPFSetup', (string)time(), FPPREMOTEBUTTONS_REPO);
+            break;
+        case 'pf-port':
+            $outside = isset($body['outside']) ? intval($body['outside']) : 0;
+            if ($outside < 1 || $outside > 65535) {
+                return fppremotebuttonsReply(array('ok' => false, 'error' => 'The outside port is a number from 1 to 65535.'));
+            }
+            WriteSettingToFile('RemoteButtonsPFExternal', (string)$outside, FPPREMOTEBUTTONS_REPO);
+            break;
+        case 'pf-on':
+            // The owner's click also resets the safety switch, as for the tunnels.
+            fppremotebuttonsWrite('breaker.json', array('tripped' => false, 'trips' => array()));
+            WriteSettingToFile('RemoteButtonsPF', '1', FPPREMOTEBUTTONS_REPO);
+            break;
+        case 'pf-off':
+            WriteSettingToFile('RemoteButtonsPF', '0', FPPREMOTEBUTTONS_REPO);
             break;
         case 'cf-install':
             WriteSettingToFile('RemoteButtonsCloudflareInstall', '1', FPPREMOTEBUTTONS_REPO);

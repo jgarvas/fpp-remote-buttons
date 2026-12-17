@@ -1,0 +1,30 @@
+# Installed by scripts/fpp_install.sh from systemd/fpp-remote-buttons-pf.service.in. Started by its
+# timer (and by scripts/apply.sh when the owner saves the port forwarding settings), only while
+# port forwarding is chosen on the Remote access tab.
+# Keeps the owner's name (DuckDNS or their Cloudflare domain) pointed at this home, and gets or
+# renews the button page's HTTPS certificate from Let's Encrypt through a DNS check.
+[Unit]
+Description=Remote Buttons for FPP: address and HTTPS certificate for port forwarding
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=fpp
+Group=fpp
+WorkingDirectory=@PLUGINDIR@
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -m remote_buttons.pfctl tick @MEDIADIR@/plugindata/fpp-remote-buttons
+TimeoutStartSec=15min
+Nice=15
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=@MEDIADIR@/plugindata/fpp-remote-buttons
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=

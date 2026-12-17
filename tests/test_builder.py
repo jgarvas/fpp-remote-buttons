@@ -495,3 +495,23 @@ def test_cloudflare_visitor_address_is_used_only_from_the_local_tunnel(app, fpp)
            environ_base={"REMOTE_ADDR": "192.168.1.50"})                                         # faked on the LAN
     ips = [e["ip"] for e in audit(app) if e["action"] == "radio"]
     assert ips == ["203.0.113.9", "192.168.1.50"]
+
+
+def test_port_forwarding_test_page_and_last_visit(app):
+    """The owner's phone test for port forwarding: anyone gets the same page; an internet visit is noted."""
+    pf = app.relay.data / "portforward"
+    pf.mkdir(exist_ok=True)
+    c = app.test_client()
+    r = c.get("/rb-test", environ_base={"REMOTE_ADDR": "192.168.1.20"})
+    assert r.status_code == 200 and b"It works" in r.data
+    assert not (pf / "last-visit").exists()                       # the home network doesn't count
+    c.get("/rb-test", environ_base={"REMOTE_ADDR": "8.8.8.8"})
+    assert abs(float((pf / "last-visit").read_text()) - time.time()) < 5
+
+
+def test_internet_visitors_through_a_forwarded_port_count_for_the_safety_switch(app):
+    before = len(app.breaker.hits)
+    c = app.test_client()
+    c.get("/rb-test", environ_base={"REMOTE_ADDR": "192.168.1.20"})
+    c.get("/rb-test", environ_base={"REMOTE_ADDR": "8.8.8.8"})
+    assert len(app.breaker.hits) == before + 1

@@ -157,8 +157,8 @@ function rbInfo($id, $text) {
 
       <div id="rb-internet-options" hidden>
         <div id="rb-mode-prompt" class="alert alert-info" hidden><b>Next: choose how people reach their buttons.</b>
-          Click <b>Tailscale Funnel</b> (no domain needed) or <b>Cloudflare Tunnel</b> (if you have a domain on Cloudflare) below to start
-          setting it up. Port forwarding is coming soon.</div>
+          Click <b>Tailscale Funnel</b> (no domain needed), <b>Cloudflare Tunnel</b> (if you have a domain on Cloudflare) or
+          <b>Port forwarding</b> (if you can change your router's settings) below to start setting it up.</div>
         <p>Choose how people reach their buttons from the internet:</p>
         <div class="row g-2 mb-3" role="radiogroup" aria-label="Way in from the internet">
         <div class="col-md-6 col-lg-4 position-relative">
@@ -179,12 +179,12 @@ function rbInfo($id, $text) {
           </label>
           <button type="button" class="btn btn-sm rb-topo-btn" data-bs-toggle="modal" data-bs-target="#rb-topology-cf">How it connects</button>
         </div>
-        <div class="col-md-6 col-lg-4">
-          <input type="radio" class="btn-check rb-mode" name="rb-mode" id="rb-mode-portforward" value="portforward" autocomplete="off" disabled>
+        <div class="col-md-6 col-lg-4 position-relative">
+          <input type="radio" class="btn-check rb-mode" name="rb-mode" id="rb-mode-portforward" value="portforward" autocomplete="off">
           <label class="btn btn-outline-primary w-100 h-100 text-start p-3 rb-mode-card" for="rb-mode-portforward">
-            <span class="d-block fw-semibold mb-1">Port forwarding <span class="badge text-bg-secondary ms-1">Coming soon</span></span>
-            <span class="d-block small">Open one port on your router; a DuckDNS name or your own domain points at your home.</span>
-            <span class="d-block small mt-2 opacity-75">Router change needed</span>
+            <span class="d-block fw-semibold mb-1">Port forwarding <span class="badge text-bg-secondary ms-1">No account</span></span>
+            <span class="d-block small">Open one port on your router; a free DuckDNS name (or your own domain) points at your home. No tunnel service in between.</span>
+            <span class="d-block small mt-2 opacity-75 rb-mode-note">Router change needed. Some internet providers don't allow it.</span>
           </label>
         </div>
         </div>
@@ -232,12 +232,34 @@ function rbInfo($id, $text) {
               <code>cloudflared</code> package only, and installs it. Uninstalling this plugin removes it again, but only if the plugin installed it.</li>
             <li>The tunnel itself is yours: you create it in your Cloudflare account and paste its token here. The token stays on this player,
               readable only by FPP's user, and is deleted when you uninstall the plugin. The tunnel stays in your Cloudflare account until you delete it there.</li>
-            <li><b>Make public</b> runs the tunnel as its own locked-down service. It connects out to Cloudflare; nothing is opened on your router.</li>
+            <li><b>Connect the tunnel</b> runs it as its own locked-down service. It connects out to Cloudflare; nothing is opened on your router.</li>
             <li>Which address leads where is set in Cloudflare (the tunnel's public hostname). This page shows those routes and warns you if the
               tunnel publishes anything other than the button page, such as FPP's own pages.</li>
             <li>Choosing <b>Home network only</b> or Tailscale later stops the tunnel. cloudflared stays installed and the token is kept.</li>
             <li>Public addresses are found by internet scanners within minutes. They see "Not found": each person's link is a long random code,
               and addresses that keep guessing are blocked for a while.</li>
+          </ul>
+        </details>
+      </div>
+
+      <div class="rb-access" data-mode="portforward" hidden>
+        <div id="rb-pf" class="card mb-3"><div class="card-body">
+          <h5 class="card-title">Port forwarding <span id="rb-pf-badge" class="badge text-bg-secondary">…</span></h5>
+          <ol id="rb-pf-steps" class="list-group list-group-numbered mb-0"></ol>
+        </div></div>
+        <details class="border rounded p-3">
+          <summary class="fw-semibold">What does this change on my player?</summary>
+          <ul class="mt-2 mb-0">
+            <li>Every 5 minutes, this player tells DuckDNS (or Cloudflare's DNS, for your own domain) your home's current internet address,
+              so the name keeps working when your provider changes it. The token you paste stays on this player, readable only by FPP's user.</li>
+            <li>It gets a free HTTPS certificate for that name from Let's Encrypt, and renews it by itself. The check is done through DNS,
+              so no other port is opened, and no email address is sent.</li>
+            <li><b>Open the port</b> makes the button page, and nothing else, listen with HTTPS on the port you choose (8443 unless you change it).
+              FPP's own pages are never on that port. The forwarding rule on your router is yours to add and remove.</li>
+            <li>Your home's internet address becomes public under that name. Public addresses are found by internet scanners within minutes.
+              They see "Not found": each person's link is a long random code, and addresses that keep guessing are blocked for a while.</li>
+            <li>Choosing <b>Home network only</b> or a tunnel later closes the port and stops the address updates. Remove the rule from your router too.
+              Uninstalling the plugin deletes the token and certificate; delete the DNS name at DuckDNS or Cloudflare yourself if you no longer want it.</li>
           </ul>
         </details>
       </div>

@@ -2,7 +2,7 @@
 	"repoName": "fpp-remote-buttons",
 	"name": "Remote Buttons",
 	"author": "Jeff Garvas",
-	"description": "Allow your neighbors to play courtesy messages for your visitors if they block a driveway or play music too loudly. Remote Buttons lets you create internet-accessible, one-click show control buttons to share with neighbors and family—or just use yourself. Play an announcement over the show, pause, resume, start a playlist, stop, or run specific FPP commands, all without exposing the FPP web UI to the internet. Remote access uses Tailscale Funnel or Cloudflare Tunnel (third-party services); the plugin can install Tailscale from pkgs.tailscale.com, or cloudflared from pkg.cloudflare.com, if you ask it to.\n\nYou choose which buttons each person sees, with an optional PIN for risky functions. Button presses are logged on this player for 30 days, and optional phone alerts can be sent via Pushover. Works with the Announcement Assistant plugin if installed, though it isn't required.",
+	"description": "Allow your neighbors to play courtesy messages for your visitors if they block a driveway or play music too loudly. Remote Buttons lets you create internet-accessible, one-click show control buttons to share with neighbors and family—or just use yourself. Play an announcement over the show, pause, resume, start a playlist, stop, or run specific FPP commands, all without exposing the FPP web UI to the internet. Remote access uses Tailscale Funnel, Cloudflare Tunnel (third-party services) or a port you forward on your router, with a free DuckDNS name and a Let's Encrypt certificate; the plugin can install Tailscale from pkgs.tailscale.com, or cloudflared from pkg.cloudflare.com, if you ask it to.\n\nYou choose which buttons each person sees, with an optional PIN for risky functions. Button presses are logged on this player for 30 days, and optional phone alerts can be sent via Pushover. Works with the Announcement Assistant plugin if installed, though it isn't required.",
 	"homeURL": "https://github.com/jgarvas/fpp-remote-buttons",
 	"srcURL": "https://github.com/jgarvas/fpp-remote-buttons.git",
 	"bugURL": "https://github.com/jgarvas/fpp-remote-buttons/issues",
@@ -10,7 +10,7 @@
 	"allowUpdates": 1,
 	"releaseNotesStyle": "gitHistory",
 	"privacy": {
-		"summary": "Serves a page of show buttons to people you give a unique, hard-to-guess link: on your home network, or from anywhere through Tailscale Funnel or your own Cloudflare Tunnel if you turn one on. Optional Pushover phone alerts.",
+		"summary": "Serves a page of show buttons to people you give a unique, hard-to-guess link: on your home network, or from anywhere through Tailscale Funnel, your own Cloudflare Tunnel, or a port you forward on your router, if you turn one on. Optional Pushover phone alerts.",
 		"sends": [
 			{
 				"to": "api.pushover.net",
@@ -28,6 +28,18 @@
 				"to": "Cloudflare (cloudflare.com)",
 				"what": "visitors' requests for the button page, and this player's connection to your Cloudflare tunnel",
 				"why": "to reach the button page from anywhere on your own domain, if you turn on Cloudflare Tunnel",
+				"alwaysOn": false
+			},
+			{
+				"to": "DuckDNS (duckdns.org) or Cloudflare's DNS API (api.cloudflare.com), the one you choose",
+				"what": "your DNS name, its token, and this home's public IP address, every 5 minutes; a temporary DNS record while getting a certificate",
+				"why": "to keep the button page's name pointed at your home, if you choose port forwarding",
+				"alwaysOn": false
+			},
+			{
+				"to": "Let's Encrypt (letsencrypt.org)",
+				"what": "the button page's DNS name, when getting or renewing its HTTPS certificate (about every 60 days); no email address",
+				"why": "so visitors reach the button page over HTTPS, if you choose port forwarding",
 				"alwaysOn": false
 			}
 		],
@@ -76,6 +88,14 @@
 				"what": "when you turn it on, the button page listens on your network on port 8098 (you can change the port)"
 			},
 			{
+				"kind": "network",
+				"what": "if you choose port forwarding and turn it on, the button page (only) also listens for the internet with HTTPS on port 8443 (you can change it); you add the forwarding rule on your router yourself"
+			},
+			{
+				"kind": "service",
+				"what": "fpp-remote-buttons-pf.timer and fpp-remote-buttons-pf.service: every 5 minutes while port forwarding is chosen, keep its DNS name and HTTPS certificate current; removed on uninstall"
+			},
+			{
 				"kind": "tunnel",
 				"what": "if you turn it on, a Tailscale Funnel entry that publishes the button page (only) at https://<player>.<tailnet>.ts.net"
 			},
@@ -101,14 +121,16 @@
 			}
 		],
 		"closedCode": false,
-		"other": "Anyone who has a person's link can press that person's buttons without a password; links can be revoked at any time. The plugin's settings endpoints under /api/plugin/fpp-remote-buttons are reachable like FPP's own pages (no password by default) and can create links and turn the button page on. A Cloudflare tunnel token you paste is kept in the plugin's data folder, readable only by the fpp user, and deleted on uninstall. Names you give the people you invite are kept with the plugin's settings until you remove them. Pause buttons use small dark playlists named RemoteButtons_Pause_<minutes>, which the plugin creates and removes on uninstall. Install copies three sample announcement clips into the music folder (music/RemoteButtons/); it never overwrites a file you put there, and uninstall removes only the clips you haven't changed."
+		"other": "Anyone who has a person's link can press that person's buttons without a password; links can be revoked at any time. The plugin's settings endpoints under /api/plugin/fpp-remote-buttons are reachable like FPP's own pages (no password by default) and can create links and turn the button page on. A Cloudflare tunnel token, or a DuckDNS or Cloudflare API token for port forwarding, that you paste is kept in the plugin's data folder, readable only by the fpp user, and deleted on uninstall. Names you give the people you invite are kept with the plugin's settings until you remove them. Pause buttons use small dark playlists named RemoteButtons_Pause_<minutes>, which the plugin creates and removes on uninstall. Install copies three sample announcement clips into the music folder (music/RemoteButtons/); it never overwrites a file you put there, and uninstall removes only the clips you haven't changed. With port forwarding, your home's public IP address is in public DNS under the name you chose, and uninstall leaves that DNS record at your provider for you to delete."
 	},
 	"dependencies": {
 		"packages": [
 			"python3-flask",
 			"python3-waitress",
 			"python3-requests",
-			"python3-qrcode"
+			"python3-qrcode",
+			"python3-cheroot",
+			"python3-certbot"
 		]
 	},
 	"versions": [

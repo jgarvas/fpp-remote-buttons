@@ -63,7 +63,7 @@ done
 if [ -f "$RECORD" ]; then chown fpp:fpp "$RECORD"; fi
 
 for unit in fpp-remote-buttons.service fpp-remote-buttons-apply.service fpp-remote-buttons-apply.path \
-            fpp-remote-buttons-cloudflared.service; do
+            fpp-remote-buttons-cloudflared.service fpp-remote-buttons-pf.service fpp-remote-buttons-pf.timer; do
     sed -e "s|@PLUGINDIR@|${HERE}|g" -e "s|@MEDIADIR@|${MEDIADIR}|g" \
         -e "s|@LOGDIR@|${LOGDIR}|g" -e "s|@FPPDIR@|${FPPDIR}|g" \
         "$HERE/systemd/${unit}.in" > "${UNITDIR}/${unit}"
