@@ -157,7 +157,8 @@ function rbInfo($id, $text) {
 
       <div id="rb-internet-options" hidden>
         <div id="rb-mode-prompt" class="alert alert-info" hidden><b>Next: choose how people reach their buttons.</b>
-          Click <b>Tailscale Funnel</b> below to start setting it up. The other options are coming soon.</div>
+          Click <b>Tailscale Funnel</b> (no domain needed) or <b>Cloudflare Tunnel</b> (if you have a domain on Cloudflare) below to start
+          setting it up. Port forwarding is coming soon.</div>
         <p>Choose how people reach their buttons from the internet:</p>
         <div class="row g-2 mb-3" role="radiogroup" aria-label="Way in from the internet">
         <div class="col-md-6 col-lg-4 position-relative">
@@ -169,13 +170,14 @@ function rbInfo($id, $text) {
           </label>
           <button type="button" class="btn btn-sm rb-topo-btn" data-bs-toggle="modal" data-bs-target="#rb-topology">How it connects</button>
         </div>
-        <div class="col-md-6 col-lg-4">
-          <input type="radio" class="btn-check rb-mode" name="rb-mode" id="rb-mode-cloudflare" value="cloudflare" autocomplete="off" disabled>
+        <div class="col-md-6 col-lg-4 position-relative">
+          <input type="radio" class="btn-check rb-mode" name="rb-mode" id="rb-mode-cloudflare" value="cloudflare" autocomplete="off">
           <label class="btn btn-outline-primary w-100 h-100 text-start p-3 rb-mode-card" for="rb-mode-cloudflare">
-            <span class="d-block fw-semibold mb-1">Cloudflare Tunnel <span class="badge text-bg-secondary ms-1">Coming soon</span></span>
-            <span class="d-block small">Links on your own domain, e.g. lights.example.com. Needs a free Cloudflare account and a domain.</span>
-            <span class="d-block small mt-2 opacity-75">No router changes</span>
+            <span class="d-block fw-semibold mb-1">Cloudflare Tunnel <span class="badge text-bg-info ms-1">Your own domain</span></span>
+            <span class="d-block small">Links on your own domain, e.g. lights.example.com. Needs a free Cloudflare account and a domain that uses Cloudflare.</span>
+            <span class="d-block small mt-2 opacity-75 rb-mode-note">No router changes</span>
           </label>
+          <button type="button" class="btn btn-sm rb-topo-btn" data-bs-toggle="modal" data-bs-target="#rb-topology-cf">How it connects</button>
         </div>
         <div class="col-md-6 col-lg-4">
           <input type="radio" class="btn-check rb-mode" name="rb-mode" id="rb-mode-portforward" value="portforward" autocomplete="off" disabled>
@@ -217,7 +219,29 @@ function rbInfo($id, $text) {
           </ul>
         </details>
       </div>
-    
+
+      <div class="rb-access" data-mode="cloudflare" hidden>
+        <div id="rb-cf" class="card mb-3"><div class="card-body">
+          <h5 class="card-title">Cloudflare Tunnel <span id="rb-cf-badge" class="badge text-bg-secondary">…</span></h5>
+          <ol id="rb-cf-steps" class="list-group list-group-numbered mb-0"></ol>
+        </div></div>
+        <details class="border rounded p-3">
+          <summary class="fw-semibold">What does this change on my player?</summary>
+          <ul class="mt-2 mb-0">
+            <li>If cloudflared isn't installed, <b>Install cloudflared</b> adds Cloudflare's package source (pkg.cloudflare.com), limited to the
+              <code>cloudflared</code> package only, and installs it. Uninstalling this plugin removes it again, but only if the plugin installed it.</li>
+            <li>The tunnel itself is yours: you create it in your Cloudflare account and paste its token here. The token stays on this player,
+              readable only by FPP's user, and is deleted when you uninstall the plugin. The tunnel stays in your Cloudflare account until you delete it there.</li>
+            <li><b>Make public</b> runs the tunnel as its own locked-down service. It connects out to Cloudflare; nothing is opened on your router.</li>
+            <li>Which address leads where is set in Cloudflare (the tunnel's public hostname). This page shows those routes and warns you if the
+              tunnel publishes anything other than the button page, such as FPP's own pages.</li>
+            <li>Choosing <b>Home network only</b> or Tailscale later stops the tunnel. cloudflared stays installed and the token is kept.</li>
+            <li>Public addresses are found by internet scanners within minutes. They see "Not found": each person's link is a long random code,
+              and addresses that keep guessing are blocked for a while.</li>
+          </ul>
+        </details>
+      </div>
+
       <div class="card mt-3"><div class="card-body">
         <h5 class="card-title">Port <?php rbInfo('rb-port', "The button page runs as its own small web server on this port, separate from FPP's own pages (port 80). Home-network links use it directly, for example http://fpp.local:8098/…, and Tailscale Funnel forwards only to it, so FPP's pages stay private. Keep 8098 unless another program on the player already uses it. Changing it changes every home-network link."); ?></h5>
         <div class="d-flex flex-wrap align-items-end gap-2">
@@ -376,6 +400,89 @@ function rbInfo($id, $text) {
           <li><b>Visitors reach Tailscale, not your home.</b> Tailscale passes their request down the connection your FPP opened. Visitors
             don't join your tailnet, and Tailscale only sees requests for the button page.</li>
           <li><b>Only the button page is published.</b> FPP's own pages, SSH and everything else on your network stay private.</li>
+          <li><b>Each person needs their own link.</b> The address on its own always shows "Not found"; a link adds that person's private code.</li>
+          <li><b>The safety switch</b> takes the button page off the internet if traffic gets heavy, so the show keeps running.</li>
+        </ul>
+      </div>
+    </div></div>
+  </div>
+
+  <div class="modal fade" id="rb-topology-cf" tabindex="-1" aria-labelledby="rb-topology-cf-title" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable"><div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="rb-topology-cf-title">How Cloudflare Tunnel connects your buttons to the internet</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <svg class="rb-topo" viewBox="0 0 760 360" role="img" aria-labelledby="rb-topo-cf-desc" xmlns="http://www.w3.org/2000/svg">
+          <desc id="rb-topo-cf-desc">This FPP connects out to Cloudflare and keeps the connection open. A neighbor's phone opens their link on
+            your domain at Cloudflare, which sends the request back down that connection to the button page only. Nothing comes in through the router.</desc>
+          <defs>
+            <marker id="rb-cf-ar-out" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="f-out" d="M0,0 L10,5 L0,10 z"/></marker>
+            <marker id="rb-cf-ar-in" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="f-visit" d="M0,0 L10,5 L0,10 z"/></marker>
+          </defs>
+
+          <text class="t-zone" x="16" y="22">THE INTERNET</text>
+          <rect class="home" x="470" y="8" width="282" height="344" rx="14"/>
+          <text class="t-zone t-home" x="490" y="30">YOUR HOME</text>
+
+          <!-- the router: closed -->
+          <rect class="router" x="460" y="44" width="18" height="300" rx="3"/>
+          <text class="t-small t-bold" x="452" y="236" text-anchor="end">YOUR ROUTER</text>
+          <text class="t-small" x="452" y="249" text-anchor="end">no ports opened</text>
+
+          <!-- Cloudflare -->
+          <path class="cloud" d="M232,118 C200,118 196,80 226,76 C228,48 272,40 288,60 C300,34 356,36 362,64 C396,58 408,94 388,108 C398,132 356,142 342,126 C326,144 262,142 254,124 C246,128 236,126 232,118 z"/>
+          <text class="t-cloud" x="300" y="94" text-anchor="middle">Cloudflare</text>
+          <text class="t-cloud" x="300" y="111" text-anchor="middle">Tunnel</text>
+          <text class="t-small" x="300" y="160" text-anchor="middle">https://lights.your-domain.com</text>
+          <text class="t-small t-muted" x="300" y="173" text-anchor="middle">your domain, with Cloudflare's HTTPS</text>
+
+          <!-- the neighbor's phone -->
+          <rect class="phone" x="40" y="62" width="40" height="70" rx="7"/><rect class="phone-screen" x="46" y="72" width="28" height="48" rx="2"/>
+          <text class="t-label" x="60" y="150" text-anchor="middle">Neighbor</text>
+          <text class="t-small t-muted" x="60" y="164" text-anchor="middle">anywhere, on Wi-Fi</text>
+          <text class="t-small t-muted" x="60" y="176" text-anchor="middle">or mobile data</text>
+
+          <!-- the player -->
+          <rect class="box" x="560" y="96" width="176" height="150" rx="10"/>
+          <text class="t-label" x="648" y="120" text-anchor="middle">This FPP</text>
+          <rect class="part-on" x="574" y="132" width="148" height="44" rx="6"/>
+          <text class="t-small t-bold t-out" x="648" y="150" text-anchor="middle">Button page</text>
+          <text class="t-small t-out" x="648" y="165" text-anchor="middle">published, port 8098</text>
+          <rect class="part-off" x="574" y="186" width="148" height="48" rx="6"/>
+          <text class="t-small t-bold t-muted" x="648" y="204" text-anchor="middle">FPP's own pages, SSH,</text>
+          <text class="t-small t-muted" x="648" y="217" text-anchor="middle">the rest of your network:</text>
+          <text class="t-small t-muted" x="648" y="229" text-anchor="middle">not published</text>
+
+          <!-- 1. FPP connects out and keeps the line open -->
+          <path class="l-out" d="M560,120 C500,100 460,86 410,84" marker-end="url(#rb-cf-ar-out)"/>
+          <text class="t-step t-out" x="618" y="62" text-anchor="middle">① This FPP connects OUT</text>
+          <text class="t-small t-out" x="618" y="76" text-anchor="middle">encrypted, and keeps the line open</text>
+
+          <!-- 2. the phone opens the link -->
+          <path class="l-visit" d="M86,96 L212,96" marker-end="url(#rb-cf-ar-in)"/>
+          <text class="t-step t-visit" x="148" y="86" text-anchor="middle">② opens their link</text>
+
+          <!-- 3. the request comes back down the same line -->
+          <path class="l-back" d="M372,134 C430,170 490,168 570,158" marker-end="url(#rb-cf-ar-out)"/>
+          <text class="t-step t-out" x="330" y="200" text-anchor="middle">③ Cloudflare sends it back down</text>
+          <text class="t-small t-out" x="330" y="214" text-anchor="middle">that same line, to the button page only</text>
+
+          <!-- nothing comes in directly -->
+          <path class="l-blocked" d="M86,300 L446,300"/>
+          <text class="t-blocked" x="452" y="306" text-anchor="end">✕</text>
+          <text class="t-small t-bold t-bad" x="250" y="290" text-anchor="middle">Connections from the internet straight to your home</text>
+          <text class="t-small t-bad" x="250" y="320" text-anchor="middle">stay blocked by your router, as they are today</text>
+        </svg>
+        <ul class="mt-3 mb-0">
+          <li><b>Your FPP starts the connection</b>, from inside your home, and keeps it open. Nothing is opened on your router, so it also works
+            with Starlink, cellular and other internet services that block incoming connections.</li>
+          <li><b>Visitors reach Cloudflare, not your home.</b> Your domain points at Cloudflare, which passes their request down the
+            connection your FPP opened. Your home's address isn't revealed.</li>
+          <li><b>Only the button page is published</b>, as long as the tunnel's only public hostname points to <code>127.0.0.1:8098</code>.
+            The routes are set in your Cloudflare account; this plugin shows them and warns you if the tunnel publishes anything else,
+            such as FPP's own pages.</li>
           <li><b>Each person needs their own link.</b> The address on its own always shows "Not found"; a link adds that person's private code.</li>
           <li><b>The safety switch</b> takes the button page off the internet if traffic gets heavy, so the show keeps running.</li>
         </ul>

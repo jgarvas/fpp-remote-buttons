@@ -126,3 +126,8 @@ def test_advanced_tab_only_at_advanced_level(tmp_path):
     for level, shown in ((0, False), (1, True), (3, True)):
         out = subprocess.run(["php", "-r", f"$uiLevel = {level}; include '{page}';"], capture_output=True, text=True).stdout
         assert ('id="rb-tab-advanced"' in out) is shown
+
+
+def test_cloudflare_traffic_counts(tmp_path):
+    w = World(tmp_path)
+    assert "tripped" in w.run(600, per_minute=5000, headers={"Cf-Ray": "8f1a2b3c4d5e6f70-ORD"})

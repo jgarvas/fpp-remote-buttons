@@ -486,3 +486,12 @@ def test_sample_pause_explains_the_break():
 def test_at_least_one_profile_is_required(build):
     with pytest.raises(ValueError, match="at least one profile"):
         build(lambda c: (c["profiles"].clear(), c["links"].clear()))
+
+
+def test_cloudflare_visitor_address_is_used_only_from_the_local_tunnel(app, fpp):
+    c = app.test_client()
+    c.post(f"/{NEIGHBOR}/api/trigger/radio", headers={"Cf-Connecting-IP": "203.0.113.9"})          # via the tunnel
+    c.post(f"/{NEIGHBOR}/api/trigger/radio", headers={"Cf-Connecting-IP": "203.0.113.9"},
+           environ_base={"REMOTE_ADDR": "192.168.1.50"})                                         # faked on the LAN
+    ips = [e["ip"] for e in audit(app) if e["action"] == "radio"]
+    assert ips == ["203.0.113.9", "192.168.1.50"]

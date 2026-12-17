@@ -191,7 +191,8 @@ def test_remote_status_without_tailscale(media, monkeypatch):
     monkeypatch.setenv("REMOTE_BUTTONS_TAILSCALE", str(media / "no-such-tailscale"))
     r = call(media, "fppremotebuttonsRemote")
     assert r["ok"] and r["installed"] in (True, False) and r["funnel"]["on"] is False
-    assert r["want"] == {"install": False, "funnel": False, "access": ""}
+    assert r["want"] == {"install": False, "funnel": False, "cf_install": False, "cloudflare": False, "access": ""}
+    assert r["cloudflare"]["on"] is False and r["cloudflare"]["token"]["saved"] is False
 
 
 def test_remote_actions_write_only_known_settings(media):
@@ -232,3 +233,53 @@ def test_examples_note_can_be_dismissed_for_good(media):
     assert data(media, "ui.json") == {"examples": True}
     assert call(media, "fppremotebuttonsDismiss", {"what": "profiles"})["ok"]
     assert call(media, "fppremotebuttonsState")["dismissed"] == {"examples": True, "profiles": True}
+
+
+# Cloudflare Tunnel on the Remote access tab
+
+CF_TOKEN = __import__("base64").b64encode(json.dumps(
+    {"a": "0123abcd", "t": "6ff42ae2-765d-4adf-8112-31c55c1551ef", "s": "c2VjcmV0c2VjcmV0"}).encode()).decode()
+
+
+def conf(media):
+    text = (media / "config/plugin.fpp-remote-buttons").read_text()
+    return dict(line.replace('"', "").split(" = ", 1) for line in text.splitlines() if " = " in line)
+
+
+def test_cloudflare_token_is_taken_from_the_pasted_command_and_never_returned(media):
+    r = call(media, "fppremotebuttonsRemoteAction",
+             {"action": "cf-token", "token": f"sudo cloudflared service install {CF_TOKEN}"})
+    assert r["ok"] and r["cloudflare"]["token"] == {"saved": True, "tunnel": "6ff42ae2-765d-4adf-8112-31c55c1551ef"}
+    assert CF_TOKEN not in json.dumps(r)
+    token = media / "plugindata/fpp-remote-buttons/cloudflare/token.env"
+    assert token.read_text() == f"TUNNEL_TOKEN={CF_TOKEN}\n"
+    assert stat.S_IMODE(token.stat().st_mode) == 0o600
+    assert "RemoteButtonsCloudflareToken" in conf(media)                 # wakes apply.sh to restart the tunnel
+
+
+@pytest.mark.parametrize("pasted", ["", "hello", "eyJub3QiOiJhIHRva2VuIn0xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+                                    "TUNNEL_TOKEN=x\nevil=1", CF_TOKEN[:30]])
+def test_cloudflare_bad_tokens_are_refused(media, pasted):
+    r = call(media, "fppremotebuttonsRemoteAction", {"action": "cf-token", "token": pasted})
+    assert not r["ok"] and "tunnel token" in r["error"]
+    assert not (media / "plugindata/fpp-remote-buttons/cloudflare/token.env").exists()
+
+
+def test_one_way_in_at_a_time(media):
+    call(media, "fppremotebuttonsRemoteAction", {"action": "funnel-on"})
+    call(media, "fppremotebuttonsRemoteAction", {"action": "use-cloudflare"})
+    assert conf(media)["RemoteButtonsFunnel"] == "0" and conf(media)["RemoteButtonsAccess"] == "cloudflare"
+    call(media, "fppremotebuttonsRemoteAction", {"action": "cf-on"})
+    call(media, "fppremotebuttonsRemoteAction", {"action": "use-tailscale"})
+    assert conf(media)["RemoteButtonsCloudflare"] == "0"
+    call(media, "fppremotebuttonsRemoteAction", {"action": "cf-on"})
+    r = call(media, "fppremotebuttonsRemoteAction", {"action": "use-home"})
+    assert conf(media)["RemoteButtonsCloudflare"] == "0" and conf(media)["RemoteButtonsFunnel"] == "0"
+    assert r["want"]["access"] == "home"
+
+
+def test_forgetting_the_token_stops_the_tunnel(media):
+    call(media, "fppremotebuttonsRemoteAction", {"action": "cf-token", "token": CF_TOKEN})
+    call(media, "fppremotebuttonsRemoteAction", {"action": "cf-on"})
+    r = call(media, "fppremotebuttonsRemoteAction", {"action": "cf-forget"})
+    assert not r["cloudflare"]["token"]["saved"] and conf(media)["RemoteButtonsCloudflare"] == "0"

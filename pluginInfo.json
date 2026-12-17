@@ -2,7 +2,7 @@
 	"repoName": "fpp-remote-buttons",
 	"name": "Remote Buttons",
 	"author": "Jeff Garvas",
-	"description": "Allow your neighbors to play courtesy messages for your visitors if they block a driveway or play music too loudly. Remote Buttons lets you create internet-accessible, one-click show control buttons to share with neighbors and family—or just use yourself. Play an announcement over the show, pause, resume, start a playlist, stop, or run specific FPP commands, all without exposing the FPP web UI to the internet. Remote access uses Tailscale Funnel (a third-party service); the plugin can install Tailscale from pkgs.tailscale.com if you ask it to.\n\nYou choose which buttons each person sees, with an optional PIN for risky functions. Button presses are logged on this player for 30 days, and optional phone alerts can be sent via Pushover. Works with the Announcement Assistant plugin if installed, though it isn't required.",
+	"description": "Allow your neighbors to play courtesy messages for your visitors if they block a driveway or play music too loudly. Remote Buttons lets you create internet-accessible, one-click show control buttons to share with neighbors and family—or just use yourself. Play an announcement over the show, pause, resume, start a playlist, stop, or run specific FPP commands, all without exposing the FPP web UI to the internet. Remote access uses Tailscale Funnel or Cloudflare Tunnel (third-party services); the plugin can install Tailscale from pkgs.tailscale.com, or cloudflared from pkg.cloudflare.com, if you ask it to.\n\nYou choose which buttons each person sees, with an optional PIN for risky functions. Button presses are logged on this player for 30 days, and optional phone alerts can be sent via Pushover. Works with the Announcement Assistant plugin if installed, though it isn't required.",
 	"homeURL": "https://github.com/jgarvas/fpp-remote-buttons",
 	"srcURL": "https://github.com/jgarvas/fpp-remote-buttons.git",
 	"bugURL": "https://github.com/jgarvas/fpp-remote-buttons/issues",
@@ -10,7 +10,7 @@
 	"allowUpdates": 1,
 	"releaseNotesStyle": "gitHistory",
 	"privacy": {
-		"summary": "Serves a page of show buttons to people you give a unique, hard-to-guess link: on your home network, or from anywhere through Tailscale Funnel if you turn it on. Optional Pushover phone alerts.",
+		"summary": "Serves a page of show buttons to people you give a unique, hard-to-guess link: on your home network, or from anywhere through Tailscale Funnel or your own Cloudflare Tunnel if you turn one on. Optional Pushover phone alerts.",
 		"sends": [
 			{
 				"to": "api.pushover.net",
@@ -22,6 +22,12 @@
 				"to": "Tailscale (tailscale.com)",
 				"what": "visitors' requests for the button page, and this player's connection to your tailnet",
 				"why": "to reach the button page from anywhere, if you turn on Tailscale Funnel",
+				"alwaysOn": false
+			},
+			{
+				"to": "Cloudflare (cloudflare.com)",
+				"what": "visitors' requests for the button page, and this player's connection to your Cloudflare tunnel",
+				"why": "to reach the button page from anywhere on your own domain, if you turn on Cloudflare Tunnel",
 				"alwaysOn": false
 			}
 		],
@@ -47,7 +53,7 @@
 			},
 			{
 				"kind": "service",
-				"what": "fpp-remote-buttons-apply.service: applies your on/off, port and Tailscale choices; removed on uninstall"
+				"what": "fpp-remote-buttons-apply.service: applies your on/off, port, Tailscale and Cloudflare choices; removed on uninstall"
 			},
 			{
 				"kind": "service",
@@ -58,6 +64,14 @@
 				"what": "only if you click Install Tailscale: tailscaled.service, Tailscale's own service; purged with the package on uninstall"
 			},
 			{
+				"kind": "service",
+				"what": "fpp-remote-buttons-cloudflared.service: runs your Cloudflare tunnel, only while you have Cloudflare Tunnel turned on; removed on uninstall"
+			},
+			{
+				"kind": "service",
+				"what": "only while installing cloudflared: fpp-remote-buttons-cf-install.service"
+			},
+			{
 				"kind": "network",
 				"what": "when you turn it on, the button page listens on your network on port 8098 (you can change the port)"
 			},
@@ -66,16 +80,28 @@
 				"what": "if you turn it on, a Tailscale Funnel entry that publishes the button page (only) at https://<player>.<tailnet>.ts.net"
 			},
 			{
+				"kind": "tunnel",
+				"what": "if you turn it on, your own Cloudflare tunnel, which publishes the button page at the hostname you set in your Cloudflare account; the plugin warns if that tunnel publishes anything else"
+			},
+			{
 				"kind": "package-source",
 				"what": "only if you click Install Tailscale: pkgs.tailscale.com, pinned to the tailscale package; removed on uninstall"
 			},
 			{
 				"kind": "download",
 				"what": "only if you click Install Tailscale: the tailscale package and its tailscaled service, from pkgs.tailscale.com; purged on uninstall"
+			},
+			{
+				"kind": "package-source",
+				"what": "only if you click Install cloudflared: pkg.cloudflare.com, pinned to the cloudflared package; removed on uninstall"
+			},
+			{
+				"kind": "download",
+				"what": "only if you click Install cloudflared: the cloudflared package, from pkg.cloudflare.com; purged on uninstall"
 			}
 		],
 		"closedCode": false,
-		"other": "Anyone who has a person's link can press that person's buttons without a password; links can be revoked at any time. The plugin's settings endpoints under /api/plugin/fpp-remote-buttons are reachable like FPP's own pages (no password by default) and can create links and turn the button page on. Names you give the people you invite are kept with the plugin's settings until you remove them. Pause buttons use small dark playlists named RemoteButtons_Pause_<minutes>, which the plugin creates and removes on uninstall. Install copies three sample announcement clips into the music folder (music/RemoteButtons/); it never overwrites a file you put there, and uninstall removes only the clips you haven't changed."
+		"other": "Anyone who has a person's link can press that person's buttons without a password; links can be revoked at any time. The plugin's settings endpoints under /api/plugin/fpp-remote-buttons are reachable like FPP's own pages (no password by default) and can create links and turn the button page on. A Cloudflare tunnel token you paste is kept in the plugin's data folder, readable only by the fpp user, and deleted on uninstall. Names you give the people you invite are kept with the plugin's settings until you remove them. Pause buttons use small dark playlists named RemoteButtons_Pause_<minutes>, which the plugin creates and removes on uninstall. Install copies three sample announcement clips into the music folder (music/RemoteButtons/); it never overwrites a file you put there, and uninstall removes only the clips you haven't changed."
 	},
 	"dependencies": {
 		"packages": [

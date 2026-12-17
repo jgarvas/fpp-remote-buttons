@@ -1,0 +1,212 @@
+"""Cloudflare Tunnel for the Remote access tab: cfctl (reads, as fpp) and apply.sh / uninstall (root).
+A fake `cloudflared` on PATH; nothing here can reach Cloudflare."""
+import base64
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path[:0] = [str(Path(__file__).parent), str(Path(__file__).parents[1])]
+from remote_buttons import cfctl  # noqa: E402
+from test_scripts import fpp  # noqa: E402,F401  (the fake FPP fixture)
+
+TUNNEL = "6ff42ae2-765d-4adf-8112-31c55c1551ef"
+TOKEN = base64.b64encode(json.dumps({"a": "0123abcd", "t": TUNNEL, "s": "c2VjcmV0c2VjcmV0"}).encode()).decode()
+UNIT = "fpp-remote-buttons-cloudflared.service"
+
+
+def log_line(message, **fields):
+    return json.dumps({"level": fields.pop("level", "info"), "message": message, **fields})
+
+
+def config_line(*rules):
+    config = {"ingress": list(rules) + [{"service": "http_status:404"}], "warp-routing": {"enabled": False}}
+    return log_line("Updated to new configuration", version=3, config=json.dumps(config))
+
+
+OURS = {"hostname": "lights.example.com", "service": "http://127.0.0.1:8098", "originRequest": {}}
+FPP_UI = {"hostname": "fpp.example.com", "service": "http://localhost:80"}
+
+
+# cfctl: reading the tunnel's state
+
+def test_only_the_button_page_counts_as_ours():
+    assert cfctl.is_ours("http://127.0.0.1:8098", 8098) and cfctl.is_ours("http://localhost:8098/", 8098)
+    assert not cfctl.is_ours("http://127.0.0.1:80", 8098)
+    assert not cfctl.is_ours("http://192.168.1.50:8098", 8098)       # another machine
+    assert not cfctl.is_ours("http://127.0.0.1:80980", 8098)
+
+
+def test_routes_finds_our_address_and_flags_everything_else():
+    url, others = cfctl.routes({"ingress": [FPP_UI, OURS, {"service": "http_status:404"}]}, 8098)
+    assert url == "https://lights.example.com/"
+    assert others == [{"hostname": "fpp.example.com", "path": "", "service": "http://localhost:80"}]
+    url, others = cfctl.routes({"ingress": [dict(OURS, path="/admin")]}, 8098)   # only part of a site
+    assert url is None and others[0]["path"] == "/admin"
+
+
+def test_parse_log():
+    text = "\n".join([log_line("Starting tunnel"), log_line("Registered tunnel connection", connIndex=0),
+                      log_line("Registered tunnel connection", connIndex=1), config_line(OURS)])
+    connected, config, error = cfctl.parse_log(text)
+    assert connected == 2 and config["ingress"][0]["hostname"] == "lights.example.com" and error is None
+    bad = log_line("Couldn't start tunnel", level="error", error="Unauthorized: Invalid tunnel secret")
+    assert cfctl.parse_log(bad)[2] == "Couldn't start tunnel: Unauthorized: Invalid tunnel secret"
+    assert cfctl.parse_log("Provided Tunnel token is not valid.")[2] == "Provided Tunnel token is not valid."
+
+
+def test_decode_token():
+    assert cfctl.decode_token(TOKEN)["t"] == TUNNEL
+    assert cfctl.decode_token(TOKEN.replace("+", "-").replace("/", "_").rstrip("=")) is not None
+    assert cfctl.decode_token("eyJub3QiOiJhIHRva2VuIn0") is None
+
+
+@pytest.fixture
+def cf(fpp, tmp_path):
+    """Adds a fake cloudflared, systemd-run and apt-get to the fake FPP."""
+    bin_ = tmp_path / "bin"
+    calls = fpp.calls
+    (bin_ / "cloudflared").write_text(f'#!/bin/bash\necho "cloudflared $*" >> "{calls}"\n'
+                                      'echo "cloudflared version 2026.12.0 (built 2026-12-01)"\n')
+    for name in ("systemd-run", "apt-get"):
+        (bin_ / name).write_text(f'#!/bin/bash\necho "{name} $*" >> "{calls}"\n')
+    for f in bin_.iterdir():
+        f.chmod(0o755)
+    (tmp_path / "os-release").write_text('ID=debian\nVERSION_CODENAME=trixie\nPRETTY_NAME="Debian 13"\n')
+    fpp.env["REMOTE_BUTTONS_OS_RELEASE"] = str(tmp_path / "os-release")
+    fpp.env["REMOTE_BUTTONS_CLOUDFLARED"] = str(bin_ / "cloudflared")
+    fpp.cf_dir = fpp.data / "cloudflare"
+    fpp.cf_dir.mkdir(parents=True)
+
+    def conf(**kv):
+        (fpp.media / "config/plugin.fpp-remote-buttons").write_text(
+            "".join(f'{k} = "{v}"\n' for k, v in kv.items()))
+    fpp.conf = conf
+    fpp.token = lambda: (fpp.cf_dir / "token.env").write_text(f"TUNNEL_TOKEN={TOKEN}\n")
+    fpp.calls_of = lambda prefix: [c for c in fpp.systemctl() if c.startswith(prefix)]
+    fpp.log = lambda: (fpp.media / "logs/plugin-fpp-remote-buttons.log").read_text()
+    return fpp
+
+
+def test_status_never_returns_the_token(cf, monkeypatch):
+    cf.token()
+    monkeypatch.setenv("REMOTE_BUTTONS_CLOUDFLARED", cf.env["REMOTE_BUTTONS_CLOUDFLARED"])
+    monkeypatch.setattr(cfctl, "job_active", lambda name: name == UNIT)
+    (cf.cf_dir / "tunnel.log").write_text("\n".join([log_line("Registered tunnel connection"), config_line(OURS, FPP_UI)]))
+    s = cfctl.status(cf.data, 8098)
+    assert s["token"] == {"saved": True, "tunnel": TUNNEL} and TOKEN not in json.dumps(s)
+    assert s["on"] and s["url"] == "https://lights.example.com/" and s["version"] == "2026.12.0"
+    assert s["others"][0]["service"] == "http://localhost:80"
+
+
+def test_status_connected_without_a_route_is_not_public(cf, monkeypatch):
+    cf.token()
+    monkeypatch.setenv("REMOTE_BUTTONS_CLOUDFLARED", cf.env["REMOTE_BUTTONS_CLOUDFLARED"])
+    monkeypatch.setattr(cfctl, "job_active", lambda name: name == UNIT)
+    (cf.cf_dir / "tunnel.log").write_text(log_line("Registered tunnel connection"))
+    s = cfctl.status(cf.data, 8098)
+    assert s["connections"] == 1 and not s["on"] and s["url"] is None
+
+
+def test_status_not_installed(cf, monkeypatch, tmp_path):
+    monkeypatch.setenv("REMOTE_BUTTONS_CLOUDFLARED", str(tmp_path / "nothing"))
+    s = cfctl.status(cf.data, 8098)
+    assert not s["installed"] and not s["on"] and s["token"]["saved"] is False
+
+
+# apply.sh as root
+
+def test_install_only_when_asked(cf, tmp_path):
+    (tmp_path / "bin/cloudflared").rename(tmp_path / "cloudflared-hidden")   # not installed
+    cf.conf(RemoteButtonsEnabled="0")
+    cf.run("apply.sh")
+    assert cf.calls_of("systemd-run") == []
+    cf.conf(RemoteButtonsEnabled="0", RemoteButtonsCloudflareInstall="1")
+    cf.run("apply.sh")
+    run = cf.calls_of("systemd-run")
+    assert len(run) == 1 and "--unit=fpp-remote-buttons-cf-install" in run[0]
+    assert "scripts/cloudflared-install.sh" in run[0]
+    assert "installing cloudflared from pkg.cloudflare.com" in cf.log()
+
+
+def test_install_refused_on_other_systems(cf, tmp_path):
+    (tmp_path / "bin/cloudflared").rename(tmp_path / "cloudflared-hidden")
+    (tmp_path / "os-release").write_text('ID=ubuntu\nVERSION_CODENAME=noble\nPRETTY_NAME="Ubuntu 24.04"\n')
+    cf.conf(RemoteButtonsCloudflareInstall="1")
+    cf.run("apply.sh")
+    assert cf.calls_of("systemd-run") == [] and "Ubuntu 24.04" in (cf.cf_dir / "install.out").read_text()
+
+
+def test_tunnel_starts_only_with_a_token_and_remote_buttons_on(cf):
+    cf.conf(RemoteButtonsCloudflare="1", RemoteButtonsEnabled="1")
+    cf.run("apply.sh")
+    assert f"systemctl restart {UNIT}" not in cf.systemctl()           # no token yet
+    cf.token()
+    cf.run("apply.sh")
+    assert f"systemctl enable {UNIT}" in cf.systemctl() and f"systemctl restart {UNIT}" in cf.systemctl()
+    assert (cf.cf_dir / "tunnel.log").exists() and "Cloudflare tunnel on" in cf.log()
+
+
+def test_tunnel_restarts_only_for_a_new_token(cf):
+    cf.token()
+    cf.conf(RemoteButtonsCloudflare="1", RemoteButtonsEnabled="1")
+    cf.run("apply.sh")
+    cf.active.touch()                                                   # now running
+    cf.run("apply.sh")
+    assert cf.systemctl().count(f"systemctl restart {UNIT}") == 1
+    other = base64.b64encode(json.dumps({"a": "x", "t": TUNNEL.replace("6", "7"), "s": "y"}).encode()).decode()
+    (cf.cf_dir / "token.env").write_text(f"TUNNEL_TOKEN={other}\n")
+    cf.run("apply.sh")
+    assert cf.systemctl().count(f"systemctl restart {UNIT}") == 2
+
+
+@pytest.mark.parametrize("why, settings, tripped", [
+    ("turned off", {"RemoteButtonsCloudflare": "0", "RemoteButtonsEnabled": "1"}, False),
+    ("Remote Buttons off", {"RemoteButtonsCloudflare": "1", "RemoteButtonsEnabled": "0"}, False),
+    ("safety switch", {"RemoteButtonsCloudflare": "1", "RemoteButtonsEnabled": "1"}, True),
+])
+def test_tunnel_stops(cf, why, settings, tripped):
+    cf.token()
+    cf.active.touch()
+    cf.conf(**settings)
+    (cf.data / "breaker.json").write_text(json.dumps({"tripped": tripped}))
+    cf.run("apply.sh")
+    assert f"systemctl disable --now {UNIT}" in cf.systemctl(), why
+    if tripped:
+        assert "Cloudflare tunnel off by the safety switch" in cf.log()
+
+
+def test_tunnel_changes_dont_restart_the_button_page(cf):
+    cf.token()
+    cf.conf(RemoteButtonsCloudflare="1", RemoteButtonsEnabled="1")
+    cf.run("apply.sh")
+    cf.active.touch()
+    before = cf.systemctl().count("systemctl restart fpp-remote-buttons.service")
+    cf.conf(RemoteButtonsCloudflare="0", RemoteButtonsEnabled="1")
+    cf.run("apply.sh")
+    assert cf.systemctl().count("systemctl restart fpp-remote-buttons.service") == before
+
+
+# Uninstall
+
+def test_uninstall_removes_cloudflared_it_installed(cf):
+    cf.token()
+    (cf.cf_dir / "installed-by-plugin").touch()
+    assert cf.run("fpp_uninstall.sh").returncode == 0
+    assert "apt-get purge -y -qq cloudflared" in cf.calls_of("apt-get")
+    assert f"systemctl disable --now {UNIT}" in cf.systemctl()
+    assert not cf.data.exists()                                         # the token went with it
+
+
+def test_uninstall_leaves_the_owners_cloudflared_alone(cf):
+    cf.token()
+    assert cf.run("fpp_uninstall.sh").returncode == 0
+    assert cf.calls_of("apt-get") == [] and not cf.data.exists()
+
+
+def test_reinstall_keeps_the_token(cf):
+    cf.token()
+    (cf.cf_dir / "installed-by-plugin").touch()
+    assert cf.run("fpp_uninstall.sh", FPP_PLUGIN_REINSTALL="1").returncode == 0
+    assert (cf.cf_dir / "token.env").exists() and cf.calls_of("apt-get") == []

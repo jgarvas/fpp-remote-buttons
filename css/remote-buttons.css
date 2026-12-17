@@ -145,3 +145,4 @@
 #rb .rb-examples-text { flex: 1 1 26rem; }
 #rb .rb-examples[hidden] { display: none !important; }   /* d-flex would otherwise win over hidden */
 #rb .rb-row-text { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }   /* long descriptions wrap; the row's buttons stay together */
+#rb .alert-danger code { color: inherit; }   /* readable inside the red route warning, in both themes */

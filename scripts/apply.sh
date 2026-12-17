@@ -8,6 +8,9 @@
 #   RemoteButtonsTailscaleInstall = 1          install Tailscale (pinned source), if missing
 #   RemoteButtonsTailscaleConnect = <number>   start a Tailscale login, when a new number appears
 #   RemoteButtonsFunnel = 1 / 0                add or remove the plugin's own Funnel entry
+#   RemoteButtonsCloudflareInstall = 1         install cloudflared (pinned source), if missing
+#   RemoteButtonsCloudflare = 1 / 0            run or stop the owner's Cloudflare tunnel
+#   RemoteButtonsCloudflareToken = <number>    a new tunnel token was saved: restart the tunnel with it
 #   (and plugindata/.../breaker.json)          the safety switch: off while "tripped" is true
 : "${FPPDIR:=/opt/fpp}"
 . "${FPPDIR}/scripts/common"
@@ -18,6 +21,8 @@ HERE="$(cd "$(dirname "$0")/.." && pwd)"
 CONF="${MEDIADIR}/config/plugin.${REPO}"
 DATA="${MEDIADIR}/plugindata/${REPO}"
 TS_DIR="${DATA}/tailscale"
+CF_DIR="${DATA}/cloudflare"
+CF_UNIT=fpp-remote-buttons-cloudflared.service
 PLUGIN_LOG="${LOGDIR}/plugin-${REPO}.log"
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') apply: $*" >> "$PLUGIN_LOG"; }
 # The log is shared with the button page, which runs as fpp: keep it owned by fpp, like FPP's own logs.
@@ -50,35 +55,41 @@ else
     rm -f "$applied"
 fi
 
-# --- Tailscale ------------------------------------------------------------------------------
-py() { (cd "$HERE" && python3 -m remote_buttons.tsctl "$@"); }
-ts_file() {   # an output file the settings page (user fpp) can read
-    install -d -m 0700 -o fpp -g fpp "$TS_DIR"
-    : > "$TS_DIR/$1"; chown fpp:fpp "$TS_DIR/$1"; chmod 0600 "$TS_DIR/$1"
+# --- Shared by Tailscale and Cloudflare --------------------------------------------------------
+out_file() {  # an output file in <dir> the settings page (user fpp) can read
+    install -d -m 0700 -o fpp -g fpp "$1"
+    : > "$1/$2"; chown fpp:fpp "$1/$2"; chmod 0600 "$1/$2"
 }
-job() {       # run a long step as its own job, so it outlives this script; output to a file
-    local name="$1" out="$2"; shift 2
-    ts_file "$out"
+ts_file() { out_file "$TS_DIR" "$1"; }
+job() {       # run a long step as its own job, so it outlives this script; output to a file in <dir>
+    local name="$1" dir="$2" out="$3"; shift 3
+    out_file "$dir" "$out"
     systemctl reset-failed "$name.service" 2>/dev/null
-    systemd-run --quiet --collect --unit="$name" -p StandardOutput="truncate:$TS_DIR/$out" \
+    systemd-run --quiet --collect --unit="$name" -p StandardOutput="truncate:$dir/$out" \
         -p StandardError=inherit -p TimeoutStopSec=5 "$@"
 }
+# The safety switch (remote_buttons/breaker.py) takes the public address off while tripped, without
+# changing the owner's setting; it comes back when the trip clears.
+tripped="$(python3 -c 'import json,sys; print(1 if json.load(open(sys.argv[1])).get("tripped") else 0)' "$DATA/breaker.json" 2>/dev/null)"
+supported_debian() {   # the releases the plugin installs Tailscale or cloudflared on
+    . "${REMOTE_BUTTONS_OS_RELEASE:-/etc/os-release}"   # tests point this elsewhere
+    case "${ID}:${VERSION_CODENAME}" in debian:bookworm|debian:trixie) return 0 ;; *) return 1 ;; esac
+}
+
+# --- Tailscale ------------------------------------------------------------------------------
+py() { (cd "$HERE" && python3 -m remote_buttons.tsctl "$@"); }
 ts_state() { tailscale status --json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("BackendState",""))' 2>/dev/null; }
 
 # Install, only when asked and only if missing. Never part of fpp_install.sh (guidelines 4.4, 14.14).
 if [ "$(setting RemoteButtonsTailscaleInstall)" = "1" ] && ! command -v tailscale >/dev/null \
         && ! systemctl is-active --quiet fpp-remote-buttons-ts-install.service; then
-    . "${REMOTE_BUTTONS_OS_RELEASE:-/etc/os-release}"   # tests point this elsewhere
-    case "${ID}:${VERSION_CODENAME}" in
-        debian:bookworm|debian:trixie)
-            log "installing Tailscale from pkgs.tailscale.com"
-            job fpp-remote-buttons-ts-install install.out /bin/bash "$HERE/scripts/tailscale-install.sh" "$VERSION_CODENAME" "$TS_DIR"
-            ;;
-        *)
-            ts_file install.out
-            echo "This player runs ${PRETTY_NAME:-an unknown system}. The plugin can install Tailscale on Debian 12 or 13 only; install it yourself from tailscale.com, then come back." > "$TS_DIR/install.out"
-            ;;
-    esac
+    if supported_debian; then
+        log "installing Tailscale from pkgs.tailscale.com"
+        job fpp-remote-buttons-ts-install "$TS_DIR" install.out /bin/bash "$HERE/scripts/tailscale-install.sh" "$VERSION_CODENAME" "$TS_DIR"
+    else
+        ts_file install.out
+        echo "This player runs ${PRETTY_NAME:-an unknown system}. The plugin can install Tailscale on Debian 12 or 13 only; install it yourself from tailscale.com, then come back." > "$TS_DIR/install.out"
+    fi
 fi
 
 if command -v tailscale >/dev/null; then
@@ -93,16 +104,13 @@ if command -v tailscale >/dev/null; then
                 systemctl stop fpp-remote-buttons-ts-up.service 2>/dev/null
                 log "starting a Tailscale login"
                 # No flags: a bare "up" keeps every setting the owner may have chosen before.
-                job fpp-remote-buttons-ts-up up.out /usr/bin/timeout 900 tailscale up
+                job fpp-remote-buttons-ts-up "$TS_DIR" up.out /usr/bin/timeout 900 tailscale up
                 ;;
         esac
     fi
 
     # Funnel: only the plugin's own entry (the one whose "/" forwards to the button page).
     want_funnel="$(setting RemoteButtonsFunnel)"
-    # The safety switch (remote_buttons/breaker.py) takes it off while tripped, without
-    # changing the owner's setting; it comes back when the trip clears.
-    tripped="$(python3 -c 'import json,sys; print(1 if json.load(open(sys.argv[1])).get("tripped") else 0)' "$DATA/breaker.json" 2>/dev/null)"
     if [ "$want_funnel" = "1" ] && [ "$tripped" = "1" ]; then
         want_funnel=0
         safety=" by the safety switch"
@@ -124,7 +132,7 @@ if command -v tailscale >/dev/null; then
                 echo "$https" > "$TS_DIR/funnel.port"
                 log "turning on Tailscale Funnel (https port $https)"
                 # Waits, up to 15 minutes, if Funnel must first be allowed on the tailnet.
-                job fpp-remote-buttons-ts-funnel funnel.out /usr/bin/timeout 900 \
+                job fpp-remote-buttons-ts-funnel "$TS_DIR" funnel.out /usr/bin/timeout 900 \
                     tailscale funnel --bg --https="$https" "http://127.0.0.1:$PORT"
             else
                 ts_file funnel.out
@@ -139,5 +147,43 @@ if command -v tailscale >/dev/null; then
         done
         rm -f "$TS_DIR/funnel.port"
     fi
+fi
+
+# --- Cloudflare Tunnel ----------------------------------------------------------------------
+# Install, only when asked and only if missing. Never part of fpp_install.sh (guidelines 4.4, 14.14).
+if [ "$(setting RemoteButtonsCloudflareInstall)" = "1" ] && ! command -v cloudflared >/dev/null \
+        && ! systemctl is-active --quiet fpp-remote-buttons-cf-install.service; then
+    if supported_debian; then
+        log "installing cloudflared from pkg.cloudflare.com"
+        job fpp-remote-buttons-cf-install "$CF_DIR" install.out /bin/bash "$HERE/scripts/cloudflared-install.sh" "$CF_DIR"
+    else
+        out_file "$CF_DIR" install.out
+        echo "This player runs ${PRETTY_NAME:-an unknown system}. The plugin can install cloudflared on Debian 12 or 13 only; install it yourself from Cloudflare's instructions, then come back." > "$CF_DIR/install.out"
+    fi
+fi
+
+# The tunnel: runs the owner's tunnel with the token they pasted. Its routes are set in their
+# Cloudflare account; the settings page shows them and warns about any that aren't the button page.
+want_cf="$(setting RemoteButtonsCloudflare)"
+cf_why=""
+if [ "$want_cf" = "1" ] && [ "$tripped" = "1" ]; then want_cf=0; cf_why=" by the safety switch"; fi
+if [ "$want_cf" = "1" ] && [ "$(setting RemoteButtonsEnabled)" != "1" ]; then want_cf=0; cf_why=" because Remote Buttons is off"; fi
+cf_applied="$CF_DIR/.applied"       # the token last started with (its checksum), so a new one restarts it
+if [ "$want_cf" = "1" ] && command -v cloudflared >/dev/null && [ -s "$CF_DIR/token.env" ]; then
+    sum="$(cksum < "$CF_DIR/token.env")"
+    if [ "$(cat "$cf_applied" 2>/dev/null)" != "$sum" ] || ! systemctl is-active --quiet "$CF_UNIT"; then
+        out_file "$CF_DIR" tunnel.log
+        systemctl enable "$CF_UNIT" 2>/dev/null
+        if systemctl restart "$CF_UNIT"; then
+            log "Cloudflare tunnel on"
+        else
+            log "Cloudflare tunnel failed to start; see the Remote access tab and: journalctl -u $CF_UNIT"
+        fi
+        echo "$sum" > "$cf_applied"
+    fi
+elif systemctl is-enabled --quiet "$CF_UNIT" 2>/dev/null || systemctl is-active --quiet "$CF_UNIT"; then
+    systemctl disable --now "$CF_UNIT" 2>/dev/null
+    rm -f "$cf_applied"
+    log "Cloudflare tunnel off${cf_why}"
 fi
 exit 0

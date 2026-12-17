@@ -1,14 +1,15 @@
 """The safety switch: takes the button page off the internet when it is flooded, so the show keeps
-the player's CPU. Counts only requests that arrive through Tailscale Funnel (Tailscale marks them
-with a Tailscale-Funnel-Request header), so people on the home network can never trip it.
+the player's CPU. Counts only requests that arrive from the internet: through Tailscale Funnel
+(Tailscale marks them with a Tailscale-Funnel-Request header) or a Cloudflare tunnel (Cloudflare adds
+a Cf-Ray header), so people on the home network can't trip it by just using their links.
 
 Every SAMPLE seconds it looks at two numbers:
   - internet requests a minute (measured over the last SAMPLE seconds), counting misses too;
-  - CPU used by tailscaled (which decrypts every Funnel request) plus the button page, as a share
-    of the whole player.
+  - CPU used by tailscaled or cloudflared (which carry every internet request) plus the button
+    page, as a share of the whole player.
 If either stays over its limit for long enough, it writes breaker.json with "tripped": true.
 scripts/apply.sh (root, started by a path unit watching that file) then removes the plugin's
-Funnel entry without changing the owner's "public" setting. After retry_minutes it clears the
+Funnel entry, or stops the Cloudflare tunnel, without changing the owner's "public" setting. After retry_minutes it clears the
 trip and Funnel comes back; a second trip within TRIP_MEMORY stays off until the owner clicks
 "Make public" (which resets this file).
 """
@@ -38,6 +39,8 @@ RANGES = {
 SAMPLE = 10                 # seconds between checks
 TRIP_MEMORY = 12 * 3600     # a second trip within this many seconds stays off
 FUNNEL_HEADER = "Tailscale-Funnel-Request"
+CLOUDFLARE_HEADER = "Cf-Ray"
+TUNNEL_PROCESSES = ("tailscaled", "cloudflared")
 
 
 def limits(cfg):
@@ -66,13 +69,13 @@ def _proc_cpu_seconds(pid):
         return 0.0
 
 
-def _tailscaled_pids():
+def _tunnel_pids():
     pids = []
     try:
         for entry in os.scandir("/proc"):
             if entry.name.isdigit():
                 try:
-                    if Path(entry.path, "comm").read_text().strip() == "tailscaled":
+                    if Path(entry.path, "comm").read_text().strip() in TUNNEL_PROCESSES:
                         pids.append(entry.name)
                 except OSError:
                     pass
@@ -82,9 +85,9 @@ def _tailscaled_pids():
 
 
 def cpu_used():
-    """CPU seconds so far for this process plus tailscaled."""
+    """CPU seconds so far for this process plus tailscaled and cloudflared."""
     t = os.times()
-    return t.user + t.system + sum(_proc_cpu_seconds(p) for p in _tailscaled_pids())
+    return t.user + t.system + sum(_proc_cpu_seconds(p) for p in _tunnel_pids())
 
 
 class Breaker:
@@ -100,7 +103,7 @@ class Breaker:
     # Counting
 
     def hit(self, headers):
-        if headers.get(FUNNEL_HEADER):
+        if headers.get(FUNNEL_HEADER) or headers.get(CLOUDFLARE_HEADER):
             with self.lock:
                 self.hits.append(self.clock())
 

@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).parents[1]
-UNITS = ["fpp-remote-buttons.service", "fpp-remote-buttons-apply.service", "fpp-remote-buttons-apply.path"]
+UNITS = ["fpp-remote-buttons.service", "fpp-remote-buttons-apply.service", "fpp-remote-buttons-apply.path",
+         "fpp-remote-buttons-cloudflared.service"]
 
 
 @pytest.fixture
@@ -95,7 +96,7 @@ def test_apply_follows_the_setting(fpp):
     fpp.active.touch()
     (fpp.media / "config/plugin.fpp-remote-buttons").write_text("RemoteButtonsEnabled = 0\n")   # unquoted works too
     fpp.run("apply.sh")
-    assert fpp.systemctl()[-1] == "systemctl disable --now fpp-remote-buttons.service"
+    assert "systemctl disable --now fpp-remote-buttons.service" in fpp.systemctl()
 
 
 def test_uninstall_removes_everything_and_can_run_twice(fpp):

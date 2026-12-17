@@ -167,17 +167,22 @@
     }
     var r = remote;
     if (r) {
-      var safe = r.safety || {}, f = r.funnel || {};
-      if (accessMode(r) === 'home' && !wantsInternet) {
+      var safe = r.safety || {}, mode = accessMode(r);
+      var how = mode === 'cloudflare' ? 'your Cloudflare tunnel' : 'Tailscale Funnel';
+      var wantOn = mode === 'cloudflare' ? r.want.cloudflare : r.want.funnel;
+      if (mode === 'home' && !wantsInternet) {
         add('info', 'Links work on your home network only. To let people use them from anywhere, set up remote access.', 'remote', 'Remote access');
-      } else if (safe.tripped && r.want.funnel) {
+      } else if (safe.tripped && wantOn) {
         add('warn', 'Taken off the internet by the safety switch. ' + esc(safe.reason || ''), 'remote', 'Remote access');
-      } else if (f.on && state.enabled) {
-        add('done', 'Links work from anywhere, through Tailscale Funnel.', 'remote', 'Remote access');
+      } else if (publicUrl(r) && state.enabled) {
+        add('done', 'Links work from anywhere, through ' + how + '.', 'remote', 'Remote access');
+        if (mode === 'cloudflare' && (r.cloudflare.others || []).length) {
+          add('warn', 'Your Cloudflare tunnel also publishes something other than the button page.', 'remote', 'Remote access');
+        }
       } else if (!state.enabled) {
         add('info', 'Remote access is set up, but nothing is reachable while Remote Buttons is off.', 'remote', 'Remote access');
       } else {
-        add('todo', 'Finish setting up Tailscale Funnel, so links work from anywhere.', 'remote', 'Remote access');
+        add('todo', 'Finish setting up ' + (mode === 'cloudflare' ? 'Cloudflare Tunnel' : 'Tailscale Funnel') + ', so links work from anywhere.', 'remote', 'Remote access');
       }
     }
     if (state.pushover) { add('done', 'Phone alerts are on.', 'alerts', 'Alerts'); }
@@ -544,9 +549,21 @@
     renderLinks();
   }
 
-  var remote = null;      // the last reply from GET remote (Tailscale)
+  var remote = null;      // the last reply from GET remote (Tailscale and Cloudflare)
+  // The button page's public address, if the chosen way in has one working: links use it.
+  function publicUrl(r) {
+    if (!r) { return null; }
+    var mode = accessMode(r), cf = r.cloudflare || {};
+    if (mode === 'cloudflare') { return cf.on && cf.url ? cf.url : null; }
+    if (mode === 'tailscale') { return r.funnel && r.funnel.on && r.funnel.url ? r.funnel.url : null; }
+    return null;
+  }
+  function isPublic(r) {
+    return !!(r && ((r.funnel && r.funnel.on) || (r.cloudflare && r.cloudflare.on)));
+  }
   function guestUrl(token) {
-    if (remote && remote.funnel && remote.funnel.on && remote.funnel.url) { return remote.funnel.url + token + '/'; }
+    var base = publicUrl(remote);
+    if (base) { return base + token + '/'; }
     return location.protocol.replace('https', 'http') + '//' + location.hostname + ':' + state.port + '/' + token + '/';
   }
   function renderLinks() {
@@ -579,13 +596,17 @@
   var remoteTimer = null;
   function loadRemote() {
     return call('GET', 'remote').then(function (r) {
-      var wasPublic = remote && remote.funnel && remote.funnel.on;
+      var was = publicUrl(remote);
       remote = r;
       renderRemote();
-      if (!!(r.funnel && r.funnel.on) !== !!wasPublic) { renderLinks(); }
-    }, function (msg) { $('#rb-ts-steps').html('<li class="list-group-item">' + esc(msg) + '</li>'); });
+      if (publicUrl(r) !== was) { renderLinks(); }
+    }, function (msg) { $('#rb-ts-steps, #rb-cf-steps').html('<li class="list-group-item">' + esc(msg) + '</li>'); });
   }
   function busy(r) {
+    var cf = r.cloudflare || {};
+    if (accessMode(r) === 'cloudflare') {
+      return cf.installing || (r.want && r.want.cloudflare && cf.installed && cf.token && cf.token.saved && !cf.on);
+    }
     return r.installing || r.connecting || (r.funnel && r.funnel.pending) ||
       (r.installed && r.state && r.state !== 'Running' && r.auth_url) || (r.want && r.want.funnel && r.state === 'Running' && !r.funnel.on);
   }
@@ -596,9 +617,9 @@
       if (remote && busy(remote)) { remoteTimer = setTimeout(pollRemote, 3000); }
     });
   }
-  function remoteAction(action) {
-    $('#rb-ts-steps button, .rb-mode').prop('disabled', true);
-    call('POST', 'remote', {action: action}).then(function (r) { remote = r; renderRemote(); renderLinks(); pollRemote(); }, function (msg) {
+  function remoteAction(action, extra) {
+    $('#rb-ts-steps button, #rb-cf-steps button, .rb-mode').prop('disabled', true);
+    call('POST', 'remote', $.extend({action: action}, extra)).then(function (r) { remote = r; renderRemote(); renderLinks(); pollRemote(); }, function (msg) {
       fail(msg); renderRemote();
     });
   }
@@ -608,7 +629,8 @@
   var wantsInternet = false;     // ticked "I understand the risks" but hasn't picked an option yet
   // The way in: the owner's choice, or, before the first choice, whatever is already set up.
   function accessMode(r) {
-    if (r.want && (r.want.access === 'home' || r.want.access === 'tailscale')) { return r.want.access; }
+    if (r.want && ['home', 'tailscale', 'cloudflare'].indexOf(r.want.access) >= 0) { return r.want.access; }
+    if ((r.want && r.want.cloudflare) || (r.cloudflare && r.cloudflare.on)) { return 'cloudflare'; }
     return (r.want && r.want.funnel) || (r.funnel && r.funnel.on) ? 'tailscale' : 'home';
   }
   function renderRemote() {
@@ -620,19 +642,22 @@
     $('#rb-remote-warn').prop('hidden', state.enabled);
     $('#rb-risk-' + (internet ? 'internet' : 'home')).prop('checked', true);
     $('#rb-internet-options').prop('hidden', !internet);
-    $('.rb-mode').prop('disabled', function () { return $(this).is('#rb-mode-cloudflare, #rb-mode-portforward'); });
+    $('.rb-mode').prop('disabled', function () { return $(this).is('#rb-mode-portforward'); });
     $('.rb-mode').prop('checked', function () { return $(this).val() === mode; });
     // Agreed to the risks but no option chosen yet: say what to do next, and point at the one that works today.
     var choosing = internet && mode === 'home';
     $('#rb-mode-prompt').prop('hidden', !choosing);
-    $('label[for="rb-mode-tailscale"]').toggleClass('rb-mode-next', choosing);
+    $('label[for="rb-mode-tailscale"], label[for="rb-mode-cloudflare"]').toggleClass('rb-mode-next', choosing);
     $('.rb-access').each(function () {
       var m = $(this).data('mode');
       $(this).prop('hidden', m === 'home' ? internet : m !== mode);
     });
-    $('#rb-home-note').text(r.installed && r.state === 'Running' ?
-      'Tailscale is still installed and signed in on this player; only the button page\'s public address is off.' : '');
+    var kept = [];
+    if (r.installed && r.state === 'Running') { kept.push('Tailscale is still installed and signed in'); }
+    if (r.cloudflare && r.cloudflare.token && r.cloudflare.token.saved) { kept.push('your Cloudflare tunnel token is kept'); }
+    $('#rb-home-note').text(kept.length ? kept.join('; ') + ' on this player; only the button page\'s public address is off.' : '');
     if (mode === 'tailscale') { renderTailscale(r); }
+    if (mode === 'cloudflare') { renderCloudflare(r); }
     renderChecklist();
   }
   // Tailscale as four steps. Done steps show a tick and one line; the current step shows what to do.
@@ -722,6 +747,107 @@
     if (r.installed && !connected && r.auth_url) { qrInto($('#rb-ts-qr'), r.auth_url); }
   }
 
+  // Cloudflare Tunnel as four steps, like Tailscale's: account, install, the tunnel's token, publish.
+  function renderCloudflare(r) {
+    var cf = r.cloudflare || {}, badge = $('#rb-cf-badge'), safe = r.safety || {}, want = r.want || {};
+    var button = function (action, label, cls) {
+      return '<button type="button" class="buttons ' + (cls || 'btn-primary') + ' rb-cf-do" data-action="' + action + '">' + label + '</button>';
+    };
+    var out = function (text) { return text ? '<pre class="small border rounded p-2 mt-2 mb-0 rb-pre">' + esc(text) + '</pre>' : ''; };
+    var link = function (url, text) { return '<a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + esc(text || url) + '</a>'; };
+    var hhmm = function (t) { return new Date(t * 1000).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}); };
+    var saved = cf.token && cf.token.saved;
+    var hostRule = '<ul class="mb-2"><li><b>Subdomain:</b> anything you like, e.g. <code>lights</code></li>' +
+      '<li><b>Domain:</b> your domain</li><li><b>Service type:</b> <code>HTTP</code></li>' +
+      '<li><b>URL:</b> <code>127.0.0.1:' + esc(state.port) + '</code> (the button page, and nothing else)</li></ul>';
+    var steps = [], current = -1;
+
+    steps.push({title: 'A Cloudflare account with your domain', done: cf.on,
+      body: '<p class="mb-0">A free account at ' + link('https://dash.cloudflare.com/sign-up', 'dash.cloudflare.com') +
+        ', with your domain added so Cloudflare runs its DNS. The button page gets a subdomain of it, e.g. lights.example.com; ' +
+        'the rest of your domain is unaffected.</p>'});
+
+    var install;
+    if (cf.installed) {
+      install = 'Installed' + (cf.version ? ' (version ' + esc(cf.version) + ')' : '') + '.';
+    } else if (cf.installing) {
+      install = '<p class="mb-0">Installing cloudflared. This takes a minute or two.</p>' + out(cf.install_output);
+    } else {
+      install = '<p>Installs cloudflared, Cloudflare\'s tunnel program, from Cloudflare\'s own package source. No command line needed.</p>' +
+        button('cf-install', 'Install cloudflared') + out(cf.install_output);
+    }
+    steps.push({title: 'Install cloudflared on this player', done: cf.installed, body: install});
+
+    var tok = saved ?
+      'Tunnel <code>' + esc(String(cf.token.tunnel).slice(0, 8)) + '…</code> saved. ' + button('cf-forget', 'Use a different tunnel', 'btn-outline-secondary btn-sm ms-1') :
+      '<ol class="mb-2"><li>In Cloudflare, open ' + link('https://one.dash.cloudflare.com/', 'Zero Trust') +
+        ' &gt; <b>Networks</b> &gt; <b>Tunnels</b> and click <b>Create a tunnel</b>. Choose <b>Cloudflared</b> and give it a name, e.g. <code>fpp-show</code>.</li>' +
+        '<li>Cloudflare then shows commands to install and run it. <b>Don\'t run them anywhere.</b> Copy any one of them (each contains the tunnel\'s token) ' +
+        'and paste it below.</li>' +
+        '<li>Click <b>Next</b> in Cloudflare and add a <b>public hostname</b> (Cloudflare may call it a <i>published application route</i>):' + hostRule + '</li></ol>' +
+      '<textarea class="form-control font-monospace small mb-2" id="rb-cf-token" rows="3" spellcheck="false" autocomplete="off" ' +
+        'placeholder="Paste the command or token from Cloudflare (it contains a long code starting with eyJ)" aria-label="Tunnel token"></textarea>' +
+      button('cf-token', 'Save token') +
+      '<p class="small text-body-secondary mt-2 mb-0">The token stays on this player and is never shown again. Treat it like a password: ' +
+        'with it, anyone could run your tunnel.</p>';
+    steps.push({title: 'Create a tunnel in Cloudflare and paste its token', done: saved, body: tok});
+
+    var pub, pubDone = false, others = cf.others || [];
+    var othersWarn = others.length ? '<div class="alert alert-danger mt-2 mb-2"><b>This tunnel also publishes:</b><ul class="mb-1">' +
+      others.map(function (o) { return '<li><code>' + esc(o.hostname + (o.path ? ' ' + o.path : '')) + '</code> → <code>' + esc(o.service) + '</code></li>'; }).join('') +
+      '</ul>Those aren\'t the button page: anyone on the internet may reach them. Remove them from the tunnel in Cloudflare unless you meant to publish them ' +
+      '(never FPP\'s own pages, port 80).</div>' : '';
+    if (safe.tripped && want.cloudflare) {
+      badge.text('Paused for safety').attr('class', 'badge text-bg-danger');
+      pub = '<div class="alert alert-danger mb-2"><b>Taken off the internet by the safety switch' + (safe.since ? ' at ' + esc(hhmm(safe.since)) : '') +
+        '.</b> ' + esc(safe.reason || '') + '. ' +
+        (safe.until ? 'It comes back by itself at ' + esc(hhmm(safe.until)) + '.' : 'It stays off until you turn it back on.') +
+        ' Links still work on your home network.</div>' + button('cf-on', 'Make public now', 'btn-outline-primary');
+    } else if (cf.on) {
+      pubDone = true;
+      badge.text(others.length ? 'Public: check routes' : 'Public').attr('class', 'badge ' + (others.length ? 'text-bg-danger' : 'text-bg-success'));
+      pub = '<div class="alert alert-success mb-2"><p class="mb-2"><b>The button page is public.</b> Its internet address is ' +
+        '<code class="rb-base-url">' + esc(cf.url) + '</code></p>' +
+        '<p class="mb-0">That address on its own always shows "Not found", to anyone, on purpose. Only each person\'s own link opens their ' +
+        'buttons: the address plus their private code, from the People &amp; links tab. Those links now use this address and work from anywhere.</p></div>' +
+        othersWarn + button('cf-off', 'Stop publishing', 'btn-outline-danger');
+    } else if (want.cloudflare && cf.installed && saved && state.enabled) {
+      badge.text('Turning on…').attr('class', 'badge text-bg-warning');
+      if (cf.error) {
+        pub = '<p><b>The tunnel couldn\'t connect to Cloudflare.</b> If the token was wrong or the tunnel was deleted in Cloudflare, ' +
+          'click <b>Use a different tunnel</b> above and paste a new one.</p>' + out(cf.error) + button('cf-off', 'Stop', 'btn-outline-secondary');
+      } else if (!cf.connections) {
+        pub = '<p class="mb-0">Connecting to Cloudflare…</p>';
+      } else {
+        badge.text('One more step').attr('class', 'badge text-bg-warning');
+        pub = '<p><b>Connected, but no address leads to the button page yet.</b> In Cloudflare, open the tunnel and add a <b>public hostname</b> ' +
+          '(published application route):</p>' + hostRule +
+          '<p class="small text-body-secondary">This page continues by itself once Cloudflare sends the change, usually within seconds.</p>' +
+          othersWarn + button('cf-off', 'Cancel', 'btn-outline-secondary');
+      }
+    } else {
+      pub = '<p>Starts the tunnel. Visitors then reach the button page at the public hostname you set for it in Cloudflare.</p>' +
+        (!state.enabled ? '<p class="mb-0 text-body-secondary">Turn Remote Buttons on (Status tab) first.</p>' :
+          cf.installed && saved ? button('cf-on', 'Make the button page public') : '');
+    }
+    steps.push({title: 'Publish the button page', done: pubDone, body: pub});
+
+    for (var i = 1; i < steps.length; i++) { if (!steps[i].done) { current = i; break; } }
+    if (!pubDone && !badge.hasClass('text-bg-danger') && !(want.cloudflare && cf.installed && saved && state.enabled)) {
+      badge.text(current <= 1 ? 'Not set up' : 'Step ' + (current + 1) + ' of 4').attr('class', 'badge text-bg-secondary');
+    }
+    var keep = $('#rb-cf-token').val();      // a re-render mustn't lose a half-pasted token
+    $('#rb-cf-steps').html(steps.map(function (st, k) {
+      var mark = st.done ? '<span class="text-success fw-bold">✓</span> ' : '';
+      var open = k === current || (k === 3 && pubDone) || (k === 0 && !st.done);
+      var cls = 'list-group-item' + (k === current ? ' list-group-item-primary' : '') + (!st.done && k > current && current >= 0 ? ' text-body-secondary' : '');
+      return '<li class="' + cls + '"><span class="fw-semibold">' + mark + st.title + '</span>' +
+        (st.done && !open ? '<span class="small ms-2">' + (k === 0 ? '' : st.body) + '</span>' : '') +
+        (open ? '<div class="mt-2">' + st.body + '</div>' : '') + '</li>';
+    }).join(''));
+    if (keep) { $('#rb-cf-token').val(keep); }
+  }
+
   // Advanced: the safety switch and link-guessing limits (only on the page at FPP's Advanced level)
 
   // Mirrors DEFAULTS in remote_buttons/breaker.py (a test checks they match).
@@ -793,7 +919,7 @@
     };
     $('#rb-enabled').on('change', function () {
       var on = $(this).prop('checked');
-      if (!on && remote && remote.funnel && remote.funnel.on &&
+      if (!on && isPublic(remote) &&
           !confirm('Turn Remote Buttons off? The button page stops, at home and on the internet, until you turn it back on.')) {
         $(this).prop('checked', true);
         return;
@@ -952,15 +1078,35 @@
       }
       wantsInternet = false;
       if (mode === 'home') { renderRemote(); return; }
-      if (remote && (remote.funnel.on || remote.want.funnel) &&
-          !confirm('Turn off Tailscale Funnel? Links stop working away from home. Tailscale stays installed and signed in.')) {
+      if (remote && (isPublic(remote) || remote.want.funnel || remote.want.cloudflare) &&
+          !confirm('Take the button page off the internet? Links stop working away from home. ' +
+                   (mode === 'cloudflare' ? 'cloudflared stays installed and your tunnel token is kept.' : 'Tailscale stays installed and signed in.'))) {
         renderRemote();
         return;
       }
       remoteAction('use-home');
     });
     $('.rb-mode').on('change', function () {
-      if ($(this).val() === 'tailscale' && accessMode(remote || {}) !== 'tailscale') { remoteAction('use-tailscale'); }
+      var want = $(this).val(), now = accessMode(remote || {});
+      if (want === now || (want !== 'tailscale' && want !== 'cloudflare')) { return; }
+      // One way in at a time: switching takes the other one's public address off (links change).
+      if (isPublic(remote) && !confirm('Switch to ' + (want === 'cloudflare' ? 'Cloudflare Tunnel' : 'Tailscale Funnel') +
+          '? The current public address stops working, and everyone\'s links change once the new one is set up.')) {
+        renderRemote();
+        return;
+      }
+      remoteAction(want === 'cloudflare' ? 'use-cloudflare' : 'use-tailscale');
+    });
+    $('#rb-cf-steps').on('click', '.rb-cf-do', function () {
+      var action = $(this).data('action');
+      if (action === 'cf-on' && !confirm('Publish the button page on the internet? Anyone with a person\'s link can then press their buttons from anywhere.')) { return; }
+      if (action === 'cf-forget' && !confirm('Forget this tunnel token? The tunnel stops until you paste a token again. The tunnel stays in your Cloudflare account.')) { return; }
+      if (action === 'cf-token') {
+        var text = $('#rb-cf-token').val().trim();
+        if (!text) { return fail('Paste the token (or the whole command) from Cloudflare first.'); }
+        return remoteAction('cf-token', {token: text});
+      }
+      remoteAction(action);
     });
     $('#rb-activity-refresh').on('click', renderActivity);
     $('#rb-activity-clear').on('click', function () {

@@ -20,9 +20,13 @@ buttons on their link.
 ## Requirements
 
 - FPP 10.0 or later (any 10.x), on a Raspberry Pi or other FPP OS player.
-- To reach the buttons from away from home: a free [Tailscale](https://tailscale.com) account.
-  The plugin installs and sets up Tailscale for you. Without it, links work on your home
-  network.
+- To reach the buttons from away from home, either:
+  - a free [Tailscale](https://tailscale.com) account (no domain needed), or
+  - a free [Cloudflare](https://www.cloudflare.com) account with a domain that uses Cloudflare,
+    for links on your own domain.
+
+  The plugin installs and sets up Tailscale or Cloudflare's `cloudflared` for you. Without
+  either, links work on your home network.
 
 ## Install
 
@@ -44,12 +48,20 @@ Manager's search box.) Then open **Content Setup > Remote Buttons**.
 3. **People & links**: add each person and choose their **profile** (which set of buttons they
    get), then **Save changes**. Each person gets a link and a QR code to send them.
 4. **Remote access** (optional): read the warning, choose **I understand the risks**, then
-   **Tailscale Funnel**, and follow the four steps: a Tailscale account, Install Tailscale,
-   sign this player in, and Make the button page public. Everyone's links then work from
-   anywhere, on Wi-Fi or mobile data.
+   one way in, and follow its four steps:
+   - **Tailscale Funnel**: a Tailscale account, Install Tailscale, sign this player in, and
+     Make the button page public. The address is `https://<player>.<tailnet>.ts.net/`.
+   - **Cloudflare Tunnel**: a Cloudflare account with your domain, Install cloudflared, create
+     a tunnel in Cloudflare and paste its token, and Make the button page public. In Cloudflare,
+     give the tunnel a public hostname (e.g. `lights.example.com`) pointing to `HTTP`
+     `127.0.0.1:8098`. The plugin reads the address from the tunnel and warns you if the tunnel
+     publishes anything else.
 
-The public address on its own (`https://<player>.<tailnet>.ts.net/`) always shows "Not found",
-on purpose. Only each person's link, with its private code, opens their buttons.
+   Everyone's links then work from anywhere, on Wi-Fi or mobile data. One way in is active at a
+   time; switching changes everyone's links.
+
+The public address on its own always shows "Not found", on purpose. Only each person's link,
+with its private code, opens their buttons.
 
 ## Keeping the show safe
 
@@ -64,7 +76,7 @@ on purpose. Only each person's link, with its private code, opens their buttons.
   the show (reboot, scripts, URLs, settings, presets and If, which can run any other command)
   and commands added by other plugins are refused.
 - **A safety switch.** If internet traffic gets heavy (by default 300 requests a minute, or the
-  button page and Tailscale using half the CPU for 90 seconds), the plugin takes the page off
+  button page and the tunnel using half the CPU for 90 seconds), the plugin takes the page off
   the internet so the show keeps running. It tries again after 30 minutes, and stays off if it
   trips twice in 12 hours. Addresses that keep trying wrong links are blocked for 15 minutes.
   With FPP's interface level set to Advanced, these limits can be changed on the Advanced tab.
@@ -80,8 +92,8 @@ on purpose. Only each person's link, with its private code, opens their buttons.
   deleted from the Activity tab.
 - **Pushover** (only if you set it up): the person's name, the button and the result, sent to
   your phone.
-- **Tailscale** (only if you turn it on): visitors' requests reach this player through
-  Tailscale's servers.
+- **Tailscale** or **Cloudflare** (only the one you turn on): visitors' requests reach this
+  player through that company's servers. A Cloudflare tunnel token you paste stays on the player.
 - Nothing else leaves the player. No analytics.
 
 ## Uninstall
@@ -89,9 +101,10 @@ on purpose. Only each person's link, with its private code, opens their buttons.
 Plugin Manager's Uninstall removes the plugin's services, settings, people, links, log and its
 `RemoteButtons_Pause_<minutes>` playlists, and takes the button page off the internet. It also
 removes the sample clips from `music/RemoteButtons/`, but only those you haven't changed or replaced;
-your own files there are kept. Tailscale
-is removed too, but only if the plugin installed it; a Tailscale you installed yourself is left
-alone.
+your own files there are kept. Tailscale and cloudflared
+are removed too, but only if the plugin installed them; ones you installed yourself are left
+alone. The plugin deletes your Cloudflare tunnel token; the tunnel itself stays in your
+Cloudflare account until you delete it there.
 
 Plugin Manager's **Reinstall** keeps everything on FPP 10.4 and later. **On FPP 10.0 to 10.3,
 Reinstall erases your buttons, people and links** (everyone needs a new link), because those
@@ -100,8 +113,7 @@ on every version.
 
 ## Coming later
 
-Cloudflare Tunnel (links on your own domain) and port forwarding are shown as "Coming soon" on
-the Remote access tab.
+Port forwarding is shown as "Coming soon" on the Remote access tab.
 
 ## Credits
 
@@ -115,7 +127,8 @@ Buttons also works with. No code is shared.
 | Settings page | `content.php`, `js/`, `css/` | FPP's web server |
 | Owner API (settings, links, PINs, alerts, log) | `api.php`, at `/api/plugin/fpp-remote-buttons/...` | FPP's web server |
 | The button page | `remote_buttons/` (Flask + waitress), port 8098 | `fpp-remote-buttons.service`, sandboxed |
-| On/off, port and Tailscale steps | `fpp-remote-buttons-apply.path` runs `scripts/apply.sh` | root |
+| On/off, port, Tailscale and Cloudflare steps | `fpp-remote-buttons-apply.path` runs `scripts/apply.sh` | root |
+| Cloudflare tunnel | `fpp-remote-buttons-cloudflared.service` runs `cloudflared` with your token | its own throwaway user, sandboxed |
 
 Data lives in `media/plugindata/fpp-remote-buttons/`; the log is
 `logs/plugin-fpp-remote-buttons.log` (no names, tokens or keys are written there).

@@ -5,14 +5,15 @@
 
 REPO=fpp-remote-buttons
 UNITDIR="${REMOTE_BUTTONS_UNITDIR:-/etc/systemd/system}"   # tests point this elsewhere
-for unit in fpp-remote-buttons-apply.path fpp-remote-buttons-apply.service fpp-remote-buttons.service; do
+for unit in fpp-remote-buttons-apply.path fpp-remote-buttons-apply.service fpp-remote-buttons.service \
+            fpp-remote-buttons-cloudflared.service; do
     systemctl disable --now "$unit" 2>/dev/null || true
     rm -f "${UNITDIR}/${unit}"
 done
 systemctl daemon-reload 2>/dev/null || true
 
-# Stop any Tailscale step the settings page started (install, login, waiting for Funnel approval).
-for job in fpp-remote-buttons-ts-install fpp-remote-buttons-ts-up fpp-remote-buttons-ts-funnel; do
+# Stop any Tailscale or Cloudflare step the settings page started (install, login, waiting for Funnel approval).
+for job in fpp-remote-buttons-ts-install fpp-remote-buttons-ts-up fpp-remote-buttons-ts-funnel fpp-remote-buttons-cf-install; do
     systemctl stop "${job}.service" 2>/dev/null || true
 done
 
@@ -41,6 +42,16 @@ if [ "${FPP_PLUGIN_REINSTALL:-0}" != "1" ]; then
         rm -f /etc/apt/keyrings/fpp-remote-buttons-tailscale.gpg \
               /etc/apt/sources.list.d/fpp-remote-buttons-tailscale.list \
               /etc/apt/preferences.d/fpp-remote-buttons-tailscale
+    fi
+    # cloudflared, the same way: purged with its source only if the plugin installed it. The tunnel
+    # itself lives in the owner's Cloudflare account and stays there; its token, in the plugin's data
+    # folder, is deleted below with the rest.
+    CF_DIR="${MEDIADIR}/plugindata/${REPO}/cloudflare"
+    if [ -f "${CF_DIR}/installed-by-plugin" ]; then
+        DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq cloudflared >/dev/null 2>&1 || true
+        rm -f /etc/apt/keyrings/fpp-remote-buttons-cloudflare.gpg \
+              /etc/apt/sources.list.d/fpp-remote-buttons-cloudflare.list \
+              /etc/apt/preferences.d/fpp-remote-buttons-cloudflare
     fi
     # The sample clips install copied into the music folder: only those still exactly as copied.
     MUSIC="${MEDIADIR}/music/RemoteButtons"

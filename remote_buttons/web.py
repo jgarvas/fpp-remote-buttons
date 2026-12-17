@@ -155,18 +155,27 @@ def create_app(config_path=None, secrets_path=None, data_dir=None, alerts=None,
     if safety:
         threading.Thread(target=app.breaker.run, daemon=True).start()
 
+    def visitor():
+        """The visitor's address. Behind a tunnel on this player (a loopback peer), Cloudflare's
+        Cf-Connecting-IP names the real visitor, set by Cloudflare's edge; anyone else's own header
+        is ignored. Tailscale's X-Forwarded-For is already applied by the server (serve.py)."""
+        peer = request.remote_addr or ""
+        if peer in ("127.0.0.1", "::1") and request.headers.get("Cf-Connecting-IP"):
+            return request.headers["Cf-Connecting-IP"].strip()[:64]
+        return peer
+
     @app.before_request
     def count_for_breaker():
         app.breaker.hit(request.headers)
 
     @app.before_request
     def refuse_guessers():
-        if guard.blocked(request.remote_addr):
+        if guard.blocked(visitor()):
             return "Too many requests. Try again later.", 429
 
     @app.after_request
     def count_misses(resp):
-        if resp.status_code == 404 and guard.miss(request.remote_addr):
+        if resp.status_code == 404 and guard.miss(visitor()):
             log.warning("blocked an address for %d minutes after %d unknown links",
                         guard.block_seconds // 60, guard.limit)
         return resp
@@ -191,7 +200,7 @@ def create_app(config_path=None, secrets_path=None, data_dir=None, alerts=None,
     def client_ip():
         # For the log only; never used to grant access.
         header = app.relay.client_ip_header
-        return (request.headers.get(header) if header else None) or request.remote_addr
+        return (request.headers.get(header) if header else None) or visitor()
 
     def audit(link, action, result, **kw):
         app.relay.audit(link["name"], action, result, client_ip(), profile=link["profile"], **kw)

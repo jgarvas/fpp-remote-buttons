@@ -1,0 +1,39 @@
+# Installed by scripts/fpp_install.sh from systemd/fpp-remote-buttons-cloudflared.service.in.
+# Enabled and started only by scripts/apply.sh, after the owner chooses Cloudflare Tunnel, pastes a
+# tunnel token and clicks "Make the button page public". The tunnel's routes are set in the owner's
+# Cloudflare account; the plugin's page warns about any route that isn't the button page.
+[Unit]
+Description=Remote Buttons for FPP: Cloudflare Tunnel to the button page
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# The token (TUNNEL_TOKEN=...) is read by systemd itself, so it never appears on a command line.
+EnvironmentFile=@MEDIADIR@/plugindata/fpp-remote-buttons/cloudflare/token.env
+ExecStart=cloudflared --no-autoupdate tunnel --output json --loglevel info run
+# JSON log, read by remote_buttons/cfctl.py for the connection state and the tunnel's routes.
+# Started afresh each time; apply.sh creates the file so the settings page (user fpp) can read it.
+StandardOutput=null
+StandardError=truncate:@MEDIADIR@/plugindata/fpp-remote-buttons/cloudflare/tunnel.log
+Restart=on-failure
+RestartSec=10
+Nice=10
+CPUQuota=50%
+MemoryMax=192M
+
+# Its own throwaway user, and nothing writable: it only makes outbound connections to Cloudflare
+# and forwards to the button page on this player.
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

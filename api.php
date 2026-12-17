@@ -63,6 +63,16 @@ function fppremotebuttonsRead($name, $default) {
     return is_array($data) ? $data : $default;
 }
 
+// Writes text to a file in the data folder, private to fpp, replacing it in one step.
+function fppremotebuttonsWriteRaw($name, $text) {
+    $path = fppremotebuttonsPath($name);
+    $tmp = $path . '.tmp';
+    $old = umask(0077);
+    $ok = file_put_contents($tmp, $text, LOCK_EX) !== false && chmod($tmp, 0600) && rename($tmp, $path);
+    umask($old);
+    return $ok;
+}
+
 function fppremotebuttonsWrite($name, $data) {
     // Write a temporary file and rename it, so the guest service never reads half a file.
     $path = fppremotebuttonsPath($name);
@@ -376,18 +386,41 @@ function fppremotebuttonsRemote() {
         return fppremotebuttonsReply(array('ok' => false, 'error' => 'Could not read Tailscale\'s state. See the plugin log.'));
     }
     $status['ok'] = true;
+    $cf = json_decode((string)fppremotebuttonsTool('status', '', 'remote_buttons.cfctl', array(fppremotebuttonsPath('data'), (string)$port)), true);
+    $status['cloudflare'] = is_array($cf) ? $cf : array('installed' => false, 'error' => 'Could not read the Cloudflare tunnel\'s state. See the plugin log.');
     $status['want'] = array(
         'install' => fppremotebuttonsSetting('RemoteButtonsTailscaleInstall', '0') === '1',
         'funnel' => fppremotebuttonsSetting('RemoteButtonsFunnel', '') === '1',
-        // The way in chosen on the Remote access tab: "home" or "tailscale" ("" before the first choice).
+        'cf_install' => fppremotebuttonsSetting('RemoteButtonsCloudflareInstall', '0') === '1',
+        'cloudflare' => fppremotebuttonsSetting('RemoteButtonsCloudflare', '') === '1',
+        // The way in chosen on the Remote access tab: "home", "tailscale" or "cloudflare" ("" before the first choice).
         'access' => fppremotebuttonsSetting('RemoteButtonsAccess', ''),
     );
     return fppremotebuttonsReply($status);
 }
 
-// POST remote {action}: asks the root watcher (scripts/apply.sh) to install Tailscale, start a
-// login, or turn the plugin's Funnel entry on or off, or records the chosen way in. Only these
-// values, nothing else.
+// A Cloudflare tunnel token from what the owner pasted: the token alone, or Cloudflare's whole
+// "cloudflared service install <token>" command. It is base64 JSON with an account (a), tunnel id (t)
+// and secret (s). Returns the token, or null if there isn't a valid one.
+function fppremotebuttonsCloudflareToken($text) {
+    if (!preg_match('/eyJ[A-Za-z0-9+\/_=-]{40,}/', (string)$text, $m) || strlen($m[0]) > 4000) {
+        return null;
+    }
+    $raw = $m[0];
+    foreach (array($raw, strtr($raw, '-_', '+/')) as $b64) {
+        $info = json_decode((string)base64_decode($b64 . str_repeat('=', (4 - strlen($b64) % 4) % 4), true), true);
+        if (is_array($info) && !empty($info['a']) && !empty($info['t']) && !empty($info['s'])
+                && is_string($info['t']) && preg_match('/^[0-9a-f-]{36}$/i', $info['t'])) {
+            return $raw;
+        }
+    }
+    return null;
+}
+
+// POST remote {action}: asks the root watcher (scripts/apply.sh) to install Tailscale or
+// cloudflared, start a Tailscale login, turn the plugin's Funnel entry or Cloudflare tunnel on or
+// off, or records the chosen way in. Only these values, nothing else. One way in at a time:
+// choosing one turns the other's public address off, so links have one address.
 function fppremotebuttonsRemoteAction() {
     $body = fppremotebuttonsBody();
     $action = isset($body['action']) ? (string)$body['action'] : '';
@@ -407,13 +440,51 @@ function fppremotebuttonsRemoteAction() {
             WriteSettingToFile('RemoteButtonsFunnel', '0', FPPREMOTEBUTTONS_REPO);
             break;
         case 'use-home':
-            // Home network only: turn the plugin's Funnel entry off. Tailscale itself stays installed and signed in.
+            // Home network only: turn the public address off. Tailscale and cloudflared stay installed (and signed in).
             WriteSettingToFile('RemoteButtonsAccess', 'home', FPPREMOTEBUTTONS_REPO);
             WriteSettingToFile('RemoteButtonsFunnel', '0', FPPREMOTEBUTTONS_REPO);
+            WriteSettingToFile('RemoteButtonsCloudflare', '0', FPPREMOTEBUTTONS_REPO);
             break;
         case 'use-tailscale':
             // Only shows the Tailscale steps; nothing is installed or published until those buttons are clicked.
             WriteSettingToFile('RemoteButtonsAccess', 'tailscale', FPPREMOTEBUTTONS_REPO);
+            WriteSettingToFile('RemoteButtonsCloudflare', '0', FPPREMOTEBUTTONS_REPO);
+            break;
+        case 'use-cloudflare':
+            WriteSettingToFile('RemoteButtonsAccess', 'cloudflare', FPPREMOTEBUTTONS_REPO);
+            WriteSettingToFile('RemoteButtonsFunnel', '0', FPPREMOTEBUTTONS_REPO);
+            break;
+        case 'cf-install':
+            WriteSettingToFile('RemoteButtonsCloudflareInstall', '1', FPPREMOTEBUTTONS_REPO);
+            break;
+        case 'cf-token':
+            $token = fppremotebuttonsCloudflareToken(isset($body['token']) ? $body['token'] : '');
+            if ($token === null) {
+                return fppremotebuttonsReply(array('ok' => false, 'error' =>
+                    'That doesn\'t look like a Cloudflare tunnel token. Copy the command (or the long code starting with "eyJ") from your tunnel\'s setup page in Cloudflare.'));
+            }
+            $dir = fppremotebuttonsPath('cloudflare');
+            if (!is_dir($dir)) {
+                @mkdir($dir, 0700, true);
+            }
+            // Read by systemd (EnvironmentFile) for the tunnel service; never sent back to the browser.
+            if (!fppremotebuttonsWriteRaw('cloudflare/token.env', "TUNNEL_TOKEN=$token\n")) {
+                return fppremotebuttonsReply(array('ok' => false, 'error' => 'Could not save the token. See the plugin log.'));
+            }
+            WriteSettingToFile('RemoteButtonsCloudflareToken', (string)time(), FPPREMOTEBUTTONS_REPO);   // restarts a running tunnel
+            break;
+        case 'cf-forget':
+            WriteSettingToFile('RemoteButtonsCloudflare', '0', FPPREMOTEBUTTONS_REPO);
+            @unlink(fppremotebuttonsPath('cloudflare/token.env'));
+            WriteSettingToFile('RemoteButtonsCloudflareToken', (string)time(), FPPREMOTEBUTTONS_REPO);
+            break;
+        case 'cf-on':
+            // The owner's click also resets the safety switch, as for Funnel.
+            fppremotebuttonsWrite('breaker.json', array('tripped' => false, 'trips' => array()));
+            WriteSettingToFile('RemoteButtonsCloudflare', '1', FPPREMOTEBUTTONS_REPO);
+            break;
+        case 'cf-off':
+            WriteSettingToFile('RemoteButtonsCloudflare', '0', FPPREMOTEBUTTONS_REPO);
             break;
         default:
             return fppremotebuttonsReply(array('ok' => false, 'error' => 'Unknown action.'));
