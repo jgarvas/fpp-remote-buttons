@@ -118,6 +118,8 @@ class Relay:
             cooldown = b.get("cooldown", 0)
             if not isinstance(cooldown, (int, float)) or isinstance(cooldown, bool) or cooldown < 0:
                 raise ValueError(f"button {bid}: cooldown is a number of seconds")
+        if not self.profiles:
+            raise ValueError("keep at least one profile")
         if len(self.profiles) != len(cfg["profiles"]):
             raise ValueError("profile ids must be unique")
         for pid, p in self.profiles.items():

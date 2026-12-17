@@ -230,3 +230,5 @@ def test_examples_note_can_be_dismissed_for_good(media):
     assert call(media, "fppremotebuttonsState")["dismissed"] == {"examples": True}
     assert not call(media, "fppremotebuttonsDismiss", {"what": "../settings"})["ok"]
     assert data(media, "ui.json") == {"examples": True}
+    assert call(media, "fppremotebuttonsDismiss", {"what": "profiles"})["ok"]
+    assert call(media, "fppremotebuttonsState")["dismissed"] == {"examples": True, "profiles": True}

@@ -76,7 +76,7 @@ function rbInfo($id, $text) {
           The sample announcements are generic: for your show, record your own clips and upload them in
           <strong>Content Setup &gt; File Manager &gt; Audio</strong>, then choose them in a button.
         </div>
-        <button type="button" id="rb-examples-dismiss" class="buttons btn-outline-info text-nowrap">Got it, don't show again</button>
+        <button type="button" id="rb-examples-dismiss" class="buttons btn-outline-info text-nowrap rb-dismiss" data-what="examples">Got it, don't show again</button>
       </div>
       <div class="d-flex flex-wrap gap-2 mb-2">
         <p class="text-body-secondary mb-0 me-auto">Each button does one thing. Choose who can see which buttons in the profile section on the People &amp; links tab.</p>
@@ -126,6 +126,14 @@ function rbInfo($id, $text) {
       <h5>Profiles</h5>
       <p class="text-body-secondary">Profiles define which group of buttons and other settings apply to a group of users. The profiles below get
         assigned to users above. This allows the owner to see buttons others may not be entitled to see or use.</p>
+      <div id="rb-profile-examples" class="rb-examples d-flex flex-wrap gap-3 align-items-center mb-3" role="note" hidden>
+        <div class="me-auto rb-examples-text">
+          <strong>These profiles are examples.</strong>
+          They show how profiles work with the sample buttons. Change them, rename them or delete them,
+          but keep at least one: people get their buttons through a profile, so without one nobody can be given any buttons.
+        </div>
+        <button type="button" class="buttons btn-outline-info text-nowrap rb-dismiss" data-what="profiles">Got it, don't show again</button>
+      </div>
       <div id="rb-profiles" class="row g-3 mb-2"></div>
       <button type="button" id="rb-add-profile" class="buttons btn-outline-success">Add a profile</button>
     </div>

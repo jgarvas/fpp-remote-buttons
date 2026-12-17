@@ -481,3 +481,8 @@ def test_sample_pause_explains_the_break():
     pause = next(b for b in sample["buttons"] if b["action"]["type"] == "pause")
     assert pause["action"]["then"]["file"] == "RemoteButtons/show-break.mp3"
     assert (ROOT / "audio/show-break.mp3").is_file()
+
+
+def test_at_least_one_profile_is_required(build):
+    with pytest.raises(ValueError, match="at least one profile"):
+        build(lambda c: (c["profiles"].clear(), c["links"].clear()))

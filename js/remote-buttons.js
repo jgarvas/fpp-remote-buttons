@@ -73,6 +73,7 @@
   function load(reply) {
     state = reply;
     $('#rb-examples').prop('hidden', !!(reply.dismissed || {}).examples);
+    $('#rb-profile-examples').prop('hidden', !!(reply.dismissed || {}).profiles);
     draft = JSON.parse(JSON.stringify(reply.settings));
     draft.links = reply.links.map(function (l) { var c = $.extend({}, l); delete c.token; return c; });
     $('#rb-error').prop('hidden', true);
@@ -835,10 +836,12 @@
       var from = $(this).data('from');
       listen(from ? $(from).val() : $(this).attr('data-file'), this);
     });
-    $('#rb-examples-dismiss').on('click', function () {
-      $('#rb-examples').prop('hidden', true);
-      call('POST', 'dismiss', {what: 'examples'}).then(function () { state.dismissed = $.extend({}, state.dismissed, {examples: true}); },
-        function (msg) { $('#rb-examples').prop('hidden', false); toast('Could not save that: ' + msg, true); });
+    // "Got it, don't show again" on the example notes: saved on the player, so it stays hidden everywhere.
+    $('#rb').on('click', '.rb-dismiss', function () {
+      var what = $(this).data('what'), box = $(this).closest('.rb-examples');
+      box.prop('hidden', true);
+      call('POST', 'dismiss', {what: what}).then(function () { state.dismissed = $.extend({}, state.dismissed); state.dismissed[what] = true; },
+        function (msg) { box.prop('hidden', false); toast('Could not save that: ' + msg, true); });
     });
     $('#rb-editor-done').on('click', function () { stopListening(); closeEditor(true); });
     $('#rb-editor-cancel').on('click', function () { stopListening(); closeEditor(false); });
@@ -871,6 +874,7 @@
       })
       .on('click', '.rb-p-del', function () {
         var p = draft.profiles[$(this).data('i')];
+        if (draft.profiles.length <= 1) { return fail('Keep at least one profile: people get their buttons through a profile. Change this one instead, or add another first.'); }
         if (draft.links.some(function (l) { return l.profile === p.id; })) { return fail('Move or remove the people in "' + p.name + '" first.'); }
         if (!confirm('Delete the profile "' + p.name + '"?')) { return; }
         draft.profiles.splice($(this).data('i'), 1); dirty(true); renderProfiles();

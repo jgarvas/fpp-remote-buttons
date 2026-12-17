@@ -157,7 +157,7 @@ function fppremotebuttonsState() {
 function fppremotebuttonsDismiss() {
     $body = fppremotebuttonsBody();
     $what = isset($body['what']) ? $body['what'] : '';
-    if (!in_array($what, array('examples'), true)) {
+    if (!in_array($what, array('examples', 'profiles'), true)) {
         return fppremotebuttonsReply(array('ok' => false, 'error' => 'Unknown box.'));
     }
     $ui = fppremotebuttonsRead('ui.json', array());
