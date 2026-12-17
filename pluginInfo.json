@@ -39,15 +39,23 @@
 		"systemChanges": [
 			{
 				"kind": "service",
-				"what": "fpp-remote-buttons: the button page's background service, running only while you have Remote Buttons turned on; removed on uninstall"
+				"what": "fpp-remote-buttons.service: the button page, running only while you have Remote Buttons turned on; removed on uninstall"
 			},
 			{
 				"kind": "service",
-				"what": "fpp-remote-buttons-apply (a .path watcher and its .service): applies your on/off, port and Tailscale choices; removed on uninstall"
+				"what": "fpp-remote-buttons-apply.path: watches the plugin's settings and runs the apply service when you change them; removed on uninstall"
 			},
 			{
 				"kind": "service",
-				"what": "only while a Tailscale step runs: short jobs named fpp-remote-buttons-ts-install, -ts-up and -ts-funnel; stopped on uninstall"
+				"what": "fpp-remote-buttons-apply.service: applies your on/off, port and Tailscale choices; removed on uninstall"
+			},
+			{
+				"kind": "service",
+				"what": "only during a Tailscale step: fpp-remote-buttons-ts-install.service, fpp-remote-buttons-ts-up.service, fpp-remote-buttons-ts-funnel.service"
+			},
+			{
+				"kind": "service",
+				"what": "only if you click Install Tailscale: tailscaled.service, Tailscale's own service; purged with the package on uninstall"
 			},
 			{
 				"kind": "network",
