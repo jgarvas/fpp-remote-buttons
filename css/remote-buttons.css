@@ -132,3 +132,15 @@
 #rb .rb-topo .l-blocked { fill: none; stroke: var(--bs-danger); stroke-width: 2; stroke-dasharray: 7 5; }
 #rb .rb-topo .f-out { fill: var(--bs-success); }
 #rb .rb-topo .f-visit { fill: var(--bs-primary); }
+
+/* "These buttons and clips are examples" note on the Buttons tab (dismissable for good). */
+#rb .rb-examples {
+  padding: .75rem 1rem;
+  border: 1px solid color-mix(in srgb, var(--bs-info) 45%, transparent);
+  border-left-width: .3rem;
+  border-radius: .5rem;
+  background: color-mix(in srgb, var(--bs-info) 10%, var(--bs-body-bg));
+  color: var(--bs-body-color);
+}
+#rb .rb-examples-text { flex: 1 1 26rem; }
+#rb .rb-examples[hidden] { display: none !important; }   /* d-flex would otherwise win over hidden */

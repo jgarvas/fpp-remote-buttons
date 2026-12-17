@@ -69,6 +69,15 @@ function rbInfo($id, $text) {
     </div>
 
     <div class="tab-pane fade" id="rb-tab-buttons" role="tabpanel">
+      <div id="rb-examples" class="rb-examples d-flex flex-wrap gap-3 align-items-center mb-3" role="note" hidden>
+        <div class="me-auto rb-examples-text">
+          <strong>These buttons and clips are examples.</strong>
+          They show how the plugin works. Change any of them, delete them, or add your own.
+          The sample announcements are generic: for your show, record your own clips and upload them in
+          <strong>Content Setup &gt; File Manager &gt; Audio</strong>, then choose them in a button.
+        </div>
+        <button type="button" id="rb-examples-dismiss" class="buttons btn-outline-info text-nowrap">Got it, don't show again</button>
+      </div>
       <div class="d-flex flex-wrap gap-2 mb-2">
         <p class="text-body-secondary mb-0 me-auto">Each button does one thing. Choose who can see which buttons in the profile section on the People &amp; links tab.</p>
         <button type="button" id="rb-add-button" class="buttons btn-outline-success">Add a button</button>

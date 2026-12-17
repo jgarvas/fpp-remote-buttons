@@ -9,7 +9,7 @@ import re
 import time
 from pathlib import Path
 
-from .fpp import IDLE, FPPError
+from .fpp import FPPError
 
 SAFE, CAUTION, BLOCKED = "safe", "caution", "blocked"
 
@@ -165,30 +165,14 @@ class Pause(Action):
 
 
 class Resume(Action):
-    """Ends a pause early, or a playlist button's playlist if this person may start it."""
+    """Ends a pause early, or a playlist button's playlist if this person may start it.
+
+    Kept for settings made before pause and playlist buttons offered this themselves: while what
+    they started is running, those buttons turn into "Resume show now" (Relay.resume_button)."""
     type = "resume"
 
     def run(self, link):
-        r = self.relay
-        with r.show_lock:
-            status = self.fpp.status()
-            for _ in range(4):   # more than one only if, say, lights were put over a pause
-                if not (r.is_paused(status) or r.is_running_extra(status)):
-                    return "not_paused", "Nothing is paused right now."
-                if not r.can_resume(link, status):
-                    return "refused", "Someone else turned that on, so it stays on."
-                if int(status.get("seconds_remaining") or 0) > 1:
-                    # Ends only the inserted playlist; FPP then continues the show. In the
-                    # last second it could end the show itself, so let the pause run out.
-                    self.fpp.command("Stop Now")
-                for _ in range(12):
-                    time.sleep(0.25)
-                    status = self.fpp.status()
-                    if not (r.is_paused(status) or r.is_running_extra(status)):
-                        if status["status"] == IDLE:
-                            return "ok", "Done. There was no show to go back to."
-                        return "ok", "The show is back on."
-            return "not_confirmed", "That was sent, but the show hasn't continued yet."
+        return self.relay.resume(link)
 
 
 class Playlist(Action):

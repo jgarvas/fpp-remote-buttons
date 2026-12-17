@@ -12,9 +12,9 @@
   var TYPES = {
     announce: {name: 'Announcement', risk: 'safe', help: 'Plays an audio file over the show and turns the show down meanwhile.'},
     aa: {name: 'Announcement Assistant slot', risk: 'safe', help: 'Plays one of your Announcement Assistant slots.'},
-    pause: {name: 'Pause the show', risk: 'safe', help: 'Lights and music go dark for some minutes, then the show continues where it left off.'},
-    resume: {name: 'Resume the show', risk: 'safe', help: 'Ends a pause early. Only shown while the show is paused.'},
-    playlist: {name: 'Play a playlist', risk: 'caution', help: 'Interrupts the show with a playlist; the show continues when it ends.'},
+    pause: {name: 'Pause the show', risk: 'safe', help: 'Lights and music go dark for some minutes, then the show continues where it left off. While paused, this button becomes "Resume show now".'},
+    resume: {name: 'Resume the show (old)', risk: 'safe', help: 'No longer needed: pause and playlist buttons become "Resume show now" by themselves while they run.'},
+    playlist: {name: 'Play a playlist', risk: 'caution', help: 'Interrupts the show with a playlist; the show continues when it ends. While it plays, this button becomes "Resume show now".'},
     stop: {name: 'Stop the show', risk: 'caution', help: 'Ends the show for tonight.'},
     command: {name: 'FPP command', risk: 'caution', help: 'Runs one FPP command. FPP does not report whether it worked.'}
   };
@@ -72,6 +72,7 @@
 
   function load(reply) {
     state = reply;
+    $('#rb-examples').prop('hidden', !!(reply.dismissed || {}).examples);
     draft = JSON.parse(JSON.stringify(reply.settings));
     draft.links = reply.links.map(function (l) { var c = $.extend({}, l); delete c.token; return c; });
     $('#rb-error').prop('hidden', true);
@@ -224,6 +225,34 @@
     if (a.type !== 'announce' || !lists.music) { return false; }
     return !a.file || lists.music.indexOf(String(a.file).replace(/^.*\/media\/music\//, '')) < 0;
   }
+  // Listen to an announcement's clip in this browser (not through the show). FPP serves music files with
+  // an audio type and range support at api/file/Music/<path>?play=1, as its own File Manager does.
+  var player = null, playerBtn = null;
+  function clipPath(file) { return String(file || '').replace(/^.*\/media\/music\//, ''); }
+  function stopListening() {
+    if (player) { player.pause(); player.removeAttribute('src'); player.load(); }
+    if (playerBtn) { $(playerBtn).html($(playerBtn).data('idle')).attr('aria-pressed', 'false'); }
+    player = null; playerBtn = null;
+  }
+  function listen(file, btn) {
+    var wasThis = playerBtn === btn;
+    stopListening();
+    if (wasThis || !file) { return; }
+    player = new Audio('/api/file/Music/' + encodeURIComponent(clipPath(file)).replace(/%2F/g, '/') + '?play=1');
+    playerBtn = btn;
+    $(btn).data('idle', $(btn).data('idle') || $(btn).html()).html('<i class="fas fa-stop me-1"></i>Stop').attr('aria-pressed', 'true');
+    player.addEventListener('ended', stopListening);
+    player.addEventListener('error', function () {
+      stopListening();
+      // Say so on the button itself, where the owner is looking; it resets after a few seconds.
+      var idle = $(btn).data('idle');
+      $(btn).html('Can\'t play here').attr('title', 'This browser couldn\'t play the clip. FPP can still play it during the show.');
+      setTimeout(function () { if (playerBtn !== btn) { $(btn).html(idle); } }, 4000);
+    });
+    var started = player.play();
+    if (started && started.catch) { started.catch(function () { /* the error event above reports it */ }); }
+  }
+
   // Phone preview: the button page as someone with the chosen profile sees it. Same colors, order and
   // rules as remote_buttons/web.py and templates/index.html (keep them in step).
   var DEFAULT_COLORS = {aa: '#245c9c', announce: '#245c9c', pause: '#7a5200', resume: '#1f6b43',
@@ -252,7 +281,7 @@
       if (i < 0) { return; }
       var b = draft.buttons[i], kind = (b.action || {}).type, bg = b.color || DEFAULT_COLORS[kind] || '#245c9c';
       var lock = state.pins[profile.id] && (TYPES[kind] || {}).risk === 'caution';
-      var note = missingFile(b) ? 'Hidden until it has an audio file' : kind === 'resume' ? 'Only shown while the show is paused' : '';
+      var note = missingFile(b) ? 'Hidden until it has an audio file' : kind === 'resume' ? 'Only shown while the show is paused' : kind === 'pause' ? 'Becomes "Resume show now" while paused' : '';
       html += '<button type="button" class="rb-pv-btn' + (kind === 'pause' ? ' rb-pv-pause' : '') + (note ? ' rb-pv-hidden' : '') +
         '" data-i="' + i + '" data-bg="' + esc(bg) + '" data-fg="' + textColor(bg) + '" title="Edit this button">' +
         esc(b.label) + (lock ? ' 🔒' : '') + (note ? '<span class="rb-pv-note">' + note + '</span>' : '') + '</button>';
@@ -267,6 +296,7 @@
     });
   }
   function renderButtons() {
+    if (playerBtn && !$.contains(document.getElementById('rb-editor') || document.body, playerBtn)) { stopListening(); }
     renderPreview();
     var list = $('#rb-button-list').empty();
     if (!draft.buttons.length) { list.append('<li class="list-group-item text-body-secondary">No buttons yet.</li>'); }
@@ -281,6 +311,8 @@
         '<li class="list-group-item d-flex flex-wrap align-items-center gap-2">' +
         '<div class="me-auto">' + swatch + '<b>' + esc(b.label) + '</b>' + risk +
         '<div class="small text-body-secondary">' + esc(t.name) + ': ' + esc(describe(b)) + '</div></div>' +
+        ((b.action || {}).type === 'announce' && b.action.file && !missingFile(b)
+          ? '<button type="button" class="btn btn-sm btn-outline-success rb-listen" data-file="' + esc(b.action.file) + '" aria-pressed="false" title="Play this clip here, in your browser (not through the show)"><i class="fas fa-play me-1"></i>Play</button>' : '') +
         '<button type="button" class="btn btn-sm btn-outline-secondary rb-up" data-i="' + i + '" title="Move up"' + (i ? '' : ' disabled') + '>↑</button>' +
         '<button type="button" class="btn btn-sm btn-outline-primary rb-edit" data-i="' + i + '">Edit</button>' +
         '<button type="button" class="btn btn-sm btn-outline-danger rb-del" data-i="' + i + '">Delete</button></li>');
@@ -315,7 +347,11 @@
   }
   function renderEditor() {
     var b = editing.button, a = b.action, t = TYPES[a.type];
-    var types = Object.keys(TYPES).filter(function (k) { return k !== 'aa' || lists.aaSlots || a.type === 'aa'; });
+    // A separate Resume button is only kept for settings that already have one: pause and playlist
+    // buttons turn into "Resume show now" themselves.
+    var types = Object.keys(TYPES).filter(function (k) {
+      return (k !== 'aa' || lists.aaSlots || a.type === 'aa') && (k !== 'resume' || a.type === 'resume');
+    });
     var html =
       field('rb-e-label', 'Label', '<input class="form-control" id="rb-e-label" maxlength="60" value="' + esc(b.label) + '">', '', 6,
             'The words on the button, as people see it on their phone. Keep it to a few words.') +
@@ -323,7 +359,8 @@
             options(types, a.type, types.map(function (k) { return TYPES[k].name; })) + '</select>', esc(t.help), 6,
             'The action this button performs. Actions marked "caution" can change or end the show, so give them only to people you trust.');
     if (a.type === 'announce') {
-      html += field('rb-e-file', 'Audio file', pick('rb-e-file', lists.music, a.file),
+      html += field('rb-e-file', 'Audio file', '<div class="input-group">' + pick('rb-e-file', lists.music, a.file) +
+                    '<button type="button" class="btn btn-outline-success rb-listen" data-from="#rb-e-file" aria-pressed="false" title="Play the chosen clip here, in your browser (not through the show)"><i class="fas fa-play me-1"></i>Listen</button></div>',
                     missingFile(b) ? '<span class="text-danger">This file isn\'t in FPP\'s music folder, so people don\'t see this button yet. Upload it in Content Setup &gt; File Manager, or choose another.</span>'
                                    : 'From FPP\'s music folder (Content Setup > File Manager).', 6,
                     'The recording to play. Upload it in FPP under Content Setup > File Manager > Audio. Short clips work best: 3 to 10 seconds.') +
@@ -777,8 +814,17 @@
         draft.buttons.splice(i - 1, 0, b); dirty(true); renderButtons(); renderProfiles();
       });
     $('#rb-editor-fields').on('change', '#rb-e-type, #rb-e-mode', function () { readEditor(); renderEditor(); });
-    $('#rb-editor-done').on('click', function () { closeEditor(true); });
-    $('#rb-editor-cancel').on('click', function () { closeEditor(false); });
+    $('#rb').on('click', '.rb-listen', function () {
+      var from = $(this).data('from');
+      listen(from ? $(from).val() : $(this).attr('data-file'), this);
+    });
+    $('#rb-examples-dismiss').on('click', function () {
+      $('#rb-examples').prop('hidden', true);
+      call('POST', 'dismiss', {what: 'examples'}).then(function () { state.dismissed = $.extend({}, state.dismissed, {examples: true}); },
+        function (msg) { $('#rb-examples').prop('hidden', false); toast('Could not save that: ' + msg, true); });
+    });
+    $('#rb-editor-done').on('click', function () { stopListening(); closeEditor(true); });
+    $('#rb-editor-cancel').on('click', function () { stopListening(); closeEditor(false); });
 
     $('#rb-add-profile').on('click', function () {
       var name = 'New profile ' + (draft.profiles.length + 1);

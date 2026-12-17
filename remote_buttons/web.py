@@ -224,11 +224,13 @@ def create_app(config_path=None, secrets_path=None, data_dir=None, alerts=None,
             s = relay.fpp.status()
         except FPPError:
             return jsonify(state="offline")
+        # resume_with: which of this person's buttons shows "Resume show now" (see Relay.resume_button).
         if relay.is_paused(s):
             return jsonify(state="paused", resume_in=int(s.get("seconds_remaining") or 0),
-                           can_resume=True)
+                           can_resume=True, resume_with=relay.resume_button(link, s))
         if relay.is_running_extra(s):
-            return jsonify(state="lights", can_resume=relay.can_resume(link, s))
+            return jsonify(state="lights", can_resume=relay.can_resume(link, s),
+                           resume_with=relay.resume_button(link, s))
         if relay.is_off(s):
             return jsonify(state="stopped")
         return jsonify(state="playing", now_playing=now_playing(s))
@@ -271,6 +273,20 @@ def create_app(config_path=None, secrets_path=None, data_dir=None, alerts=None,
         if not relay.allowed(link, button_id):
             abort(404)
         button = relay.buttons[button_id]
+        if request.args.get("resume") == "1":
+            # A pause or playlist button showing "Resume show now". Anyone who can start the
+            # interruption can end it: no PIN, and it never counts toward a wait or hourly cap.
+            if relay.actions[button_id].type not in ("pause", "playlist"):
+                abort(404)
+            alert = relay.alert_for(link, button_id)
+            try:
+                result, message = relay.resume(link)
+            except FPPError as e:
+                message = "Couldn't confirm that with the show. Try again, or tell the show's owner."
+                audit(link, "resume", "error", detail=str(e), button="Resume show now", message=message, alert=alert)
+                return jsonify(ok=False, message=message), 502
+            audit(link, "resume", result, button="Resume show now", message=message, alert=alert)
+            return jsonify(ok=result == "ok", message=message)
         if relay.needs_pin(link, button_id):
             wait = relay.pins.locked_for(link["id"])
             if wait:

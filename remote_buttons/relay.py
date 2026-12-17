@@ -272,6 +272,41 @@ class Relay:
             self.actions[b].type == "playlist" and self.actions[b].spec["playlist"] == name
             for b in self.profile(link).get("buttons", []))
 
+    def resume_button(self, link, status):
+        """The id of this link's button that is "Resume show now" right now, or None: while paused,
+        the first pause button it has; while a playlist button's playlist runs, that button."""
+        visible = [b["id"] for b in self.visible(link)]
+        if self.is_paused(status):
+            return next((b for b in visible if self.actions[b].type == "pause"), None)
+        if self.is_running_extra(status):
+            name = (status.get("current_playlist") or {}).get("playlist")
+            return next((b for b in visible if self.actions[b].type == "playlist"
+                         and self.actions[b].spec["playlist"] == name), None)
+        return None
+
+    def resume(self, link):
+        """Ends a pause, or a playlist button's playlist this person may start. Never counts toward
+        a button's wait or a profile's hourly cap, and needs no PIN: ending an interruption is safe."""
+        with self.show_lock:
+            status = self.fpp.status()
+            for _ in range(4):   # more than one only if, say, lights were put over a pause
+                if not (self.is_paused(status) or self.is_running_extra(status)):
+                    return "not_paused", "Nothing is paused right now."
+                if not self.can_resume(link, status):
+                    return "refused", "Someone else turned that on, so it stays on."
+                if int(status.get("seconds_remaining") or 0) > 1:
+                    # Ends only the inserted playlist; FPP then continues the show. In the
+                    # last second it could end the show itself, so let the pause run out.
+                    self.fpp.command("Stop Now")
+                for _ in range(12):
+                    time.sleep(0.25)
+                    status = self.fpp.status()
+                    if not (self.is_paused(status) or self.is_running_extra(status)):
+                        if status["status"] == IDLE:
+                            return "ok", "Done. There was no show to go back to."
+                        return "ok", "The show is back on."
+            return "not_confirmed", "That was sent, but the show hasn't continued yet."
+
     def is_off(self, status):
         """Idle, or only running the closing steps, which must not be interrupted."""
         return status["status"] == IDLE or self.playing(status, self.closing_playlists)

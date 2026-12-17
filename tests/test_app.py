@@ -138,7 +138,7 @@ def test_no_hours_section_means_always_open(app):
 def test_pause(app, fpp):
     assert press(app, "pause").json["ok"]
     assert fpp.commands == [("Insert Playlist Immediate", ["Neighbor_Pause", "0", "0", "false"])]
-    assert state(app) == {"state": "paused", "resume_in": 540, "can_resume": True}
+    assert state(app) == {"state": "paused", "resume_in": 540, "can_resume": True, "resume_with": "pause"}
     assert not press(app, "pause").json["ok"]      # never nested
     assert len(fpp.commands) == 1
 
@@ -192,8 +192,8 @@ def test_resume_never_stops_a_running_show(app, fpp):
 def test_emergency_white(app, fpp):
     assert press(app, "emergency-white").json["ok"]
     assert fpp.inserted == "Emergency White"
-    assert state(app) == {"state": "lights", "can_resume": True}
-    assert state(app, OTHER) == {"state": "lights", "can_resume": False}
+    assert state(app) == {"state": "lights", "can_resume": True, "resume_with": "emergency-white"}
+    assert state(app, OTHER) == {"state": "lights", "can_resume": False, "resume_with": None}
     for button in ("resume", "pause"):             # the neighbor can't turn them off
         assert not press(app, button, OTHER).json["ok"]
     assert fpp.inserted == "Emergency White"

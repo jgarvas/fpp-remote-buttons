@@ -222,3 +222,11 @@ def test_choosing_the_way_in(media):
     assert 'RemoteButtonsFunnel = "0"' in conf.read_text()
     r = call(media, "fppremotebuttonsRemoteAction", {"action": "use-tailscale"})
     assert r["want"]["access"] == "tailscale" and r["want"]["funnel"] is False      # nothing published by choosing
+
+
+def test_examples_note_can_be_dismissed_for_good(media):
+    assert call(media, "fppremotebuttonsState")["dismissed"] == {}
+    assert call(media, "fppremotebuttonsDismiss", {"what": "examples"})["ok"]
+    assert call(media, "fppremotebuttonsState")["dismissed"] == {"examples": True}
+    assert not call(media, "fppremotebuttonsDismiss", {"what": "../settings"})["ok"]
+    assert data(media, "ui.json") == {"examples": True}

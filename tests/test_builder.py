@@ -379,3 +379,69 @@ def test_announcement_without_its_file_is_hidden_and_refused(build, fpp, tmp_pat
     assert press(c, "radio").status_code == 404 and not any(x[0] == "Play Media" for x in fpp.commands)
     (tmp_path / "music" / "Show" / "radio.mp3").write_bytes(b"")
     assert 'data-id="radio"' in c.get(f"/{OWNER}/").get_data(as_text=True)
+
+
+# The pause (or playlist) button becomes "Resume show now" while what it started is running
+
+def status(c, token):
+    return c.get(f"/{token}/api/status").json
+
+
+def resume(c, button, token=OWNER):
+    return c.post(f"/{token}/api/trigger/{button}?resume=1")
+
+
+def test_a_neighbor_who_can_pause_can_resume(app, fpp):
+    c = app.test_client()
+    assert status(c, NEIGHBOR)["state"] == "playing"
+    assert press(c, "pause", NEIGHBOR).json["ok"]
+    assert status(c, NEIGHBOR)["resume_with"] == "pause"      # Lee has no separate Resume button
+    assert resume(c, "pause", NEIGHBOR).json["ok"]
+    assert fpp.levels == 1 and status(c, NEIGHBOR)["state"] == "playing"
+    assert [e["action"] for e in audit(app) if e["who"] == "Lee"][-2:] == ["pause", "resume"]
+
+
+def test_resuming_never_counts_toward_the_hourly_cap(build, fpp):
+    app = build(lambda c: c["profiles"][2].update(max_per_hour=1))
+    c = app.test_client()
+    assert press(c, "pause", NEIGHBOR).json["ok"]
+    for _ in range(3):                                      # resumes are free and need no wait
+        resume(c, "pause", NEIGHBOR)
+    assert fpp.levels == 1
+    app.relay.last_press.clear()                            # past the pause button's own wait
+    assert press(c, "pause", NEIGHBOR).json["message"].startswith("You've used your 1 presses")
+
+
+def test_resume_needs_no_pin(app, fpp):
+    c = app.test_client()
+    assert press(c, "pause", FAMILY).json["ok"]             # pause is safe: no PIN
+    assert resume(c, "pause", FAMILY).json["ok"]
+
+
+def test_resume_only_from_pause_or_playlist_buttons_this_link_has(app, fpp):
+    c = app.test_client()
+    press(c, "pause")
+    for button in ("radio", "soft-stop"):
+        assert resume(c, button).status_code == 404         # not an interrupting button
+    assert resume(c, "white", NEIGHBOR).status_code == 404  # not in Lee's profile
+    assert fpp.levels == 2
+
+
+def test_playlist_button_becomes_resume_only_for_people_who_can_start_it(app, fpp):
+    c = app.test_client()
+    assert press(c, "white").json["ok"]
+    assert status(c, OWNER)["resume_with"] == "white"
+    assert status(c, NEIGHBOR) == {"state": "lights", "can_resume": False, "resume_with": None}
+    assert not resume(c, "pause", NEIGHBOR).json["ok"]      # Lee can't turn the owner's lights off
+    assert resume(c, "white").json["ok"] and fpp.levels == 1
+
+
+def test_resume_when_nothing_is_paused_does_nothing(app, fpp):
+    c = app.test_client()
+    r = resume(c, "pause", NEIGHBOR)
+    assert not r.json["ok"] and fpp.commands == []
+
+
+def test_sample_settings_have_no_separate_resume_button():
+    sample = json.loads((ROOT / "sample-settings.json").read_text())
+    assert not any(b["action"]["type"] == "resume" for b in sample["buttons"])

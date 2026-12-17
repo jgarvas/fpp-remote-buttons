@@ -20,6 +20,10 @@
   button:disabled { opacity: .5; cursor: wait; }
   button:focus-visible, input:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
   .lock::after { content: " 🔒"; }
+  /* A pause or playlist button while what it started is running: it ends it. */
+  button.action.resuming { background: #1f6b43 !important; color: #fff !important; }
+  button.action.resuming::after { content: none; }
+  button.action small { display: block; font-weight: 400; font-size: .8rem; opacity: .9; }
   {% for b in buttons %}
   button[data-id="{{ b.id }}"] { background: {{ b.bg }}; color: {{ b.fg }}; }
   {% endfor %}
@@ -42,7 +46,7 @@
   <h1>{{ title }}</h1>
   <p id="state">Checking the show…</p>
   {% for b in buttons %}
-  <button type="button" class="action {{ b.kind }}{{ ' lock' if b.pin }}" data-id="{{ b.id }}" data-confirm="{{ b.confirm }}"{{ ' hidden' if b.kind == 'resume' }}>{{ b.label }}</button>
+  <button type="button" class="action {{ b.kind }}{{ ' lock' if b.pin }}" data-id="{{ b.id }}" data-label="{{ b.label }}" data-confirm="{{ b.confirm }}"{{ ' hidden' if b.kind == 'resume' }}>{{ b.label }}</button>
   {% endfor %}
   <div id="pinbox" hidden>
     <label for="pin">Enter the 4-digit PIN</label>
@@ -76,11 +80,32 @@
         offline: "Can't reach the show right now.",
         paused: `Paused. Continues in about ${Math.max(1, Math.ceil(s.resume_in / 60))} min.`,
       }[s.state];
-      document.querySelectorAll("button.resume").forEach(b => b.hidden = !s.can_resume);
+      showResume(s);
     } catch { stateEl.textContent = "Can't reach the server."; }
   }
 
+  // While a pause (or a playlist button's playlist) runs, the button that started it becomes
+  // "Resume show now"; other pause buttons step aside until it ends.
+  function showResume(s) {
+    const resumeWith = s.state === "paused" || s.state === "lights" ? s.resume_with : null;
+    for (const b of buttons) {
+      const kind = b.classList.contains("pause") ? "pause" : b.classList.contains("playlist") ? "playlist" : b.classList.contains("resume") ? "resume" : "";
+      const resuming = b.dataset.id === resumeWith;
+      b.classList.toggle("resuming", resuming);
+      if (resuming) {
+        const left = s.state === "paused" ? `Continues by itself in about ${Math.max(1, Math.ceil(s.resume_in / 60))} min` : "Ends this and goes back to the show";
+        b.textContent = "Resume show now";
+        const note = document.createElement("small"); note.textContent = left; b.appendChild(note);
+      } else if (b.textContent !== b.dataset.label) {
+        b.textContent = b.dataset.label;
+      }
+      if (kind === "pause") b.hidden = s.state === "paused" && !resuming;
+      // A separate Resume button (older settings) only when no pause/playlist button is doing the job.
+      if (kind === "resume") b.hidden = !s.can_resume || !!resumeWith;
+    }
+  }
   async function press(b, confirmed) {
+    if (b.classList.contains("resuming")) return resume(b);
     if (!confirmed && b.dataset.confirm && !confirm(b.dataset.confirm)) return;
     busy(true);
     show("Sending…", "");
@@ -99,6 +124,17 @@
     refresh();
   }
 
+  async function resume(b) {
+    busy(true);
+    show("Sending…", "");
+    try {
+      const r = await fetch("api/trigger/" + encodeURIComponent(b.dataset.id) + "?resume=1", { method: "POST" });
+      const d = await r.json();
+      show(d.message, d.ok ? "good" : "bad");
+    } catch { show("No answer from the server. Check your connection and try again.", "bad"); }
+    busy(false);
+    refresh();
+  }
   async function sendPin() {
     const b = waiting;
     try {

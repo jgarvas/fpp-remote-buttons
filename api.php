@@ -19,6 +19,7 @@ function getEndpointsfppremotebuttons() {
         array('GET', 'activity', 'fppremotebuttonsActivity'),
         array('POST', 'activity-clear', 'fppremotebuttonsClearActivity'),
         array('POST', 'qr', 'fppremotebuttonsQr'),
+        array('POST', 'dismiss', 'fppremotebuttonsDismiss'),
         array('GET', 'remote', 'fppremotebuttonsRemote'),
         array('POST', 'remote', 'fppremotebuttonsRemoteAction'),
     );
@@ -147,7 +148,21 @@ function fppremotebuttonsState() {
         'enabled' => fppremotebuttonsSetting('RemoteButtonsEnabled', '0') === '1',
         'port' => intval(fppremotebuttonsSetting('RemoteButtonsPort', '8098')),
         'running' => $active === 'active',
+        'dismissed' => (object)fppremotebuttonsRead('ui.json', array()),
     ));
+}
+
+// POST dismiss {what}: hides one of the settings page's info boxes for good. Kept in ui.json, a
+// file nothing watches, so it never wakes the apply service. Uninstall removes it with the rest.
+function fppremotebuttonsDismiss() {
+    $body = fppremotebuttonsBody();
+    $what = isset($body['what']) ? $body['what'] : '';
+    if (!in_array($what, array('examples'), true)) {
+        return fppremotebuttonsReply(array('ok' => false, 'error' => 'Unknown box.'));
+    }
+    $ui = fppremotebuttonsRead('ui.json', array());
+    $ui[$what] = true;
+    return fppremotebuttonsReply(array('ok' => fppremotebuttonsWrite('ui.json', $ui)));
 }
 
 // POST save {settings}: buttons, profiles, links (without tokens), title, notice, hours.
