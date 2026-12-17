@@ -182,10 +182,11 @@ function rbInfo($id, $text) {
         <div class="col-md-6 col-lg-4 position-relative">
           <input type="radio" class="btn-check rb-mode" name="rb-mode" id="rb-mode-portforward" value="portforward" autocomplete="off">
           <label class="btn btn-outline-primary w-100 h-100 text-start p-3 rb-mode-card" for="rb-mode-portforward">
-            <span class="d-block fw-semibold mb-1">Port forwarding <span class="badge text-bg-secondary ms-1">No account</span></span>
+            <span class="d-block fw-semibold mb-1">Port forwarding <span class="badge text-bg-secondary ms-1">Advanced configuration</span></span>
             <span class="d-block small">Open one port on your router; a free DuckDNS name (or your own domain) points at your home. No tunnel service in between.</span>
-            <span class="d-block small mt-2 opacity-75 rb-mode-note">Router change needed. Some internet providers don't allow it.</span>
+            <span class="d-block small mt-2 opacity-75 rb-mode-note">You set up your router. Won't work if your internet provider blocks incoming connections.</span>
           </label>
+          <button type="button" class="btn btn-sm rb-topo-btn" data-bs-toggle="modal" data-bs-target="#rb-topology-pf">How it connects</button>
         </div>
         </div>
       </div>
@@ -429,6 +430,91 @@ function rbInfo($id, $text) {
     </div></div>
   </div>
 
+  <div class="modal fade" id="rb-topology-pf" tabindex="-1" aria-labelledby="rb-topology-pf-title" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable"><div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="rb-topology-pf-title">How port forwarding connects your buttons to the internet</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <svg class="rb-topo" viewBox="0 0 760 360" role="img" aria-labelledby="rb-topo-pf-desc" xmlns="http://www.w3.org/2000/svg">
+          <desc id="rb-topo-pf-desc">This FPP keeps a DNS name pointed at your home. A neighbor's phone looks up that name, then connects straight
+            to your home. A rule you add on your router passes port 8443 to the button page on this FPP. Every other port stays closed.</desc>
+          <defs>
+            <marker id="rb-pf-ar-out" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="f-out" d="M0,0 L10,5 L0,10 z"/></marker>
+            <marker id="rb-pf-ar-in" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="f-visit" d="M0,0 L10,5 L0,10 z"/></marker>
+          </defs>
+
+          <text class="t-zone" x="16" y="22">THE INTERNET</text>
+          <rect class="home" x="470" y="8" width="282" height="344" rx="14"/>
+          <text class="t-zone t-home" x="490" y="30">YOUR HOME</text>
+
+          <!-- the router: one rule, added by the owner -->
+          <rect class="router" x="460" y="44" width="18" height="110" rx="3"/>
+          <rect class="router-open" x="459" y="160" width="20" height="30" rx="3"/>
+          <rect class="router" x="460" y="196" width="18" height="148" rx="3"/>
+          <text class="t-small t-bold" x="452" y="236" text-anchor="end">YOUR ROUTER</text>
+          <text class="t-small t-bold t-warn" x="452" y="250" text-anchor="end">You add one rule here:</text>
+          <text class="t-small t-warn" x="452" y="263" text-anchor="end">port 8443 → this FPP</text>
+
+          <!-- the DNS name -->
+          <path class="cloud" d="M232,118 C200,118 196,80 226,76 C228,48 272,40 288,60 C300,34 356,36 362,64 C396,58 408,94 388,108 C398,132 356,142 342,126 C326,144 262,142 254,124 C246,128 236,126 232,118 z"/>
+          <text class="t-cloud" x="300" y="94" text-anchor="middle">DuckDNS</text>
+          <text class="t-small t-muted" x="300" y="110" text-anchor="middle">(or your DNS)</text>
+          <text class="t-small" x="300" y="28" text-anchor="middle">myshow.duckdns.org → your home's address</text>
+
+          <!-- the neighbor's phone -->
+          <rect class="phone" x="40" y="140" width="40" height="70" rx="7"/><rect class="phone-screen" x="46" y="150" width="28" height="48" rx="2"/>
+          <text class="t-label" x="60" y="228" text-anchor="middle">Neighbor</text>
+          <text class="t-small t-muted" x="60" y="242" text-anchor="middle">anywhere, on Wi-Fi</text>
+          <text class="t-small t-muted" x="60" y="254" text-anchor="middle">or mobile data</text>
+
+          <!-- the player -->
+          <rect class="box" x="560" y="120" width="176" height="150" rx="10"/>
+          <text class="t-label" x="648" y="142" text-anchor="middle">This FPP</text>
+          <rect class="part-on" x="574" y="152" width="148" height="46" rx="6"/>
+          <text class="t-small t-bold t-out" x="648" y="171" text-anchor="middle">Button page</text>
+          <text class="t-small t-out" x="648" y="186" text-anchor="middle">HTTPS, port 8443</text>
+          <rect class="part-off" x="574" y="208" width="148" height="50" rx="6"/>
+          <text class="t-small t-bold t-muted" x="648" y="226" text-anchor="middle">FPP's own pages, SSH,</text>
+          <text class="t-small t-muted" x="648" y="239" text-anchor="middle">the rest of your network:</text>
+          <text class="t-small t-muted" x="648" y="251" text-anchor="middle">not reachable</text>
+
+          <!-- 1. FPP keeps the name current -->
+          <path class="l-back" d="M600,120 C570,70 470,62 408,80" marker-end="url(#rb-pf-ar-out)"/>
+          <text class="t-step t-out" x="648" y="62" text-anchor="middle">① This FPP keeps the name</text>
+          <text class="t-small t-out" x="648" y="76" text-anchor="middle">pointed at your home, every 5 minutes</text>
+
+          <!-- 2. the phone looks up the name -->
+          <path class="l-visit" d="M66,136 C80,104 150,96 214,96" stroke-dasharray="5 4" marker-end="url(#rb-pf-ar-in)"/>
+          <text class="t-step t-visit" x="110" y="92" text-anchor="middle">② looks up the name</text>
+
+          <!-- 3. and connects straight to the home -->
+          <path class="l-visit" d="M86,175 L572,175" marker-end="url(#rb-pf-ar-in)"/>
+          <text class="t-step t-visit" x="270" y="166" text-anchor="middle">③ connects straight to your home</text>
+          <text class="t-small t-visit" x="270" y="192" text-anchor="middle">HTTPS on port 8443, through the rule you added</text>
+
+          <!-- every other port -->
+          <path class="l-blocked" d="M86,310 L446,310"/>
+          <text class="t-blocked" x="452" y="316" text-anchor="end">✕</text>
+          <text class="t-small t-bold t-bad" x="250" y="300" text-anchor="middle">Every other port into your home</text>
+          <text class="t-small t-bad" x="250" y="330" text-anchor="middle">stays closed by your router, as it is today</text>
+        </svg>
+        <ul class="mt-3 mb-0">
+          <li><b>Your router is your job.</b> Port forwarding is a setting in your home router, not in FPP: you add one rule that sends port 8443
+            to this FPP, and keep it working (reserve this FPP's address in the router, and add the rule again if you replace the router).
+            This plugin can't see or change your router; it shows the rule to add and lets you test it.</li>
+          <li><b>Visitors connect straight to your home</b>, with no company in between. Your home's internet address becomes public under the name.</li>
+          <li><b>Some internet providers block incoming connections.</b> Starlink, T-Mobile and Verizon home internet, and some fiber and cable plans,
+            share one internet address among many homes, so nothing on the internet can start a connection to yours, whatever your router says.
+            If yours does, choose Tailscale Funnel or Cloudflare Tunnel instead: with those, your FPP connects out, so nothing has to come in.</li>
+          <li><b>Only the button page is on that port</b>, always with HTTPS. FPP's own pages stay on your home network.</li>
+          <li><b>Each person needs their own link.</b> The address on its own always shows "Not found"; a link adds that person's private code.</li>
+          <li><b>The safety switch</b> closes the port if traffic gets heavy, so the show keeps running.</li>
+        </ul>
+      </div>
+    </div></div>
+  </div>
   <div class="modal fade" id="rb-topology-cf" tabindex="-1" aria-labelledby="rb-topology-cf-title" aria-hidden="true">
     <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable"><div class="modal-content">
       <div class="modal-header">

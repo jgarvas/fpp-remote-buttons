@@ -18,6 +18,7 @@
 
 /* Way-in cards on the Remote access tab. Body text colour, not the button's blue, so they read well in
    FPP's dark theme, including the dimmed "Coming soon" ones; the chosen card keeps Bootstrap's filled look. */
+#rb .position-relative > .rb-mode-card { padding-bottom: 2.75rem !important; }
 #rb .rb-mode-card { white-space: normal; font-weight: normal; color: var(--bs-body-color); border-color: var(--bs-border-color); }
 #rb .rb-mode-card:hover { border-color: var(--bs-primary); background-color: transparent; color: var(--bs-body-color); }
 #rb .btn-check:checked + .rb-mode-card {
@@ -120,6 +121,8 @@
 #rb .rb-topo .t-blocked { font-size: 18px; font-weight: 700; }
 #rb .rb-topo .home { fill: color-mix(in srgb, var(--bs-success) 7%, transparent); stroke: color-mix(in srgb, var(--bs-success) 50%, transparent); }
 #rb .rb-topo .router { fill: var(--bs-secondary-color); }
+#rb .rb-topo .router-open { fill: color-mix(in srgb, var(--bs-warning) 25%, transparent); stroke: var(--bs-warning); stroke-width: 2; stroke-dasharray: 3 2; }
+#rb .rb-topo .t-warn { fill: var(--bs-warning-text-emphasis); }
 #rb .rb-topo .cloud { fill: color-mix(in srgb, var(--bs-primary) 12%, transparent); stroke: var(--bs-primary); stroke-width: 1.5; }
 #rb .rb-topo .phone { fill: #10151c; stroke: var(--bs-border-color); }
 #rb .rb-topo .phone-screen { fill: #245c9c; }
