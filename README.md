@@ -52,9 +52,9 @@ Manager's search box.) Then open **Content Setup > Remote Buttons**.
    - **Tailscale Funnel**: a Tailscale account, Install Tailscale, sign this player in, and
      Make the button page public. The address is `https://<player>.<tailnet>.ts.net/`.
    - **Cloudflare Tunnel**: a Cloudflare account with your domain, Install cloudflared, create
-     a tunnel in Cloudflare and paste its token, and Make the button page public. In Cloudflare,
-     give the tunnel a public hostname (e.g. `lights.example.com`) pointing to `HTTP`
-     `127.0.0.1:8098`. The plugin reads the address from the tunnel and warns you if the tunnel
+     a tunnel in Cloudflare and paste its token, and Make the button page public. Then, in
+     Cloudflare, add a route to the tunnel: a **Published application** on your domain (e.g.
+     `lights.example.com`) with the Service URL `http://127.0.0.1:8098`. The plugin reads the address from the tunnel and warns you if the tunnel
      publishes anything else.
 
    Everyone's links then work from anywhere, on Wi-Fi or mobile data. One way in is active at a

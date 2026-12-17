@@ -758,8 +758,10 @@
     var hhmm = function (t) { return new Date(t * 1000).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}); };
     var saved = cf.token && cf.token.saved;
     var hostRule = '<ul class="mb-2"><li><b>Subdomain:</b> anything you like, e.g. <code>lights</code></li>' +
-      '<li><b>Domain:</b> your domain</li><li><b>Service type:</b> <code>HTTP</code></li>' +
-      '<li><b>URL:</b> <code>127.0.0.1:' + esc(state.port) + '</code> (the button page, and nothing else)</li></ul>';
+      '<li><b>Domain:</b> your domain</li>' +
+      '<li><b>Service URL:</b> paste <code class="user-select-all">http://127.0.0.1:' + esc(state.port) + '</code> (the button page, and nothing else)</li></ul>' +
+      '<p class="small text-body-secondary mb-2">If Cloudflare asks for a service type and URL separately instead, choose <code>HTTP</code> and enter ' +
+      '<code>127.0.0.1:' + esc(state.port) + '</code>.</p>';
     var steps = [], current = -1;
 
     steps.push({title: 'A Cloudflare account with your domain', done: cf.on,
@@ -786,7 +788,9 @@
         '<b>don\'t run the commands anywhere</b>. Copy the command that starts with <code>sudo cloudflared service install eyJ…</code> ' +
         '(any operating system you pick shows the same token) and paste it below. The tunnel\'s ID alone isn\'t enough: ' +
         'the token in that command includes the secret this player needs.</li>' +
-        '<li>Click <b>Next</b> in Cloudflare and add a <b>public hostname</b> (Cloudflare may call it a <i>published application route</i>):' + hostRule + '</li></ol>' +
+        '<li>Click <b>Make the button page public</b> below once the token is saved: Cloudflare waits for this player to connect before it lets you ' +
+        'continue. Then click <b>Continue</b> in Cloudflare and add a route, choosing <b>Published application</b> (older screens call it a ' +
+        '<i>public hostname</i>):' + hostRule + '</li></ol>' +
       '<textarea class="form-control font-monospace small mb-2" id="rb-cf-token" rows="3" spellcheck="false" autocomplete="off" ' +
         'placeholder="Paste the command or token from Cloudflare (it contains a long code starting with eyJ)" aria-label="Tunnel token"></textarea>' +
       button('cf-token', 'Save token') +
@@ -822,8 +826,8 @@
         pub = '<p class="mb-0">Connecting to Cloudflare…</p>';
       } else {
         badge.text('One more step').attr('class', 'badge text-bg-warning');
-        pub = '<p><b>Connected, but no address leads to the button page yet.</b> In Cloudflare, open the tunnel and add a <b>public hostname</b> ' +
-          '(published application route):</p>' + hostRule +
+        pub = '<p><b>Connected, but no address leads to the button page yet.</b> In Cloudflare, open the tunnel and add a route, choosing <b>Published application</b> ' +
+          '(older screens call it a <i>public hostname</i>):</p>' + hostRule +
           '<p class="small text-body-secondary">This page continues by itself once Cloudflare sends the change, usually within seconds.</p>' +
           othersWarn + button('cf-off', 'Cancel', 'btn-outline-secondary');
       }
