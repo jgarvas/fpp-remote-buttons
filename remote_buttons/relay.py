@@ -1,0 +1,447 @@
+"""Who may press what, the rules around each press, and the show-state helpers actions share."""
+import hmac
+import json
+import logging
+import os
+import re
+import threading
+import time
+from collections import deque
+from datetime import datetime
+from datetime import time as clock
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from . import actions
+from .fpp import FPP, IDLE, FPPError
+from .breaker import limits as breaker_limits
+from .pins import PinGuard, valid_hash
+
+log = logging.getLogger("remote-buttons")
+
+ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")      # button ids appear in URLs and CSS
+COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def local_zone():
+    """The player's own timezone name, e.g. "America/New_York". FPP sets it on the OS."""
+    try:
+        name = Path("/etc/timezone").read_text().strip()
+        if name:
+            return name
+    except OSError:
+        pass
+    try:
+        target = str(Path("/etc/localtime").resolve())
+        if "zoneinfo/" in target:
+            return target.split("zoneinfo/", 1)[1]
+    except OSError:
+        pass
+    return "UTC"
+
+
+class Relay:
+    log = log
+
+    def __init__(self, cfg, base, previous=None, alerts=None):
+        """previous: the Relay these settings replace, so locks, PIN lockouts, an announcement's
+        volume restore and cooldowns carry over a settings reload."""
+        self.title = cfg.get("title", "Remote Buttons")
+        self.notice = cfg.get("notice", "")
+        self.protect = breaker_limits(cfg)      # safety switch and link-guessing limits
+        self.log_days = cfg.get("log_days", 30)
+        if not isinstance(self.log_days, int) or isinstance(self.log_days, bool) or not 1 <= self.log_days <= 365:
+            raise ValueError("log_days is 1-365")
+        self.tz = ZoneInfo(cfg.get("timezone") or local_zone())
+        self.hours = None   # no hours: buttons work around the clock
+        if "hours" in cfg:
+            self.hours = tuple(clock.fromisoformat(cfg["hours"][k]) for k in ("start", "end"))
+        self.client_ip_header = cfg.get("client_ip_header")   # set by the tunnel in use, if any
+        self.fpp = FPP(**cfg["fpp"])
+        self.data = base / cfg.get("data_dir", "data")
+        self.data.mkdir(parents=True, exist_ok=True)
+        # FPP's media folder: its config/ holds the mixer levels the owner set for each audio slot.
+        media = cfg.get("media_dir") or os.environ.get("MEDIADIR")
+        if not media and self.data.parent.name == "plugindata":
+            media = self.data.parent.parent
+        self.media_dir = Path(media or "/home/fpp/media")
+        if previous:
+            self.show_lock, self.announce_lock, self.audit_lock = (
+                previous.show_lock, previous.announce_lock, previous.audit_lock)
+        else:
+            self.show_lock = threading.Lock()   # one show change at a time
+            self.announce_lock = threading.Lock()
+            self.audit_lock = threading.Lock()
+        self.alerts = alerts
+
+        self.buttons = {}
+        for b in cfg["buttons"]:
+            if not ID.match(str(b.get("id", ""))):
+                raise ValueError(f"button id {b.get('id')!r}: use lowercase letters, digits, - and _")
+            if b["id"] in self.buttons:
+                raise ValueError("button ids must be unique")
+            self.buttons[b["id"]] = b
+        self.actions = {}
+        for bid, b in self.buttons.items():
+            try:
+                self.actions[bid] = actions.build(b.get("action"), self)
+            except ValueError as e:
+                raise ValueError(f"button {bid}: {e}") from None
+        self.profiles = {p["id"]: p for p in cfg["profiles"]}
+        self.links = cfg["links"]
+        self._validate(cfg)
+
+        def playlists(kind):
+            return {a.spec["playlist"] for a in self.actions.values() if a.type == kind and a.spec.get("playlist")}
+        self.pause_playlists = playlists("pause")
+        self.run_playlists = playlists("playlist")
+        self.closing_playlists = {a.spec["playlist"] for a in self.actions.values()
+                                  if a.type == "stop" and a.spec.get("playlist")}
+        if previous:
+            self.last_press, self.ducker, self.pins = previous.last_press, previous.ducker, previous.pins
+            self.recent = previous.recent
+            self.ducker.relay = self
+        else:
+            self.last_press = {}
+            self.recent = {}                    # link id -> times of that person's recent presses
+            self.ducker = Ducker(self)
+            self.pins = PinGuard(self.data)
+
+    def _validate(self, cfg):
+        for bid, b in self.buttons.items():
+            if not isinstance(b.get("label"), str) or not b["label"].strip():
+                raise ValueError(f"button {bid}: needs a label")
+            if "color" in b and not COLOR.match(str(b["color"])):
+                raise ValueError(f"button {bid}: color is like #245c9c")
+            if b.get("priority", "normal") not in ("normal", "high"):
+                raise ValueError(f"button {bid}: priority is 'normal' or 'high'")
+            cooldown = b.get("cooldown", 0)
+            if not isinstance(cooldown, (int, float)) or isinstance(cooldown, bool) or cooldown < 0:
+                raise ValueError(f"button {bid}: cooldown is a number of seconds")
+        if len(self.profiles) != len(cfg["profiles"]):
+            raise ValueError("profile ids must be unique")
+        for pid, p in self.profiles.items():
+            unknown = set(p.get("buttons", [])) - set(self.buttons)
+            if unknown:
+                raise ValueError(f"profile {pid}: unknown buttons {sorted(unknown)}")
+            if "pin" in p and not valid_hash(p["pin"]):
+                raise ValueError(f"profile {pid}: pin must be stored hashed (see pins.hash_pin)")
+            if not 1 <= p.get("pin_minutes", 15) <= 1440:
+                raise ValueError(f"profile {pid}: pin_minutes is 1-1440")
+            per_hour = p.get("max_per_hour", 0)
+            if not isinstance(per_hour, int) or isinstance(per_hour, bool) or not 0 <= per_hour <= 1000:
+                raise ValueError(f"profile {pid}: max_per_hour is 0 (no limit) to 1000")
+        tokens = [link.get("token", "") for link in self.links]
+        if any(len(t) < 32 for t in tokens) or len(set(tokens)) != len(tokens):
+            raise ValueError("each link needs a unique token of at least 32 characters")
+        ids = [link.get("id") for link in self.links]
+        if len(set(ids)) != len(ids) or not all(ids):
+            raise ValueError("each link needs a unique id")
+        for link in self.links:
+            if link.get("profile") not in self.profiles:
+                raise ValueError(f"link {link['id']}: unknown profile {link.get('profile')!r}")
+
+    # Who may press what
+
+    def user(self, token):
+        """The link this token belongs to, or None. Compares every token, in constant time each."""
+        found = None
+        for link in self.links:
+            if hmac.compare_digest(link["token"].encode(), token.encode()):
+                found = link
+        return found
+
+    def profile(self, link):
+        return self.profiles[link["profile"]]
+
+    def allowed(self, link, button_id):
+        return (button_id in self.buttons and button_id in self.profile(link).get("buttons", [])
+                and self.actions[button_id].ready())
+
+    def visible(self, link):
+        """This link's buttons, in the order the profile lists them, leaving out any that aren't ready."""
+        return [self.buttons[b] for b in self.profile(link).get("buttons", []) if self.actions[b].ready()]
+
+    def needs_pin(self, link, button_id):
+        return "pin" in self.profile(link) and self.actions[button_id].risk == actions.CAUTION
+
+    def alert_for(self, link, button_id):
+        """'normal', 'high', or None: whether this press should send an alert."""
+        if link.get("quiet"):
+            return None
+        button = self.buttons[button_id]
+        if button.get("alert") or self.profile(link).get("alert_all"):
+            return button.get("priority", "normal")
+        return None
+
+    def label_for(self, action):
+        return next((self.buttons[b]["label"] for b, a in self.actions.items() if a is action), "That")
+
+    # Rules around a press
+
+    def is_open(self):
+        if self.hours is None:
+            return True
+        start, end = self.hours
+        now = datetime.now(self.tz).time()
+        if start <= end:
+            return start <= now < end
+        return now >= start or now < end
+
+    def press(self, link, button_id):
+        button, action = self.buttons[button_id], self.actions[button_id]
+        if button.get("hours", action.uses_hours) and not self.is_open():
+            start, end = self.hours
+            return "closed", f"This button works from {start:%H:%M} to {end:%H:%M}."
+        now = time.monotonic()
+        cooldown = button.get("cooldown", 0)
+        waited = now - self.last_press.get(button_id, float("-inf"))
+        if cooldown and waited < cooldown:
+            return "cooldown", f"That was just used. It can be pressed again in {wait_text(cooldown - waited)}."
+        per_hour = self.profile(link).get("max_per_hour", 0)
+        if per_hour:
+            recent = self.recent.setdefault(link["id"], deque())
+            while recent and recent[0] <= now - 3600:
+                recent.popleft()
+            if len(recent) >= per_hour:
+                return "limit", (f"You've used your {per_hour} presses for this hour. "
+                                 f"You can press again in {wait_text(recent[0] + 3600 - now)}.")
+        result, message = action.run(link)
+        if result == "ok":
+            self.last_press[button_id] = now
+            if per_hour:
+                self.recent[link["id"]].append(now)
+        return result, message
+
+    def audit(self, who, action, result, ip=None, detail=None, button=None, message=None,
+              profile=None, alert=None):
+        entry = {"time": datetime.now(self.tz).isoformat(timespec="seconds"), "who": who,
+                 "profile": profile, "action": action, "result": result, "ip": ip,
+                 "detail": detail, "button": button, "message": message, "alert": alert}
+        entry = {k: v for k, v in entry.items() if v is not None}
+        # Names and addresses go only to this file, which is purged after log_days: never to the
+        # runtime log (FPP plugin guidelines 1.3 and 14.5).
+        with self.audit_lock, open(self.data / "audit.log", "a") as f:
+            f.write(json.dumps(entry) + "\n")
+        if alert and self.alerts:
+            self.alerts.send(entry)
+
+    def purge_audit(self):
+        """Drop log entries older than log_days. Returns how many were removed."""
+        path = self.data / "audit.log"
+        cutoff = datetime.now(self.tz).timestamp() - self.log_days * 86400
+        with self.audit_lock:
+            if not path.exists():
+                return 0
+            keep, dropped = [], 0
+            for line in path.read_text().splitlines():
+                try:
+                    if datetime.fromisoformat(json.loads(line)["time"]).timestamp() < cutoff:
+                        dropped += 1
+                        continue
+                except (ValueError, KeyError, TypeError):
+                    dropped += 1          # unreadable lines are dropped too
+                    continue
+                keep.append(line)
+            if dropped:
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text("".join(x + "\n" for x in keep))
+                tmp.replace(path)
+            return dropped
+
+    # Show state, shared by the actions
+
+    @staticmethod
+    def playing(status, playlists):
+        name = (status.get("current_playlist") or {}).get("playlist")
+        return status["status"] != IDLE and name in playlists
+
+    def is_paused(self, status):
+        return self.playing(status, self.pause_playlists)
+
+    def is_running_extra(self, status):
+        """A playlist button's playlist is on, e.g. emergency lights."""
+        return self.playing(status, self.run_playlists)
+
+    def can_resume(self, link, status):
+        """Anyone may end a pause. Ending a playlist button's playlist takes someone who can start it."""
+        if self.is_paused(status):
+            return True
+        name = (status.get("current_playlist") or {}).get("playlist")
+        return self.is_running_extra(status) and any(
+            self.actions[b].type == "playlist" and self.actions[b].spec["playlist"] == name
+            for b in self.profile(link).get("buttons", []))
+
+    def is_off(self, status):
+        """Idle, or only running the closing steps, which must not be interrupted."""
+        return status["status"] == IDLE or self.playing(status, self.closing_playlists)
+
+    def insert(self, playlist):
+        """Interrupt whatever is on with a playlist. True once FPP reports it running."""
+        if playlist not in self.fpp.playlists():
+            raise FPPError(f"playlist {playlist!r} does not exist in FPP")
+        self.fpp.insert(playlist)
+        for _ in range(12):
+            time.sleep(0.25)
+            if self.playing(self.fpp.status(), {playlist}):
+                return True
+        return False
+
+    def _stop_until_idle(self):
+        # "Stop Now" ends one playlist level; an inserted playlist hands back to its parent.
+        for _ in range(5):
+            self.fpp.command("Stop Now")
+            for _ in range(4):
+                time.sleep(0.25)
+                if self.fpp.status()["status"] == IDLE:
+                    return
+        raise FPPError("show still running after repeated stops")
+
+    def end_show(self, message, closing=None):
+        """Stop, then run the closing playlist, since a stop skips the show's own lead-out.
+
+        It is inserted rather than started: "Start Playlist" would clear FPP's record
+        that the show was stopped on purpose, and the scheduler would bring it back.
+        """
+        self._stop_until_idle()
+        if closing:
+            for attempt in range(3):
+                try:
+                    if closing not in self.fpp.playlists():
+                        raise FPPError(f"playlist {closing!r} does not exist in FPP")
+                    self.fpp.insert(closing)
+                    break
+                except FPPError as e:
+                    log.warning("closing playlist, attempt %d: %s", attempt + 1, e)
+                    time.sleep(1)
+            else:
+                return "ok_but_closing_steps_failed", (
+                    "The show is stopped, but its power-down steps didn't run. Please tell the owner.")
+        return "ok", message
+
+
+class Ducker:
+    """Turns the show down for an announcement and always puts it back.
+
+    The level to go back to is the one the owner set on FPP's mixer for the show's slot (FPP keeps it in
+    config/pipewire-stream-slots.json; with none saved, FPP uses 100). It is saved to a file before
+    turning anything down, so a crash or restart mid-announcement still restores it. A newer
+    announcement takes over the restore. While the show is playing, the volume fades down and back
+    up in small steps rather than jumping.
+    """
+    SHOW_SLOT = "1"
+    FADE_DOWN = 0.8     # seconds
+    FADE_UP = 1.5
+    FADE_STEPS = 8
+
+    def __init__(self, relay):
+        self.relay = relay
+        self.file = relay.data / "ducked.json"
+        self.lock = threading.Lock()
+        self.generation = 0
+        if self.file.exists():
+            self.restore_soon(None)
+
+    def saved_level(self):
+        """The show slot's level on FPP's mixer, or 100 (FPP's own default) if none is saved."""
+        try:
+            slots = json.loads((self.relay.media_dir / "config" / "pipewire-stream-slots.json").read_text())["slots"]
+            level = slots[self.SHOW_SLOT]
+            if isinstance(level, int) and not isinstance(level, bool) and 0 <= level <= 100:
+                return level
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        return 100
+
+    def _set(self, start, end, seconds):
+        """Set the show slot's volume, fading in steps if the show is playing."""
+        fpp = self.relay.fpp
+        try:
+            playing = seconds > 0 and start != end and fpp.slot_playing(int(self.SHOW_SLOT))
+        except FPPError:
+            playing = False
+        if playing:
+            for i in range(1, self.FADE_STEPS):
+                fpp.command("Set Slot Volume", self.SHOW_SLOT, str(round(start + (end - start) * i / self.FADE_STEPS)))
+                time.sleep(seconds / self.FADE_STEPS)
+        fpp.command("Set Slot Volume", self.SHOW_SLOT, str(end))
+
+    def duck(self, level, restore=None):
+        """Turn the show down to level. restore: the level to go back to; None means FPP's saved level."""
+        with self.lock:
+            self.generation += 1
+            if self.file.exists():          # already ducked: keep the original level
+                back = json.loads(self.file.read_text())["restore"]
+            else:
+                back = self.saved_level() if restore is None else restore
+            level = min(level, back)
+            self.file.write_text(json.dumps({"restore": back, "level": level}))
+            generation = self.generation
+        self._set(back, level, self.FADE_DOWN)
+        return generation
+
+    def restore(self, generation=None):
+        """Put the show's volume back. Raises FPPError if FPP can't be reached (try again later)."""
+        with self.lock:
+            if generation is not None and generation != self.generation:
+                return                      # a newer announcement owns the volume now
+            if not self.file.exists():
+                return
+            saved = json.loads(self.file.read_text())
+            level = saved["restore"]
+            self._set(saved.get("level", level), level, self.FADE_UP)
+            self.file.unlink()
+            log.info("show volume restored to %s", level)
+
+    def restore_soon(self, generation):
+        """Restore now if possible, otherwise keep trying in the background."""
+        try:
+            self.restore(generation)
+        except FPPError as e:
+            log.warning("could not restore the show volume yet: %s", e)
+            threading.Thread(target=self._keep_trying, args=(generation,), daemon=True).start()
+
+    def _keep_trying(self, generation, delay=5):
+        while self.file.exists() and (generation is None or generation == self.generation):
+            time.sleep(delay)
+            try:
+                self.restore(generation)
+                return
+            except FPPError as e:
+                log.warning("could not restore the show volume yet: %s", e)
+
+    def watch(self, generation, slot, limit=600):
+        """Restore once the announcement on this slot ends. Stop it if it runs past the limit."""
+        def wait():
+            deadline = time.monotonic() + limit
+            while time.monotonic() < deadline:
+                time.sleep(0.5)
+                if generation != self.generation:
+                    return
+                try:
+                    if not self.relay.fpp.slot_playing(slot):
+                        break
+                except FPPError:
+                    continue
+            else:
+                try:
+                    self.relay.fpp.command("Stop Media Slot", str(slot))
+                except FPPError as e:
+                    log.warning("could not stop a long announcement: %s", e)
+            self.restore_soon(generation)
+        threading.Thread(target=wait, daemon=True).start()
+
+
+def wait_text(seconds):
+    """A friendly wait, e.g. "1 minute 40 seconds" or "about 12 minutes"."""
+    seconds = max(1, int(seconds + 0.999))
+    if seconds < 60:
+        return f"{seconds} second{'s' if seconds != 1 else ''}"
+    minutes = (seconds + 59) // 60
+    return f"about {minutes} minute{'s' if minutes != 1 else ''}"
+
+
+def now_playing(status):
+    """Sequence name for display, e.g. "Jingle_Bells.fseq" becomes "Jingle Bells"."""
+    name = status.get("current_sequence") or status.get("current_song") or ""
+    return Path(name).stem.replace("_", " ").strip()

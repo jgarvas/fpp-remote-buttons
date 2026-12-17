@@ -1,0 +1,76 @@
+{
+	"repoName": "fpp-remote-buttons",
+	"name": "Remote Buttons",
+	"author": "Jeff Garvas",
+	"description": "Allow your neighbors to play courtesy messages for your visitors if they block a driveway or play music too loudly. Remote Buttons lets you create internet-accessible, one-click show control buttons to share with neighbors and family—or just use yourself. Play an announcement over the show, pause, resume, start a playlist, stop, or run specific FPP commands, all without exposing the FPP web UI to the internet. Remote access uses Tailscale Funnel (a third-party service); the plugin can install Tailscale from pkgs.tailscale.com if you ask it to.\n\nYou choose which buttons each person sees, with an optional PIN for risky functions. Button presses are logged on this player for 30 days, and optional phone alerts can be sent via Pushover. Works with the Announcement Assistant plugin if installed, though it isn't required.",
+	"homeURL": "https://github.com/jgarvas/fpp-remote-buttons",
+	"srcURL": "https://github.com/jgarvas/fpp-remote-buttons.git",
+	"bugURL": "https://github.com/jgarvas/fpp-remote-buttons/issues",
+	"iconURL": "https://raw.githubusercontent.com/jgarvas/fpp-remote-buttons/main/icon.png",
+	"allowUpdates": 1,
+	"releaseNotesStyle": "gitHistory",
+	"privacy": {
+		"summary": "Serves a page of show buttons to people you give a unique, hard-to-guess link: on your home network, or from anywhere through Tailscale Funnel if you turn it on. Optional Pushover phone alerts.",
+		"sends": [
+			{
+				"to": "api.pushover.net",
+				"what": "the name of the person who pressed a button, the button, and the result",
+				"why": "to alert your phone when someone presses a button",
+				"alwaysOn": false
+			},
+			{
+				"to": "Tailscale (tailscale.com)",
+				"what": "visitors' requests for the button page, and this player's connection to your tailnet",
+				"why": "to reach the button page from anywhere, if you turn on Tailscale Funnel",
+				"alwaysOn": false
+			}
+		],
+		"collects": [
+			{
+				"what": "who pressed which button and when, and their device's IP address",
+				"about": "visitors",
+				"keptDays": 30,
+				"canDelete": true,
+				"where": "plugindata/fpp-remote-buttons/audit.log"
+			}
+		],
+		"sensors": [],
+		"remoteAccess": "tunnel",
+		"systemChanges": [
+			{
+				"kind": "service",
+				"what": "a background service for the button page, and a watcher that starts or stops it when you change the plugin's on/off setting"
+			},
+			{
+				"kind": "network",
+				"what": "when you turn it on, the button page listens on your network on port 8098 (you can change the port)"
+			},
+			{
+				"kind": "tunnel",
+				"what": "if you turn it on, a Tailscale Funnel entry that publishes the button page (only) at https://<player>.<tailnet>.ts.net"
+			},
+			{
+				"kind": "package-source",
+				"what": "only if you click Install Tailscale: pkgs.tailscale.com, pinned to the tailscale package; removed on uninstall"
+			}
+		],
+		"closedCode": false,
+		"other": "Anyone who has a person's link can press that person's buttons without a password; links can be revoked at any time. The plugin's settings endpoints under /api/plugin/fpp-remote-buttons are reachable like FPP's own pages (no password by default) and can create links and turn the button page on. Names you give the people you invite are kept with the plugin's settings until you remove them. Pause buttons use small dark playlists named RemoteButtons_Pause_<minutes>, which the plugin creates and removes on uninstall."
+	},
+	"dependencies": {
+		"packages": [
+			"python3-flask",
+			"python3-waitress",
+			"python3-requests",
+			"python3-qrcode"
+		]
+	},
+	"versions": [
+		{
+			"minFPPVersion": "10.0",
+			"maxFPPVersion": "0",
+			"branch": "main",
+			"sha": ""
+		}
+	]
+}

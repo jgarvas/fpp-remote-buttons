@@ -1,0 +1,82 @@
+# Copy to config.toml and edit. config.toml holds the secret links: never commit it.
+
+title = "Light Show Helper"
+timezone = "America/New_York"
+data_dir = "data"                 # audit.log goes here
+
+[fpp]
+url = "http://127.0.0.1"             # FPP itself: the plugin runs on the player
+# username = "admin"              # only if you set a UI password in FPP
+# password = ""
+
+# Optional: announcements and pause only work in this window. Stop always works.
+# Delete this section to allow everything at any hour.
+[hours]
+start = "17:00"
+end = "23:00"
+
+# One entry per person. Make a token with:
+#   python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+# Their link is https://<site>/<token>/ ; delete the entry to revoke it.
+[[users]]
+name = "Owner"
+token = "REPLACE_ME"
+
+[[users]]
+name = "Neighbor"
+token = "REPLACE_ME_TOO"
+
+# type = "announce": slot is 1-6, as shown in Announcement Assistant.
+[[buttons]]
+id = "driveway-neighbors"
+label = "Stop blocking driveways (neighbors' request, female voice)"
+type = "announce"
+slot = 3
+
+[[buttons]]
+id = "driveway"
+label = "Stop blocking driveways (male voice)"
+type = "announce"
+slot = 2
+
+[[buttons]]
+id = "radio"
+label = "Ask them to turn the radio down"
+type = "announce"
+slot = 1
+
+# playlist: an FPP playlist holding one 10-minute pause.
+[[buttons]]
+id = "pause"
+label = "Pause show for 10 minutes"
+type = "pause"
+minutes = 10
+playlist = "Neighbor_Pause"
+confirm = "Pause the show for 10 minutes? It continues by itself."
+
+# Shown only while something is paused. It ends the pause early.
+[[buttons]]
+id = "resume"
+label = "Resume show now"
+type = "resume"
+
+# type = "run" interrupts the show with an FPP playlist; the show continues when it ends.
+# only = [...] hides a button from everyone else, and the server refuses it for them.
+[[buttons]]
+id = "emergency-white"
+label = "Emergency White"
+type = "run"
+playlist = "Emergency White"
+only = ["Owner"]
+confirm = "Light the whole yard white? This interrupts the show until disabled."
+
+# playlist and slot are optional here. Once the show is dark, playlist runs the closing
+# steps (see deploy/neighbor-stop.json) and slot plays an announcement.
+[[buttons]]
+id = "stop"
+label = "Stop show for tonight"
+type = "stop"
+playlist = "Neighbor_Stop"
+slot = 4
+only = ["Owner"]
+confirm = "Stop the show for the rest of tonight?"

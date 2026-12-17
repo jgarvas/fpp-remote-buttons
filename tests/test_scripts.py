@@ -1,0 +1,135 @@
+"""The install, apply and uninstall scripts, run against a fake FPP layout with systemctl stubbed."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).parents[1]
+UNITS = ["fpp-remote-buttons.service", "fpp-remote-buttons-apply.service", "fpp-remote-buttons-apply.path"]
+
+
+@pytest.fixture
+def fpp(tmp_path):
+    """A fake FPP: /opt/fpp/scripts/common, a media folder, a units folder, and stub commands."""
+    fppdir, media, units, bin_ = (tmp_path / n for n in ("fpp", "media", "units", "bin"))
+    for d in (fppdir / "scripts", media / "logs", media / "config", units, bin_):
+        d.mkdir(parents=True)
+    (fppdir / "scripts/common").write_text(f'MEDIADIR="{media}"\nLOGDIR="{media}/logs"\n')
+    calls = tmp_path / "calls"
+    active = tmp_path / "active"
+    (bin_ / "systemctl").write_text(f'''#!/bin/bash
+echo "systemctl $*" >> "{calls}"
+case "$1" in is-active|is-enabled) [ -f "{active}" ] ;; *) exit 0 ;; esac
+''')
+    # install(1) with owner flags needs root; keep the copy and the mode, drop the owner.
+    (bin_ / "install").write_text('''#!/bin/bash
+args=(); while [ $# -gt 0 ]; do case "$1" in -o|-g) shift 2 ;; *) args+=("$1"); shift ;; esac; done
+exec /usr/bin/install "${args[@]}"
+''')
+    (bin_ / "chown").write_text(f'#!/bin/bash\necho "chown $*" >> "{calls}"\n')
+    (bin_ / "python3").write_text(f'#!/bin/bash\nexec "{sys.executable}" "$@"\n')
+    for f in bin_.iterdir():
+        f.chmod(0o755)
+    env = {**os.environ, "FPPDIR": str(fppdir), "REMOTE_BUTTONS_UNITDIR": str(units),
+           "PATH": f"{bin_}:{os.environ['PATH']}"}
+
+    class F:
+        pass
+    f = F()
+    f.media, f.units, f.env, f.calls, f.active = media, units, env, calls, active
+    f.data = media / "plugindata/fpp-remote-buttons"
+
+    def run(script, **extra):
+        out = subprocess.run(["bash", str(ROOT / "scripts" / script)], env={**env, **extra},
+                             capture_output=True, text=True, timeout=60)
+        return out
+
+    def systemctl():
+        return calls.read_text().splitlines() if calls.exists() else []
+    f.run, f.systemctl = run, systemctl
+    return f
+
+
+def test_install_sets_up_but_starts_nothing(fpp):
+    r = fpp.run("fpp_install.sh")
+    assert r.returncode == 0, r.stderr
+    assert json.loads((fpp.data / "settings.json").read_text())["schema"] == 1
+    assert json.loads((fpp.data / "secrets.json").read_text()) == {}
+    assert oct((fpp.data / "secrets.json").stat().st_mode & 0o777) == "0o600"
+    for unit in UNITS:
+        text = (fpp.units / unit).read_text()
+        assert "@" not in text.replace("@anthropic", ""), unit
+    assert str(fpp.media) in (fpp.units / "fpp-remote-buttons.service").read_text()
+    calls = fpp.systemctl()
+    assert "systemctl enable --now fpp-remote-buttons-apply.path" in calls
+    assert not any("fpp-remote-buttons.service" in c and ("start" in c or "enable" in c) for c in calls
+                   if "apply" not in c)
+
+
+def test_install_again_keeps_settings(fpp):
+    fpp.run("fpp_install.sh")
+    (fpp.data / "settings.json").write_text('{"schema": 1, "edited": true}')
+    assert fpp.run("fpp_install.sh").returncode == 0
+    assert json.loads((fpp.data / "settings.json").read_text())["edited"]
+
+
+def test_install_refuses_without_packages(fpp, tmp_path):
+    (tmp_path / "bin/python3").unlink()
+    (tmp_path / "bin/python3").write_text("#!/bin/bash\nexit 1\n")
+    (tmp_path / "bin/python3").chmod(0o755)
+    r = fpp.run("fpp_install.sh")
+    assert r.returncode == 1 and "FPP 10" in r.stdout
+
+
+def test_apply_follows_the_setting(fpp):
+    fpp.run("apply.sh")                                   # no config yet: stays off, quietly
+    assert not any("restart" in c or "disable" in c for c in fpp.systemctl())
+    (fpp.media / "config/plugin.fpp-remote-buttons").write_text('RemoteButtonsEnabled = "1"\nRemoteButtonsPort = "8099"\n')
+    assert fpp.run("apply.sh").returncode == 0
+    assert "systemctl restart fpp-remote-buttons.service" in fpp.systemctl()
+    assert "button page on (port 8099)" in (fpp.media / "logs/plugin-fpp-remote-buttons.log").read_text()
+    fpp.active.touch()
+    (fpp.media / "config/plugin.fpp-remote-buttons").write_text("RemoteButtonsEnabled = 0\n")   # unquoted works too
+    fpp.run("apply.sh")
+    assert fpp.systemctl()[-1] == "systemctl disable --now fpp-remote-buttons.service"
+
+
+def test_uninstall_removes_everything_and_can_run_twice(fpp):
+    fpp.run("fpp_install.sh")
+    (fpp.media / "config/plugin.fpp-remote-buttons").write_text('RemoteButtonsEnabled = "1"\n')
+    (fpp.media / "playlists").mkdir()
+    (fpp.media / "playlists/RemoteButtons_Pause_10.json").write_text("{}")
+    (fpp.media / "playlists/Show.json").write_text("{}")
+    for _ in range(2):
+        assert fpp.run("fpp_uninstall.sh").returncode == 0
+    assert not any((fpp.units / u).exists() for u in UNITS)
+    assert not fpp.data.exists() and not (fpp.media / "config/plugin.fpp-remote-buttons").exists()
+    assert [p.name for p in (fpp.media / "playlists").iterdir()] == ["Show.json"]
+
+
+def test_reinstall_keeps_buttons_and_links(fpp):
+    fpp.run("fpp_install.sh")
+    assert fpp.run("fpp_uninstall.sh", FPP_PLUGIN_REINSTALL="1").returncode == 0
+    assert (fpp.data / "settings.json").exists()
+    assert not any((fpp.units / u).exists() for u in UNITS)
+
+
+def test_scripts_follow_fpp_rules():
+    for script in (ROOT / "scripts").glob("*.sh"):
+        text = script.read_text()
+        assert "sudo" not in text and "reboot" not in text and "| bash" not in text, script.name
+        assert os.access(script, os.X_OK), script.name
+        assert subprocess.run(["bash", "-n", str(script)]).returncode == 0
+
+
+def test_log_belongs_to_fpp(fpp):
+    """The root scripts must not leave the log owned by root: the service (user fpp) writes to it."""
+    log = str(fpp.media / "logs/plugin-fpp-remote-buttons.log")
+    for script in ("fpp_install.sh", "apply.sh"):
+        fpp.calls.unlink(missing_ok=True)
+        assert fpp.run(script).returncode == 0
+        assert f"chown fpp:fpp {log}" in fpp.systemctl(), script

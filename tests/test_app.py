@@ -1,0 +1,236 @@
+import json
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+
+sys.path[:0] = [str(Path(__file__).parent), str(Path(__file__).parents[1])]
+from remote_buttons import create_app  # noqa: E402
+from remote_buttons.relay import now_playing  # noqa: E402
+from fake_fpp import FakeFPP  # noqa: E402
+
+TOKEN, OTHER = "a" * 43, "b" * 43
+
+
+@pytest.fixture
+def fpp():
+    fake = FakeFPP(announcement_seconds=4)
+    yield fake
+    fake.server.shutdown()
+
+
+@pytest.fixture
+def make(fpp, tmp_path):
+    def build():
+        text = (Path(__file__).parent / "legacy-config.toml").read_text()
+        text = text.replace("http://127.0.0.1", fpp.url).replace("REPLACE_ME_TOO", OTHER).replace("REPLACE_ME", TOKEN)
+        (tmp_path / "config.toml").write_text(text)
+        app = create_app(tmp_path / "config.toml")
+        app.relay.is_open = lambda: True
+        return app
+    return build
+
+
+@pytest.fixture
+def app(make):
+    return make()
+
+
+def press(app, button, token=TOKEN):
+    return app.test_client().post(f"/{token}/api/trigger/{button}")
+
+
+def audit(app):
+    return [json.loads(x) for x in (app.relay.data / "audit.log").read_text().splitlines()]
+
+
+def names(fpp):
+    return [c for c, _ in fpp.commands]
+
+
+def test_unknown_links_get_404(app, fpp):
+    c = app.test_client()
+    for path in ("/", "/wrong", "/wrong/", "/wrong/api/status", "/é/", f"/{TOKEN}/nope"):
+        assert c.get(path).status_code == 404
+    assert press(app, "stop", "wrong").status_code == 404
+    assert press(app, "nope").status_code == 404
+    assert fpp.commands == []
+
+
+def test_get_never_triggers(app, fpp):
+    assert app.test_client().get(f"/{TOKEN}/api/trigger/stop").status_code == 404   # same as any miss
+    assert fpp.commands == []
+
+
+def test_page(app):
+    c = app.test_client()
+    assert c.get(f"/{TOKEN}").headers["Location"] == f"{TOKEN}/"
+    r = c.get(f"/{TOKEN}/")
+    assert "Stop blocking driveways (male voice)" in r.text and "100." not in r.text
+    assert r.headers["Referrer-Policy"] == "no-referrer"
+
+
+def test_announce(app, fpp):
+    assert press(app, "driveway").json["ok"]
+    assert fpp.commands == [("announce", ["1"])]
+
+
+def test_no_overlapping_announcements(app, fpp):
+    with ThreadPoolExecutor() as pool:             # two people at the same moment
+        replies = list(pool.map(lambda b: press(app, b).json, ["radio", "driveway"]))
+    assert sorted(r["ok"] for r in replies) == [False, True]
+    assert len(fpp.commands) == 1
+
+
+def test_announcement_that_never_starts(app, fpp):
+    fpp.announcements_work = False
+    r = press(app, "driveway").json
+    assert not r["ok"] and "didn't start" in r["message"]
+
+
+def test_audit_names_the_person(app, fpp):
+    press(app, "driveway")
+    press(app, "driveway", OTHER)
+    entries = audit(app)
+    assert [e["who"] for e in entries] == ["Owner", "Neighbor"]
+    assert entries[0]["time"] and TOKEN not in json.dumps(entries)
+
+
+def test_stop_handles_nested_playlists(app, fpp):
+    fpp.levels = 3
+    assert press(app, "stop").json["ok"]
+    assert fpp.inserted == "Neighbor_Stop" and names(fpp).count("Stop Now") == 3
+
+
+def test_hours_block_everything_but_stop(app, fpp):
+    app.relay.is_open = lambda: False
+    assert not press(app, "driveway").json["ok"]
+    assert not press(app, "pause").json["ok"]
+    assert fpp.commands == []
+    assert press(app, "stop").json["ok"]
+
+
+def state(app, token=TOKEN):
+    return app.test_client().get(f"/{token}/api/status").json
+
+
+def test_stop_order(app, fpp):
+    press(app, "stop")
+    assert fpp.commands == [("Stop Now", []),
+                            ("Insert Playlist Immediate", ["Neighbor_Stop", "0", "0", "false"]),
+                            ("announce", ["3"])]
+
+
+def test_now_playing(app, fpp):
+    assert state(app) == {"state": "playing", "now_playing": "Jingle Bell Rock"}
+    assert now_playing({"current_sequence": "", "current_song": "01 - Song.mp3"}) == "01 - Song"
+    assert now_playing({}) == ""                   # between songs
+
+
+def test_no_hours_section_means_always_open(app):
+    del app.relay.is_open
+    app.relay.hours = None
+    assert app.relay.is_open()
+
+
+def test_pause(app, fpp):
+    assert press(app, "pause").json["ok"]
+    assert fpp.commands == [("Insert Playlist Immediate", ["Neighbor_Pause", "0", "0", "false"])]
+    assert state(app) == {"state": "paused", "resume_in": 540, "can_resume": True}
+    assert not press(app, "pause").json["ok"]      # never nested
+    assert len(fpp.commands) == 1
+
+
+def test_stop_during_pause(app, fpp):
+    press(app, "pause")
+    assert press(app, "stop").json["ok"]
+    assert fpp.inserted == "Neighbor_Stop" and state(app)["state"] == "stopped"
+
+
+def test_closing_steps_are_never_interrupted(app, fpp):
+    press(app, "stop")
+    sent = len(fpp.commands)
+    for button in ("stop", "pause"):
+        assert press(app, button).json["message"]
+    assert len(fpp.commands) == sent
+
+
+def test_stop_still_stops_without_its_playlist(app, fpp):
+    fpp.playlists.remove("Neighbor_Stop")
+    r = press(app, "stop")
+    assert fpp.levels == 0 and not r.json["ok"] and "stopped" in r.json["message"]
+
+
+def test_pause_when_idle_does_nothing(app, fpp):
+    fpp.levels = 0
+    assert not press(app, "pause").json["ok"]
+    assert fpp.commands == []
+
+
+def test_private_buttons(app, fpp):
+    page = app.test_client().get(f"/{OTHER}/").text
+    assert "Resume show now" in page
+    for button, label in (("stop", "Stop show for tonight"), ("emergency-white", "Emergency White")):
+        assert label not in page and label in app.test_client().get(f"/{TOKEN}/").text
+        assert press(app, button, OTHER).status_code == 404
+    assert fpp.commands == []
+
+
+def test_resume_ends_only_the_pause(app, fpp):
+    press(app, "pause", OTHER)
+    assert press(app, "resume", OTHER).json["ok"]
+    assert fpp.levels == 1 and state(app)["state"] == "playing"
+
+
+def test_resume_never_stops_a_running_show(app, fpp):
+    assert not press(app, "resume").json["ok"]
+    assert fpp.commands == []
+
+
+def test_emergency_white(app, fpp):
+    assert press(app, "emergency-white").json["ok"]
+    assert fpp.inserted == "Emergency White"
+    assert state(app) == {"state": "lights", "can_resume": True}
+    assert state(app, OTHER) == {"state": "lights", "can_resume": False}
+    for button in ("resume", "pause"):             # the neighbor can't turn them off
+        assert not press(app, button, OTHER).json["ok"]
+    assert fpp.inserted == "Emergency White"
+    assert press(app, "resume").json["ok"]
+    assert fpp.levels == 1 and state(app)["state"] == "playing"
+
+
+def test_emergency_white_over_a_pause(app, fpp):
+    press(app, "pause")
+    press(app, "emergency-white")
+    assert press(app, "resume").json["ok"]
+    assert fpp.levels == 1 and state(app)["state"] == "playing"
+
+
+def test_emergency_white_when_idle(app, fpp):
+    fpp.levels = 0
+    assert press(app, "emergency-white").json["ok"]
+    assert press(app, "resume").json["ok"]
+    assert fpp.levels == 0
+
+
+def test_pause_without_its_playlist(app, fpp):
+    fpp.playlists.remove("Neighbor_Pause")
+    assert press(app, "pause").status_code == 502
+    assert fpp.commands == []
+
+
+def test_fpp_down_is_reported_and_logged(app, fpp):
+    fpp.broken = True
+    r = press(app, "stop")
+    assert r.status_code == 502 and not r.json["ok"]
+    assert audit(app)[-1]["result"] == "error"
+    assert app.test_client().get(f"/{TOKEN}/api/status").json["state"] == "offline"
+
+
+def test_example_token_is_rejected(tmp_path):
+    (tmp_path / "config.toml").write_text(
+        (Path(__file__).parent / "legacy-config.toml").read_text())
+    with pytest.raises(ValueError):
+        create_app(tmp_path / "config.toml")

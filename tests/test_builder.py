@@ -1,0 +1,381 @@
+"""The button builder: actions, profiles and links, PINs, alerts, and built-in announcements."""
+import json
+import re
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+sys.path[:0] = [str(Path(__file__).parent), str(Path(__file__).parents[1])]
+from fake_fpp import FakeFPP  # noqa: E402
+from remote_buttons import create_app  # noqa: E402
+from remote_buttons.actions import ALLOWED_COMMANDS, is_allowed  # noqa: E402
+from remote_buttons.pins import COOKIE, hash_pin  # noqa: E402
+
+ROOT = Path(__file__).parents[1]
+OWNER, FAMILY, NEIGHBOR = "o" * 43, "f" * 43, "n" * 43
+
+
+def settings(fpp_url):
+    return {
+        "schema": 1, "title": "Test Show", "timezone": "America/New_York",
+        "fpp": {"url": fpp_url},
+        "buttons": [
+            {"id": "radio", "label": "Radio down, please", "color": "#ffd166",
+             "action": {"type": "announce", "file": "Show/radio.mp3", "duck": 20}},
+            {"id": "radio-aa", "label": "Radio (AA)", "action": {"type": "aa", "slot": 1}},
+            {"id": "pause", "label": "Pause", "cooldown": 30,
+             "action": {"type": "pause", "minutes": 10, "playlist": "Neighbor_Pause"}},
+            {"id": "resume", "label": "Resume", "action": {"type": "resume"}},
+            {"id": "white", "label": "Emergency White", "alert": True, "priority": "high",
+             "action": {"type": "playlist", "playlist": "Emergency White"}},
+            {"id": "soft-stop", "label": "Stop after this song", "action": {"type": "stop", "mode": "graceful"}},
+            {"id": "effect", "label": "Snow effect",
+             "action": {"type": "command", "command": "Effect Start", "args": ["Snow", 0, 1]}},
+        ],
+        "profiles": [
+            {"id": "owner", "name": "Owner", "buttons": ["radio", "radio-aa", "pause", "resume", "white",
+                                                         "soft-stop", "effect"]},
+            {"id": "family", "name": "Family", "alert_all": True, "pin": hash_pin("4321"),
+             "buttons": ["radio", "pause", "resume", "white", "soft-stop"]},
+            {"id": "neighbor", "name": "Neighbor", "buttons": ["radio", "pause"]},
+        ],
+        "links": [
+            {"id": "me", "name": "Me", "profile": "owner", "token": OWNER, "quiet": True},
+            {"id": "kim", "name": "Kim", "profile": "family", "token": FAMILY},
+            {"id": "lee", "name": "Lee", "profile": "neighbor", "token": NEIGHBOR},
+        ],
+    }
+
+
+@pytest.fixture
+def fpp():
+    fake = FakeFPP(announcement_seconds=1)
+    yield fake
+    fake.server.shutdown()
+
+
+@pytest.fixture
+def build(fpp, tmp_path):
+    def make(change=None):
+        cfg = settings(fpp.url)
+        cfg["media_dir"] = str(tmp_path)
+        (tmp_path / "music" / "Show").mkdir(parents=True, exist_ok=True)
+        (tmp_path / "music" / "Show" / "radio.mp3").write_bytes(b"")
+        if change:
+            change(cfg)
+        (tmp_path / "settings.json").write_text(json.dumps(cfg))
+        return create_app(tmp_path / "settings.json")
+    return make
+
+
+@pytest.fixture
+def app(build):
+    return build()
+
+
+def press(client, button, token=OWNER):
+    return client.post(f"/{token}/api/trigger/{button}")
+
+
+def audit(app):
+    return [json.loads(x) for x in (app.relay.data / "audit.log").read_text().splitlines()]
+
+
+def wait_for(check, seconds=5):
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        if check():
+            return True
+        time.sleep(0.1)
+    return False
+
+
+# Profiles and links
+
+def test_each_profile_sees_only_its_buttons(app, fpp):
+    c = app.test_client()
+    page = c.get(f"/{NEIGHBOR}/").text
+    assert "Radio down, please" in page and "Pause" in page
+    assert "Emergency White" not in page and "Snow effect" not in page
+    for button in ("white", "effect", "soft-stop", "resume", "nope"):
+        assert press(c, button, NEIGHBOR).status_code == 404
+    assert fpp.commands == []
+
+
+def test_button_colors_are_in_the_page(app):
+    page = app.test_client().get(f"/{OWNER}/").text
+    assert 'button[data-id="radio"] { background: #ffd166; color: #10151c; }' in page
+    assert 'button[data-id="pause"] { background: #7a5200; color: #ffffff; }' in page
+
+
+@pytest.mark.parametrize("change, problem", [
+    (lambda c: c["buttons"][0].update(color="red"), "color"),
+    (lambda c: c["buttons"][0].update(id="Has Spaces"), "button id"),
+    (lambda c: c["profiles"][2]["buttons"].append("ghost"), "unknown buttons"),
+    (lambda c: c["links"][2].update(profile="ghost"), "unknown profile"),
+    (lambda c: c["links"][2].update(token="short"), "token"),
+    (lambda c: c["profiles"][1].update(pin="4321"), "hashed"),
+    (lambda c: c["buttons"][6]["action"].update(command="Reboot FPP"), "can't be used"),
+    (lambda c: c["buttons"][0]["action"].update(duck=150), "volume"),
+    (lambda c: c["buttons"][2]["action"].update(type="teleport"), "unknown action"),
+])
+def test_bad_settings_are_refused(build, change, problem):
+    with pytest.raises(ValueError, match=problem):
+        build(change)
+
+
+# Actions
+
+def test_command_button(app, fpp):
+    r = press(app.test_client(), "effect").json
+    assert r["ok"] and fpp.commands == [("Effect Start", ["Snow", "0", "1"])]
+
+
+@pytest.mark.parametrize("name", [
+    "Reboot", "Shutdown", "Restart FPPD", "Run Script", "URL", "Switch To Player Mode", "Switch To Remote Mode",
+    # these run other commands, so they could reach the ones above
+    "If", "Trigger Command Preset", "Trigger Command Preset Slot", "Trigger Command Preset In Future",
+    "Trigger Multiple Command Presets", "Trigger Multiple Command Preset Slots", "Set Variable",
+    # system and audio setup, hardware pins, test mode
+    "AES67 Apply", "Opus RTP Apply", "Pipewire Apply Routing Preset", "Clear Locale Cache", "GPIO", "Test Start",
+    # anything a plugin adds, and near-misses of allowed names
+    "Some Plugin - Do Anything", "start playlist", "Start Playlist ",
+])
+def test_commands_outside_the_show_are_refused(name):
+    assert not is_allowed(name)
+
+
+@pytest.mark.parametrize("name", ["Effect Start", "Overlay Model Effect", "Volume Set", "Start Playlist",
+                                  "Announcement Assistant - Play", "Outputs Off"])
+def test_show_commands_are_allowed(name):
+    assert is_allowed(name)
+
+
+def test_a_refused_command_cant_be_saved(build):
+    with pytest.raises(ValueError, match="can't be used behind a link"):
+        build(lambda c: c["buttons"][-1]["action"].update(command="If"))
+
+
+def test_a_refused_command_written_by_hand_isnt_run(app, fpp):
+    app.relay.actions["effect"].spec["command"] = "Trigger Command Preset"
+    r = press(app.test_client(), "effect").json
+    assert not r["ok"] and fpp.commands == []
+
+
+def test_settings_page_offers_exactly_the_allowed_commands():
+    js = (ROOT / "js" / "remote-buttons.js").read_text()
+    block = js[js.index("var ALLOWED_COMMANDS = ["):js.index("];", js.index("var ALLOWED_COMMANDS"))]
+    assert set(re.findall(r"'([^']+)'", block)) == ALLOWED_COMMANDS
+
+
+def test_graceful_stop(app, fpp):
+    r = press(app.test_client(), "soft-stop").json
+    assert r["ok"] and fpp.commands == [("Stop Gracefully", [])]
+
+
+def test_cooldown(app, fpp):
+    c = app.test_client()
+    assert press(c, "pause").json["ok"]
+    press(c, "resume")
+    r = press(c, "pause").json
+    assert not r["ok"] and "pressed again in" in r["message"]
+
+
+# Built-in announcements
+
+def test_announcement_ducks_and_restores(app, fpp):
+    r = press(app.test_client(), "radio").json
+    assert r["ok"], r
+    assert ("Set Slot Volume", ["1", "20"]) in fpp.commands
+    assert ("Play Media", ["Show/radio.mp3", "1", "0", "2"]) in fpp.commands
+    assert fpp.volume[1] == 20
+    assert wait_for(lambda: fpp.volume[1] == 100)
+    assert not (app.relay.data / "ducked.json").exists()
+
+
+def test_announcement_waits_its_turn(app, fpp):
+    c = app.test_client()
+    assert press(c, "radio").json["ok"]
+    r = press(c, "radio", NEIGHBOR).json
+    assert not r["ok"] and "still playing" in r["message"]
+    assert press(c, "radio-aa").json["message"].startswith("Another announcement")
+
+
+def test_interrupting_announcement(build, fpp):
+    app = build(lambda c: c["buttons"][0]["action"].update(busy="interrupt"))
+    c = app.test_client()
+    assert press(c, "radio").json["ok"]
+    assert press(c, "radio").json["ok"]
+    assert ("Stop Media Slot", ["2"]) in fpp.commands
+    assert wait_for(lambda: fpp.volume[1] == 100)
+
+
+def test_volume_comes_back_when_the_audio_never_starts(app, fpp):
+    fpp.media_works = False
+    r = press(app.test_client(), "radio").json
+    assert not r["ok"] and "didn't start" in r["message"]
+    assert fpp.volume[1] == 100
+
+
+def test_volume_comes_back_after_a_restart(build, fpp, tmp_path):
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "ducked.json").write_text('{"restore": 90}')
+    fpp.volume[1] = 20                    # the relay stopped mid-announcement
+    build()
+    assert fpp.volume[1] == 90
+
+
+# PIN
+
+def test_pin_guards_only_caution_buttons(app, fpp):
+    c = app.test_client()
+    r = press(c, "white", FAMILY)
+    assert r.status_code == 403 and r.json["pin_required"]
+    assert press(c, "radio", FAMILY).json["ok"]          # safe buttons never ask
+    assert press(c, "white").json["ok"]                  # the owner's profile has no PIN
+    assert 'class="action playlist lock"' in c.get(f"/{FAMILY}/").text
+
+
+def test_right_pin_is_remembered(app, fpp):
+    c = app.test_client()
+    assert c.post(f"/{FAMILY}/api/pin", json={"pin": "4321"}).json["ok"]
+    assert press(c, "white", FAMILY).json["ok"]
+    assert press(c, "resume", FAMILY).json["ok"]
+
+
+def test_pin_cookie_only_works_for_its_own_link(build, fpp):
+    app = build(lambda c: c["profiles"][2].update(pin=hash_pin("1111"), buttons=["radio", "white"]))
+    c = app.test_client()
+    c.post(f"/{FAMILY}/api/pin", json={"pin": "4321"})
+    assert press(c, "white", NEIGHBOR).json.get("pin_required")
+
+
+def test_five_wrong_pins_lock_the_link(app, fpp):
+    c = app.test_client()
+    replies = [c.post(f"/{FAMILY}/api/pin", json={"pin": "0000"}) for _ in range(5)]
+    assert [r.status_code for r in replies] == [403] * 4 + [429]
+    assert "1 try left" in replies[3].json["message"]
+    assert c.post(f"/{FAMILY}/api/pin", json={"pin": "4321"}).status_code == 429   # even the right one
+    assert press(c, "white", FAMILY).status_code == 429
+    assert press(c, "radio", FAMILY).json["ok"]                                    # safe still works
+    locked = [e for e in audit(app) if e["result"] == "locked"]
+    assert len(locked) == 1 and locked[0]["alert"] == "high"
+
+
+def test_no_pin_endpoint_without_a_pin(app):
+    assert app.test_client().post(f"/{NEIGHBOR}/api/pin", json={"pin": "1234"}).status_code == 404
+
+
+# Alerts
+
+def test_alert_rules(app, fpp):
+    c = app.test_client()
+    c.post(f"/{FAMILY}/api/pin", json={"pin": "4321"})
+    press(c, "pause", FAMILY)          # family alerts on any press
+    press(c, "resume", FAMILY)
+    press(c, "radio", NEIGHBOR)        # neighbor: no alert on this button
+    press(c, "white")                  # owner is quiet, even on an alert button
+    presses = [e for e in audit(app) if e["action"] not in ("open_page", "pin")]
+    assert [(e["who"], e.get("alert")) for e in presses] == [
+        ("Kim", "normal"), ("Kim", "normal"), ("Lee", None), ("Me", None)]
+    assert presses[0]["profile"] == "family"
+
+
+def test_secrets_file_supplies_tokens(fpp, tmp_path):
+    cfg = settings(fpp.url)
+    for link in cfg["links"]:
+        link.pop("token")
+    cfg["profiles"][1].pop("pin")
+    (tmp_path / "settings.json").write_text(json.dumps(cfg))
+    (tmp_path / "secrets.json").write_text(json.dumps({
+        "tokens": {"me": OWNER, "kim": FAMILY, "lee": NEIGHBOR}, "pins": {"family": hash_pin("4321")}}))
+    app = create_app(tmp_path / "settings.json", tmp_path / "secrets.json")
+    assert app.test_client().get(f"/{FAMILY}/").status_code == 200
+    assert app.relay.needs_pin(app.relay.links[1], "white")
+
+
+def test_example_settings_load(fpp, tmp_path):
+    text = (Path(__file__).parents[1] / "config.example.json").read_text()
+    text = text.replace("REPLACE_ME_OWNER", OWNER).replace("REPLACE_ME_NEIGHBOR", NEIGHBOR)
+    cfg = json.loads(text.replace("http://127.0.0.1", fpp.url))
+    cfg["media_dir"] = str(tmp_path)
+    for b in cfg["buttons"]:
+        if b["action"]["type"] == "announce":
+            (tmp_path / "music" / b["action"]["file"]).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / "music" / b["action"]["file"]).write_bytes(b"")
+    (tmp_path / "settings.json").write_text(json.dumps(cfg))
+    app = create_app(tmp_path / "settings.json")
+    assert "Ask them to turn the radio down" in app.test_client().get(f"/{NEIGHBOR}/").text
+
+
+# Fades and FPP's saved mixer level
+
+def show_volumes(fpp):
+    return [int(args[1]) for cmd, args in fpp.commands if cmd == "Set Slot Volume" and args[0] == "1"]
+
+
+def test_announcement_fades_down_and_back_up(app, fpp):
+    assert press(app.test_client(), "radio").json["ok"]
+    assert wait_for(lambda: fpp.volume[1] == 100)
+    levels = show_volumes(fpp)
+    down = levels[:levels.index(20) + 1]
+    up = levels[levels.index(20):]
+    assert len(down) > 3 and down == sorted(down, reverse=True)       # stepped, not one jump
+    assert len(up) > 3 and up == sorted(up) and up[-1] == 100
+
+
+def test_volume_goes_back_to_fpps_saved_mixer_level(build, fpp, tmp_path):
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "pipewire-stream-slots.json").write_text('{"slots": {"1": 70, "2": 90}}')
+    app = build()
+    assert press(app.test_client(), "radio").json["ok"]
+    assert wait_for(lambda: not (app.relay.data / "ducked.json").exists())
+    assert fpp.volume[1] == 70 and max(show_volumes(fpp)) == 70
+
+
+def test_no_fade_when_the_show_is_idle(app, fpp):
+    fpp.levels = 0
+    assert press(app.test_client(), "radio").json["ok"]
+    assert show_volumes(fpp)[0] == 20
+
+
+# Hourly limit per person
+
+def test_hourly_limit_per_person(build, fpp):
+    def limit(c):
+        c["profiles"][2]["max_per_hour"] = 2
+        c["buttons"][2].pop("cooldown")
+    app = build(limit)
+    c = app.test_client()
+    assert press(c, "pause", NEIGHBOR).json["ok"]
+    press(c, "resume")
+    assert press(c, "pause", NEIGHBOR).json["ok"]
+    press(c, "resume")
+    r = press(c, "pause", NEIGHBOR).json
+    assert not r["ok"] and "your 2 presses for this hour" in r["message"]
+    press(c, "resume")
+    assert press(c, "pause").json["ok"]                    # other people aren't limited by it
+
+
+def test_friendly_wait_times():
+    import pytest as _p
+    from remote_buttons.relay import wait_text
+    assert wait_text(1) == "1 second" and wait_text(45) == "45 seconds" and wait_text(100) == "about 2 minutes"
+
+
+def test_bad_hourly_limit_is_refused(build):
+    import pytest as _p
+    with _p.raises(ValueError, match="max_per_hour"):
+        build(lambda c: c["profiles"][2].update(max_per_hour=-1))
+
+
+def test_announcement_without_its_file_is_hidden_and_refused(build, fpp, tmp_path):
+    app = build()
+    (tmp_path / "music" / "Show" / "radio.mp3").unlink()
+    c = app.test_client()
+    assert 'data-id="radio"' not in c.get(f"/{OWNER}/").get_data(as_text=True)
+    assert press(c, "radio").status_code == 404 and not any(x[0] == "Play Media" for x in fpp.commands)
+    (tmp_path / "music" / "Show" / "radio.mp3").write_bytes(b"")
+    assert 'data-id="radio"' in c.get(f"/{OWNER}/").get_data(as_text=True)

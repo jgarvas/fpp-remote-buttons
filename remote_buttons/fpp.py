@@ -1,0 +1,90 @@
+"""Minimal Falcon Player client. Behavior notes were checked against FPP 10.4."""
+import time
+
+import requests
+
+IDLE = 0
+
+
+class FPPError(Exception):
+    pass
+
+
+class FPP:
+    def __init__(self, url, username=None, password=None):
+        self.url = url.rstrip("/")
+        self.auth = (username, password or "") if username else None
+
+    def _request(self, method, path, timeout=(3, 5), **kw):
+        r = requests.request(method, self.url + path, auth=self.auth, timeout=timeout,
+                             allow_redirects=False, **kw)
+        if r.status_code != 200:
+            raise FPPError(f"HTTP {r.status_code} from {path}: {r.text[:200]}")
+        return r
+
+    def _json(self, path):
+        try:
+            return self._request("GET", path).json()
+        except (requests.RequestException, ValueError) as e:
+            raise FPPError(str(e)) from e
+
+    def status(self):
+        s = self._json("/api/fppd/status")
+        if not isinstance(s, dict) or not isinstance(s.get("status"), int):
+            raise FPPError("unexpected status response")
+        return s
+
+    def command(self, name, *args):
+        try:
+            self._request("POST", "/api/command", json={"command": name, "args": list(args)})
+        except requests.RequestException as e:
+            raise FPPError(str(e)) from e
+
+    def announcement_slots(self):
+        """Media slots playing extra audio. The show uses slot 1, announcements 2-5."""
+        return [s["slot"] for s in self.status().get("streamSlots") or []
+                if s.get("slot", 1) > 1 and s.get("status") == "playing"]
+
+    def announcing(self):
+        """Is any announcement playing, ours or Announcement Assistant's?"""
+        return bool(self.announcement_slots())
+
+    def slot_playing(self, slot):
+        return any(s.get("slot") == slot and s.get("status") == "playing"
+                   for s in self.status().get("streamSlots") or [])
+
+    def announce(self, slot):
+        """Start Announcement Assistant slot 1-6. Returns "ok", "busy" or "not_played".
+
+        This uses the plugin's web trigger, not its FPP command. The command holds one of
+        FPP's few web threads until the audio ends, and the plugin's own calls back to FPP
+        can land on that thread. They then time out, get retried, and run twice: repeated
+        announcements, or show volume left low.
+
+        The plugin doesn't notice overlaps on FPP 10, so check for them here.
+        """
+        if self.announcing():
+            return "busy"
+        try:
+            reply = self._request("POST", "/plugin.php", params={
+                "plugin": "fpp-AnnouncementAssistant", "page": "www/trigger.php", "nopage": "1",
+            }, data={"action": "play", "slot": str(slot - 1)}).json()
+        except (requests.RequestException, ValueError) as e:
+            raise FPPError(str(e)) from e
+        if reply.get("status") != "OK":
+            raise FPPError(f"announcement refused: {reply.get('message')}")
+        for _ in range(16):
+            time.sleep(0.5)
+            if self.announcing():
+                return "ok"
+        return "not_played"
+
+    def playlists(self):
+        return self._json("/api/playlists")
+
+    def insert(self, playlist):
+        """Interrupt the show with another playlist.
+
+        FPP blanks the lights, then resumes the song at the same spot afterwards.
+        """
+        self.command("Insert Playlist Immediate", playlist, "0", "0", "false")

@@ -1,0 +1,368 @@
+<?php
+// Remote Buttons: the owner's settings page (Content Setup > Remote Buttons).
+// All behavior is in js/remote-buttons.js, which FPP loads for this plugin's pages.
+
+// An (i) next to a setting: hover shows the explanation; click or tap shows it under the setting.
+function rbInfo($id, $text) {
+    $t = htmlspecialchars($text, ENT_QUOTES);
+    echo "<button type='button' class='btn btn-link p-0 align-baseline rb-info' title='$t' data-tip='$t' aria-label='About this setting'>ⓘ</button>";
+}
+?>
+<div id="rb" class="container-fluid px-0 rb">
+  <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+    <h2 class="me-auto mb-0">Remote Buttons</h2>
+    <span id="rb-dirty" class="text-warning small" hidden>Unsaved changes</span>
+    <button type="button" id="rb-save" class="buttons btn-success" disabled>Save changes</button>
+  </div>
+  <div id="rb-error" class="alert alert-danger" role="alert" hidden></div>
+
+  <ul class="nav nav-tabs" role="tablist">
+    <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#rb-tab-page" type="button">Status</button></li>
+    <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#rb-tab-buttons" type="button">Buttons</button></li>
+    <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#rb-tab-people" type="button">People &amp; links</button></li>
+    <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#rb-tab-remote" type="button">Remote access</button></li>
+    <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#rb-tab-activity" type="button">Activity</button></li>
+    <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#rb-tab-alerts" type="button">Alerts</button></li>
+<?php if (isset($uiLevel) && intval($uiLevel) >= 1) { /* FPP's Advanced level (or its temporary unlock) */ ?>
+    <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#rb-tab-advanced" type="button"><i class='fas fa-fw fa-graduation-cap fa-nbsp ui-level-1' title='Advanced Level Setting'></i>Advanced</button></li>
+<?php } ?>
+  </ul>
+
+  <div class="tab-content border border-top-0 rounded-bottom p-3 mb-3">
+
+    <div class="tab-pane fade show active" id="rb-tab-page" role="tabpanel">
+      <div class="card mb-4"><div class="card-body">
+        <div class="d-flex flex-wrap align-items-center gap-3 mb-2">
+          <div class="form-check form-switch fs-5 mb-0">
+            <input class="form-check-input" type="checkbox" role="switch" id="rb-enabled">
+            <label class="form-check-label fs-5 fw-semibold" for="rb-enabled">Remote Buttons is <span id="rb-onoff">…</span></label>
+          </div>
+          <span id="rb-status" class="badge text-bg-secondary">…</span>
+        </div>
+        <p class="mb-0">When Remote Buttons is on, people added on the People &amp; links tab can open their buttons from your home
+          network—and, if configured, through one of the options on the Remote access tab. FPP's own pages are never shown to them.
+          Turning it off stops the button page everywhere, including on the internet.</p>
+      </div></div>
+
+      <h5>Checklist</h5>
+      <ul id="rb-checklist" class="list-group mb-4"></ul>
+
+      <h5>Button page settings</h5>
+      <div class="row g-3">
+        <div class="col-md-6"><label class="form-label" for="rb-title">Page title <?php rbInfo('rb-title', "The heading at the top of everyone's button page, e.g. the name of your show."); ?></label>
+          <input type="text" class="form-control rb-field" id="rb-title" maxlength="60"></div>
+        <div class="col-md-6"><label class="form-label" for="rb-days">Keep the press log for (days) <?php rbInfo('rb-days', "How long each press (who, which button, when, and their internet address) is kept on this player. Older entries are deleted automatically. 1 to 365 days."); ?></label>
+          <input type="number" class="form-control rb-field" id="rb-days" min="1" max="365"></div>
+        <div class="col-12"><label class="form-label" for="rb-notice">Notice at the bottom of the page <?php rbInfo('rb-notice', "A short line of small print under the buttons."); ?></label>
+          <input type="text" class="form-control rb-field" id="rb-notice" maxlength="200"></div>
+        <div class="col-12">
+          <div class="form-check mb-2"><input class="form-check-input rb-field" type="checkbox" id="rb-hours-on">
+            <label class="form-check-label" for="rb-hours-on">Only allow announcements and pause between these times</label>
+            <?php rbInfo('rb-hours', "Outside these hours, announcement and pause buttons tell people the times they work. Stop, resume and other buttons work at any time."); ?></div>
+          <div class="row g-3 ms-1">
+            <div class="col-auto"><label class="form-label small mb-1" for="rb-hours-start">From</label>
+              <input type="time" class="form-control rb-field rb-time" id="rb-hours-start"></div>
+            <div class="col-auto"><label class="form-label small mb-1" for="rb-hours-end">Until</label>
+              <input type="time" class="form-control rb-field rb-time" id="rb-hours-end"></div>
+          </div></div>
+      </div>
+    </div>
+
+    <div class="tab-pane fade" id="rb-tab-buttons" role="tabpanel">
+      <div class="d-flex flex-wrap gap-2 mb-2">
+        <p class="text-body-secondary mb-0 me-auto">Each button does one thing. Choose who can see which buttons in the profile section on the People &amp; links tab.</p>
+        <button type="button" id="rb-add-button" class="buttons btn-outline-success">Add a button</button>
+      </div>
+      <div class="row g-4">
+      <div class="col-lg-7">
+      <ul id="rb-button-list" class="list-group mb-3"></ul>
+      <div id="rb-editor" class="card" hidden><div class="card-body">
+        <h5 class="card-title" id="rb-editor-title">Button</h5>
+        <div class="row g-3" id="rb-editor-fields"></div>
+        <div class="d-flex flex-wrap gap-2 mt-3">
+          <button type="button" id="rb-editor-done" class="buttons btn-primary">Done</button>
+          <button type="button" id="rb-editor-cancel" class="buttons btn-outline-secondary">Cancel</button>
+        </div>
+      </div></div>
+      </div>
+      <div class="col-lg-5">
+        <div class="rb-preview-side">
+          <div class="d-flex align-items-center gap-2 mb-2">
+            <label class="form-label mb-0 text-nowrap" for="rb-preview-profile">Phone preview for</label>
+            <select class="form-select form-select-sm" id="rb-preview-profile"></select>
+            <?php rbInfo('rb-preview', "How the button page looks on the phone of someone with this profile, using your saved and unsaved changes. Tap a button here to edit it; nothing is pressed."); ?>
+          </div>
+          <div class="rb-phone"><div class="rb-phone-screen" id="rb-preview"></div></div>
+        </div>
+      </div>
+      </div>
+    </div>
+
+    <div class="tab-pane fade" id="rb-tab-people" role="tabpanel">
+      <h5>People</h5>
+      <div class="alert alert-warning">Anyone who has a person's link can press their buttons, with no password. Share links like house keys. You can replace or remove a link at any time.</div>
+      <div class="d-flex flex-wrap gap-2 align-items-end mb-3">
+        <div><label class="form-label" for="rb-new-name">Name</label>
+          <input type="text" class="form-control" id="rb-new-name" maxlength="40" placeholder="e.g. Pat next door"></div>
+        <div><label class="form-label" for="rb-new-profile">Profile</label>
+          <select class="form-select" id="rb-new-profile"></select></div>
+        <button type="button" id="rb-add-link" class="buttons btn-outline-success">Add person</button>
+      </div>
+      <div class="table-responsive mb-4"><table class="table align-middle rb-people">
+        <thead><tr><th>Name</th><th>Profile</th><th title="No alerts for this person's presses">Quiet</th><th>Link</th><th></th></tr></thead>
+        <tbody id="rb-links"></tbody>
+      </table></div>
+
+      <hr class="my-4">
+      <h5>Profiles</h5>
+      <p class="text-body-secondary">Profiles define which group of buttons and other settings apply to a group of users. The profiles below get
+        assigned to users above. This allows the owner to see buttons others may not be entitled to see or use.</p>
+      <div id="rb-profiles" class="row g-3 mb-2"></div>
+      <button type="button" id="rb-add-profile" class="buttons btn-outline-success">Add a profile</button>
+    </div>
+
+    <div class="tab-pane fade" id="rb-tab-remote" role="tabpanel">
+      <div class="alert alert-warning" role="group" aria-labelledby="rb-risk-title">
+        <h5 class="alert-heading" id="rb-risk-title">Warning: Exposes This FPP to the Internet</h5>
+        <p>Enabling these settings creates a path from the internet to this Falcon Player, allowing any device on the internet to reach it.</p>
+        <p>Access is protected by long, randomized URLs that are hard to guess—but anyone who obtains a link can use it, so remind
+          your users to keep theirs private. While Remote Buttons runs on its own TCP port and never exposes the FPP web interface, remote
+          access always carries inherent security risks. By enabling this feature, you accept those risks.</p>
+        <div class="form-check">
+          <input class="form-check-input rb-risk" type="radio" name="rb-risk" id="rb-risk-home" value="home">
+          <label class="form-check-label fw-semibold" for="rb-risk-home">Keep the button page on my home network only</label>
+        </div>
+        <div class="form-check">
+          <input class="form-check-input rb-risk" type="radio" name="rb-risk" id="rb-risk-internet" value="internet">
+          <label class="form-check-label fw-semibold" for="rb-risk-internet">I understand the risks. Allow access from the internet.</label>
+        </div>
+      </div>
+
+      <div id="rb-internet-options" hidden>
+        <div id="rb-mode-prompt" class="alert alert-info" hidden><b>Next: choose how people reach their buttons.</b>
+          Click <b>Tailscale Funnel</b> below to start setting it up. The other options are coming soon.</div>
+        <p>Choose how people reach their buttons from the internet:</p>
+        <div class="row g-2 mb-3" role="radiogroup" aria-label="Way in from the internet">
+        <div class="col-md-6 col-lg-4 position-relative">
+          <input type="radio" class="btn-check rb-mode" name="rb-mode" id="rb-mode-tailscale" value="tailscale" autocomplete="off">
+          <label class="btn btn-outline-primary w-100 h-100 text-start p-3 rb-mode-card" for="rb-mode-tailscale">
+            <span class="d-block fw-semibold mb-1">Tailscale Funnel <span class="badge text-bg-success ms-1">Recommended</span></span>
+            <span class="d-block small">Links work from anywhere. Needs a free Tailscale account; no domain to buy.</span>
+            <span class="d-block small mt-2 opacity-75 rb-mode-note">No router changes</span>
+          </label>
+          <button type="button" class="btn btn-sm rb-topo-btn" data-bs-toggle="modal" data-bs-target="#rb-topology">How it connects</button>
+        </div>
+        <div class="col-md-6 col-lg-4">
+          <input type="radio" class="btn-check rb-mode" name="rb-mode" id="rb-mode-cloudflare" value="cloudflare" autocomplete="off" disabled>
+          <label class="btn btn-outline-primary w-100 h-100 text-start p-3 rb-mode-card" for="rb-mode-cloudflare">
+            <span class="d-block fw-semibold mb-1">Cloudflare Tunnel <span class="badge text-bg-secondary ms-1">Coming soon</span></span>
+            <span class="d-block small">Links on your own domain, e.g. lights.example.com. Needs a free Cloudflare account and a domain.</span>
+            <span class="d-block small mt-2 opacity-75">No router changes</span>
+          </label>
+        </div>
+        <div class="col-md-6 col-lg-4">
+          <input type="radio" class="btn-check rb-mode" name="rb-mode" id="rb-mode-portforward" value="portforward" autocomplete="off" disabled>
+          <label class="btn btn-outline-primary w-100 h-100 text-start p-3 rb-mode-card" for="rb-mode-portforward">
+            <span class="d-block fw-semibold mb-1">Port forwarding <span class="badge text-bg-secondary ms-1">Coming soon</span></span>
+            <span class="d-block small">Open one port on your router; a DuckDNS name or your own domain points at your home.</span>
+            <span class="d-block small mt-2 opacity-75">Router change needed</span>
+          </label>
+        </div>
+        </div>
+      </div>
+      <div id="rb-remote-warn" class="alert alert-warning" hidden><b>Remote Buttons is off</b> (Status tab), so nothing is reachable, from home or from the internet.
+        Your choices here are kept and take effect when you turn it back on.</div>
+
+      <div class="rb-access" data-mode="home" hidden>
+        <div class="card"><div class="card-body">
+          <h5 class="card-title">Home network only</h5>
+          <p class="mb-0">People can use their links while they're on your home network, for example at your house. Nothing is published
+            on the internet. <span id="rb-home-note"></span></p>
+        </div></div>
+      </div>
+
+      <div class="rb-access" data-mode="tailscale" hidden>
+        <div id="rb-ts" class="card mb-3"><div class="card-body">
+          <h5 class="card-title">Tailscale Funnel <span id="rb-ts-badge" class="badge text-bg-secondary">…</span></h5>
+          <ol id="rb-ts-steps" class="list-group list-group-numbered mb-0"></ol>
+        </div></div>
+        <details class="border rounded p-3">
+          <summary class="fw-semibold">What does this change on my player?</summary>
+          <ul class="mt-2 mb-0">
+            <li>If Tailscale isn't installed, <b>Install Tailscale</b> adds Tailscale's package source (pkgs.tailscale.com), limited to the
+              <code>tailscale</code> package only, and installs it. Uninstalling this plugin removes it again, but only if the plugin installed it.</li>
+            <li><b>Sign in</b> joins this player to your Tailscale account (your "tailnet"). You approve it from a link or QR code.</li>
+            <li><b>Make public</b> adds one Funnel entry that forwards https://<i>your-player</i>.ts.net to the button page and nothing else.
+              Anything else you set up in Tailscale is left alone.</li>
+            <li>Choosing <b>Home network only</b> later turns that Funnel entry off. Tailscale stays installed and signed in.</li>
+            <li>Public addresses are found by internet scanners within minutes. They see "Not found": each person's link is a long random code,
+              and addresses that keep guessing are blocked for a while.</li>
+          </ul>
+        </details>
+      </div>
+    
+      <div class="card mt-3"><div class="card-body">
+        <h5 class="card-title">Port <?php rbInfo('rb-port', "The button page runs as its own small web server on this port, separate from FPP's own pages (port 80). Home-network links use it directly, for example http://fpp.local:8098/…, and Tailscale Funnel forwards only to it, so FPP's pages stay private. Keep 8098 unless another program on the player already uses it. Changing it changes every home-network link."); ?></h5>
+        <div class="d-flex flex-wrap align-items-end gap-2">
+          <div><label class="form-label" for="rb-port">Button page port</label>
+            <input type="number" class="form-control rb-narrow" id="rb-port" min="1025" max="65535"></div>
+          <button type="button" id="rb-apply" class="buttons btn-outline-primary">Change port</button>
+        </div>
+      </div></div>
+    </div>
+
+    <div class="tab-pane fade" id="rb-tab-activity" role="tabpanel">
+      <div class="d-flex flex-wrap gap-2 mb-2 align-items-center">
+        <p class="text-body-secondary mb-0 me-auto" id="rb-activity-note"></p>
+        <button type="button" id="rb-activity-refresh" class="buttons btn-outline-secondary">Refresh</button>
+        <button type="button" id="rb-activity-clear" class="buttons btn-outline-danger">Delete all</button>
+      </div>
+      <div class="table-responsive"><table class="table table-sm">
+        <thead><tr><th>When</th><th>Who</th><th>Button</th><th>Result</th><th>From</th></tr></thead>
+        <tbody id="rb-activity"></tbody>
+      </table></div>
+    </div>
+
+    <div class="tab-pane fade" id="rb-tab-alerts" role="tabpanel">
+      <p>Get a phone alert when someone presses a button. Alerts go through <b>Pushover</b> (api.pushover.net) and are off until you enter your keys. Choose which presses alert on each button, or for a whole profile.</p>
+      <details id="rb-po-help" class="border rounded p-3 mb-3">
+        <summary class="fw-semibold">What is Pushover, and how do I get keys?</summary>
+        <p class="mt-2"><b>Pushover</b> is a simple notification service: an app on your phone (iPhone, iPad or Android) that receives alerts sent by other programs, like this plugin.</p>
+        <p><b>Cost:</b> free for 30 days. After that, a one-time purchase for each kind of device you use (currently US$4.99 for iPhone/iPad, and the same for Android). There is no subscription, and one purchase covers all your devices of that kind. Pushover doesn't charge you automatically when the trial ends; alerts just stop until you buy.</p>
+        <ol class="mb-2">
+          <li>Make a free account at <a href="https://pushover.net/signup" target="_blank" rel="noopener noreferrer">pushover.net</a>, then install the Pushover app on your phone and log in, so your phone is registered.</li>
+          <li>On the <a href="https://pushover.net/" target="_blank" rel="noopener noreferrer">pushover.net</a> home page, logged in, copy <b>Your User Key</b> into <i>Pushover user key</i> below.</li>
+          <li>On the same page, choose <b>Create an Application/API Token</b>, name it e.g. "Light show buttons", and create it. Copy its <b>API Token/Key</b> into <i>Pushover app token</i> below.</li>
+          <li>Click <b>Save keys</b>, then <b>Send a test alert</b>. Your phone should buzz within a few seconds.</li>
+        </ol>
+        <p class="small text-body-secondary mb-0">Each alert sends Pushover the person's name, the button and the result. Nothing is sent until you save keys here.</p>
+      </details>
+      <div id="rb-pushover-status" class="alert d-flex flex-wrap align-items-center gap-2" role="status">
+        <span id="rb-pushover-text" class="me-auto"></span>
+        <button type="button" id="rb-po-test" class="buttons btn-outline-secondary">Send a test alert</button>
+        <button type="button" id="rb-po-clear" class="buttons btn-outline-danger">Remove keys</button>
+      </div>
+      <h6 id="rb-po-heading">Enter your Pushover keys</h6>
+      <div class="row g-2">
+        <div class="col-md-6"><label class="form-label" for="rb-po-user">Pushover user key</label>
+          <input type="password" class="form-control" id="rb-po-user" autocomplete="off"></div>
+        <div class="col-md-6"><label class="form-label" for="rb-po-token">Pushover app token</label>
+          <input type="password" class="form-control" id="rb-po-token" autocomplete="off"></div>
+      </div>
+      <div class="form-text">Keys are kept on this player only, readable by FPP alone, and are never shown again.</div>
+      <div class="d-flex flex-wrap gap-2 mt-3">
+        <button type="button" id="rb-po-save" class="buttons btn-primary">Save keys</button>
+      </div>
+    </div>
+
+<?php if (isset($uiLevel) && intval($uiLevel) >= 1) { ?>
+    <div class="tab-pane fade" id="rb-tab-advanced" role="tabpanel">
+      <p>These limits protect your show player from spurious internet traffic or DDoS attacks when the button page is public. If the plugin
+        detects abnormal traffic volume, it will automatically sever the internet tunnel to keep the show running smoothly. The defaults are
+        tuned for a Raspberry Pi—adjust them only if you have a specific reason.</p>
+      <h5>Safety switch</h5>
+      <p class="text-body-secondary">If the button page is flooded from the internet, it is taken off the internet (Tailscale Funnel turned off)
+        and you get a Pushover alert, if alerts are on. People on your home network can still use their links.</p>
+      <div class="row g-3 mb-4">
+        <div class="col-md-6"><label class="form-label" for="rb-prot-max_requests_per_minute"><i class='fas fa-fw fa-graduation-cap fa-nbsp ui-level-1' title='Advanced Level Setting'></i>Internet requests a minute <?php rbInfo('rb-prot-max_requests_per_minute', "How many requests a minute may arrive from the internet before the safety switch starts counting. Normal use is a handful a minute; a flood is hundreds or thousands. Default 300."); ?></label>
+          <input type="number" class="form-control rb-narrow rb-prot" id="rb-prot-max_requests_per_minute" data-key="max_requests_per_minute" min="30" max="100000"></div>
+        <div class="col-md-6"><label class="form-label" for="rb-prot-requests_seconds"><i class='fas fa-fw fa-graduation-cap fa-nbsp ui-level-1' title='Advanced Level Setting'></i>…held for (seconds) <?php rbInfo('rb-prot-requests_seconds', "How long the request rate must stay above the limit before the switch trips, so a short burst from a scanner doesn't take the buttons offline. Default 60 seconds."); ?></label>
+          <input type="number" class="form-control rb-narrow rb-prot" id="rb-prot-requests_seconds" data-key="requests_seconds" min="10" max="3600"></div>
+        <div class="col-md-6"><label class="form-label" for="rb-prot-max_cpu_percent"><i class='fas fa-fw fa-graduation-cap fa-nbsp ui-level-1' title='Advanced Level Setting'></i>CPU limit (% of the player) <?php rbInfo('rb-prot-max_cpu_percent', "The share of the player's processor that Tailscale and the button page together may use while internet traffic is arriving. Above it, the safety switch starts counting, so the show keeps the power it needs. Default 50%."); ?></label>
+          <input type="number" class="form-control rb-narrow rb-prot" id="rb-prot-max_cpu_percent" data-key="max_cpu_percent" min="5" max="100"></div>
+        <div class="col-md-6"><label class="form-label" for="rb-prot-cpu_seconds"><i class='fas fa-fw fa-graduation-cap fa-nbsp ui-level-1' title='Advanced Level Setting'></i>…held for (seconds) <?php rbInfo('rb-prot-cpu_seconds', "How long the processor use must stay above the limit before the switch trips. Default 90 seconds."); ?></label>
+          <input type="number" class="form-control rb-narrow rb-prot" id="rb-prot-cpu_seconds" data-key="cpu_seconds" min="10" max="3600"></div>
+        <div class="col-md-6"><label class="form-label" for="rb-prot-retry_minutes"><i class='fas fa-fw fa-graduation-cap fa-nbsp ui-level-1' title='Advanced Level Setting'></i>Come back online after (minutes) <?php rbInfo('rb-prot-retry_minutes', "After tripping, the button page goes back on the internet by itself after this many minutes. 0 means it stays off until you click Make public. A second trip within 12 hours always stays off. Default 30."); ?></label>
+          <input type="number" class="form-control rb-narrow rb-prot" id="rb-prot-retry_minutes" data-key="retry_minutes" min="0" max="1440"></div>
+        <div class="col-md-6"><label class="form-label" for="rb-prot-miss_limit"><i class='fas fa-fw fa-graduation-cap fa-nbsp ui-level-1' title='Advanced Level Setting'></i>Unknown links before blocking an address <?php rbInfo('rb-prot-miss_limit', "An internet address that asks for this many unknown links within 10 minutes is treated as someone guessing links, and gets nothing for a while. Default 20."); ?></label>
+          <input type="number" class="form-control rb-narrow rb-prot" id="rb-prot-miss_limit" data-key="miss_limit" min="3" max="10000"></div>
+        <div class="col-md-6"><label class="form-label" for="rb-prot-block_minutes"><i class='fas fa-fw fa-graduation-cap fa-nbsp ui-level-1' title='Advanced Level Setting'></i>Block an address for (minutes) <?php rbInfo('rb-prot-block_minutes', "How long a guessing address is blocked. Default 15 minutes."); ?></label>
+          <input type="number" class="form-control rb-narrow rb-prot" id="rb-prot-block_minutes" data-key="block_minutes" min="1" max="1440"></div>
+      </div>
+      <button type="button" id="rb-prot-reset" class="buttons btn-outline-secondary">Reset to defaults</button>
+      <span class="small text-body-secondary ms-2">Click <b>Save changes</b> to apply.</span>
+    </div>
+<?php } ?>
+  </div>
+
+  <div class="modal fade" id="rb-topology" tabindex="-1" aria-labelledby="rb-topology-title" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable"><div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="rb-topology-title">How Tailscale Funnel connects your buttons to the internet</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <svg class="rb-topo" viewBox="0 0 760 360" role="img" aria-labelledby="rb-topo-desc" xmlns="http://www.w3.org/2000/svg">
+          <desc id="rb-topo-desc">This FPP connects out to Tailscale and keeps the connection open. A neighbor's phone opens their link at
+            Tailscale, which sends the request back down that connection to the button page only. Nothing comes in through the router.</desc>
+          <defs>
+            <marker id="rb-ar-out" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="f-out" d="M0,0 L10,5 L0,10 z"/></marker>
+            <marker id="rb-ar-in" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="f-visit" d="M0,0 L10,5 L0,10 z"/></marker>
+          </defs>
+
+          <text class="t-zone" x="16" y="22">THE INTERNET</text>
+          <rect class="home" x="470" y="8" width="282" height="344" rx="14"/>
+          <text class="t-zone t-home" x="490" y="30">YOUR HOME</text>
+
+          <!-- the router: closed -->
+          <rect class="router" x="460" y="44" width="18" height="300" rx="3"/>
+          <text class="t-small t-bold" x="452" y="236" text-anchor="end">YOUR ROUTER</text>
+          <text class="t-small" x="452" y="249" text-anchor="end">no ports opened</text>
+
+          <!-- Tailscale -->
+          <path class="cloud" d="M232,118 C200,118 196,80 226,76 C228,48 272,40 288,60 C300,34 356,36 362,64 C396,58 408,94 388,108 C398,132 356,142 342,126 C326,144 262,142 254,124 C246,128 236,126 232,118 z"/>
+          <text class="t-cloud" x="300" y="94" text-anchor="middle">Tailscale</text>
+          <text class="t-cloud" x="300" y="111" text-anchor="middle">Funnel</text>
+          <text class="t-small" x="300" y="160" text-anchor="middle">https://your-player.your-tailnet.ts.net</text>
+          <text class="t-small t-muted" x="300" y="173" text-anchor="middle">gives visitors a secure HTTPS address</text>
+
+          <!-- the neighbor's phone -->
+          <rect class="phone" x="40" y="62" width="40" height="70" rx="7"/><rect class="phone-screen" x="46" y="72" width="28" height="48" rx="2"/>
+          <text class="t-label" x="60" y="150" text-anchor="middle">Neighbor</text>
+          <text class="t-small t-muted" x="60" y="164" text-anchor="middle">anywhere, on Wi-Fi</text>
+          <text class="t-small t-muted" x="60" y="176" text-anchor="middle">or mobile data</text>
+
+          <!-- the player -->
+          <rect class="box" x="560" y="96" width="176" height="150" rx="10"/>
+          <text class="t-label" x="648" y="120" text-anchor="middle">This FPP</text>
+          <rect class="part-on" x="574" y="132" width="148" height="44" rx="6"/>
+          <text class="t-small t-bold t-out" x="648" y="150" text-anchor="middle">Button page</text>
+          <text class="t-small t-out" x="648" y="165" text-anchor="middle">published, port 8098</text>
+          <rect class="part-off" x="574" y="186" width="148" height="48" rx="6"/>
+          <text class="t-small t-bold t-muted" x="648" y="204" text-anchor="middle">FPP's own pages, SSH,</text>
+          <text class="t-small t-muted" x="648" y="217" text-anchor="middle">the rest of your network:</text>
+          <text class="t-small t-muted" x="648" y="229" text-anchor="middle">never published</text>
+
+          <!-- 1. FPP connects out and keeps the line open -->
+          <path class="l-out" d="M560,120 C500,100 460,86 410,84" marker-end="url(#rb-ar-out)"/>
+          <text class="t-step t-out" x="618" y="62" text-anchor="middle">① This FPP connects OUT</text>
+          <text class="t-small t-out" x="618" y="76" text-anchor="middle">encrypted, and keeps the line open</text>
+
+          <!-- 2. the phone opens the link -->
+          <path class="l-visit" d="M86,96 L212,96" marker-end="url(#rb-ar-in)"/>
+          <text class="t-step t-visit" x="148" y="86" text-anchor="middle">② opens their link</text>
+
+          <!-- 3. the request comes back down the same line -->
+          <path class="l-back" d="M372,134 C430,170 490,168 570,158" marker-end="url(#rb-ar-out)"/>
+          <text class="t-step t-out" x="330" y="200" text-anchor="middle">③ Tailscale sends it back down</text>
+          <text class="t-small t-out" x="330" y="214" text-anchor="middle">that same line, to the button page only</text>
+
+          <!-- nothing comes in directly -->
+          <path class="l-blocked" d="M86,300 L446,300"/>
+          <text class="t-blocked" x="452" y="306" text-anchor="end">✕</text>
+          <text class="t-small t-bold t-bad" x="250" y="290" text-anchor="middle">Connections from the internet straight to your home</text>
+          <text class="t-small t-bad" x="250" y="320" text-anchor="middle">stay blocked by your router, as they are today</text>
+        </svg>
+        <ul class="mt-3 mb-0">
+          <li><b>Your FPP starts the connection</b>, from inside your home, and keeps it open. Nothing is opened on your router, so it also works
+            with Starlink, cellular and other internet services that block incoming connections.</li>
+          <li><b>Visitors reach Tailscale, not your home.</b> Tailscale passes their request down the connection your FPP opened. Visitors
+            don't join your tailnet, and Tailscale only sees requests for the button page.</li>
+          <li><b>Only the button page is published.</b> FPP's own pages, SSH and everything else on your network stay private.</li>
+          <li><b>Each person needs their own link.</b> The address on its own always shows "Not found"; a link adds that person's private code.</li>
+          <li><b>The safety switch</b> takes the button page off the internet if traffic gets heavy, so the show keeps running.</li>
+        </ul>
+      </div>
+    </div></div>
+  </div>
+</div>

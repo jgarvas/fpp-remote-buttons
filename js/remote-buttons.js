@@ -1,0 +1,928 @@
+/* Remote Buttons: the owner's settings page. FPP loads every file in js/ for this plugin's pages,
+ * so this file does nothing unless the page's #rb element is present.
+ * The server checks everything again when saving; this page only helps the owner get it right. */
+(function () {
+  'use strict';
+  var API = '/api/plugin/fpp-remote-buttons/';
+  var state = null;      // the last reply from GET state
+  var draft = null;      // the settings being edited
+  var editing = null;    // {index, button} while the button editor is open
+  var lists = {playlists: [], music: [], commands: [], aaSlots: null};
+
+  var TYPES = {
+    announce: {name: 'Announcement', risk: 'safe', help: 'Plays an audio file over the show and turns the show down meanwhile.'},
+    aa: {name: 'Announcement Assistant slot', risk: 'safe', help: 'Plays one of your Announcement Assistant slots.'},
+    pause: {name: 'Pause the show', risk: 'safe', help: 'Lights and music go dark for some minutes, then the show continues where it left off.'},
+    resume: {name: 'Resume the show', risk: 'safe', help: 'Ends a pause early. Only shown while the show is paused.'},
+    playlist: {name: 'Play a playlist', risk: 'caution', help: 'Interrupts the show with a playlist; the show continues when it ends.'},
+    stop: {name: 'Stop the show', risk: 'caution', help: 'Ends the show for tonight.'},
+    command: {name: 'FPP command', risk: 'caution', help: 'Runs one FPP command. FPP does not report whether it worked.'}
+  };
+  // Same list as ALLOWED_COMMANDS in remote_buttons/actions.py: the only FPP commands a button may run.
+  var ALLOWED_COMMANDS = [
+    'Start Playlist', 'Start Playlist At Item', 'Start Playlist At Random Item', 'Insert Playlist After Current',
+    'Insert Playlist Immediate', 'Insert Random Item From Playlist', 'Next Playlist Item', 'Prev Playlist Item',
+    'Restart Playlist Item', 'Pause Playlist', 'Resume Playlist', 'Toggle Playlist',
+    'Set Playlist Repeat', 'Stop Gracefully', 'Stop Now', 'Start Next Scheduled Item',
+    'Extend Schedule', 'Effect Start', 'Effect Stop', 'Effects Stop',
+    'FSEQ Effect Start', 'FSEQ Effect Stop', 'All Lights Off', 'Overlay Model Clear',
+    'Overlay Model Effect', 'Overlay Model Fill', 'Overlay Model State', 'Outputs Off',
+    'Outputs On', 'Play Media', 'Stop Media', 'Stop All Media',
+    'Stop Media Slot', 'Set Slot Volume', 'Volume Set', 'Volume Adjust',
+    'Volume Increase', 'Volume Decrease', 'Announcement Assistant - Play', 'Announcement Assistant - Stop'
+  ];
+
+  function esc(v) {
+    return String(v === undefined || v === null ? '' : v).replace(/[&<>"']/g, function (c) {
+      return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c];
+    });
+  }
+  function toast(msg, bad) {
+    if ($.jGrowl) { $.jGrowl(msg, {themeState: bad ? 'danger' : 'success'}); } else if (bad) { alert(msg); }
+  }
+  function call(method, endpoint, body) {
+    return $.ajax({url: API + endpoint, method: method, contentType: 'application/json', dataType: 'json',
+                   data: body === undefined ? undefined : JSON.stringify(body)})
+      .then(function (r) {
+        if (r && r.ok === false) { return $.Deferred().reject(r.error || 'Something went wrong.'); }
+        return r;
+      }, function () { return $.Deferred().reject('No answer from FPP. Is it running?'); });
+  }
+  function fail(msg) { toast(msg, true); }
+  function slug(text, taken) {
+    var base = String(text).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'item';
+    var id = base, n = 2;
+    while (taken.indexOf(id) >= 0) { id = base + '-' + n++; }
+    return id;
+  }
+  var unsaved = false;
+  function dirty(on) {
+    unsaved = on;
+    $('#rb-save').prop('disabled', !on);
+    $('#rb-dirty').prop('hidden', !on);
+    if (state) { renderChecklist(); }
+  }
+  // An (i) next to a setting, the same as rbInfo() in content.php.
+  function info(text) {
+    return ' <button type="button" class="btn btn-link p-0 align-baseline rb-info" title="' + esc(text) + '" data-tip="' + esc(text) +
+      '" aria-label="About this setting">ⓘ</button>';
+  }
+
+  // Loading
+
+  function load(reply) {
+    state = reply;
+    draft = JSON.parse(JSON.stringify(reply.settings));
+    draft.links = reply.links.map(function (l) { var c = $.extend({}, l); delete c.token; return c; });
+    $('#rb-error').prop('hidden', true);
+    renderAll();
+    dirty(false);
+  }
+  function refresh() {
+    return call('GET', 'state').then(load, function (msg) {
+      $('#rb-error').text(msg).prop('hidden', false);
+    });
+  }
+  function loadLists() {
+    $.getJSON('/api/playlists').done(function (r) { lists.playlists = r || []; });
+    $.getJSON('/api/files/music').done(function (r) {
+      lists.music = ((r && r.files) || []).map(function (f) { return f.name; });
+      if (draft) { renderButtons(); renderChecklist(); }
+    });
+    $.getJSON('/api/commands').done(function (r) {
+      lists.commands = (r || []).map(function (c) { return c.name; }).filter(function (n) { return ALLOWED_COMMANDS.indexOf(n) >= 0; });
+    });
+    $.getJSON('/api/plugin/fpp-AnnouncementAssistant/slots').done(function (r) { lists.aaSlots = r; });
+  }
+
+  function renderAll() {
+    renderPage();
+    renderButtons();
+    renderProfiles();
+    renderLinks();
+    renderAlerts();
+    renderRemote();
+    renderAdvanced();
+  }
+
+  // Button page tab
+
+  function renderPage() {
+    var badge = $('#rb-status');
+    if (state.running) {
+      badge.text('Running').attr('class', 'badge text-bg-success');
+    } else if (state.enabled) {
+      badge.text('Starting… or failed: see the plugin log').attr('class', 'badge text-bg-warning');
+    } else {
+      badge.text('Stopped').attr('class', 'badge text-bg-secondary');
+    }
+    $('#rb-onoff').text(state.enabled ? 'on' : 'off');
+    $('#rb-enabled').prop('checked', state.enabled);
+    renderChecklist();
+    $('#rb-port').val(state.port);
+    $('#rb-title').val(draft.title || '');
+    $('#rb-notice').val(draft.notice || '');
+    $('#rb-days').val(draft.log_days || 30);
+    var hours = draft.hours;
+    $('#rb-hours-on').prop('checked', !!hours);
+    $('#rb-hours-start').val(hours ? hours.start : '17:00').prop('disabled', !hours);
+    $('#rb-hours-end').val(hours ? hours.end : '23:00').prop('disabled', !hours);
+  }
+  // Status tab: what's set up and what still needs doing, each with a link to the right tab.
+  function renderChecklist() {
+    var items = [];
+    var add = function (kind, text, tab, tabName) {
+      items.push({kind: kind, text: text, tab: tab, tabName: tabName});
+    };
+    if (unsaved) { add('todo', 'You have unsaved changes. Click <b>Save changes</b> at the top.'); }
+    if (!state.enabled) {
+      add('todo', 'Remote Buttons is off. Turn it on with the switch above.');
+    } else if (!state.running) {
+      add('warn', 'Remote Buttons is starting, or failed to start. If this stays, see the plugin log (Help &gt; Logs).');
+    } else {
+      add('done', 'The button page is running.');
+    }
+    var n = draft.buttons.length;
+    if (n) { add('done', n + ' button' + (n === 1 ? '' : 's') + '.', 'buttons', 'Buttons'); }
+    else { add('todo', 'Add at least one button.', 'buttons', 'Buttons'); }
+    var noFile = draft.buttons.filter(missingFile);
+    if (noFile.length) {
+      add('todo', noFile.length + (noFile.length === 1 ? ' announcement needs an audio file' : ' announcements need an audio file') +
+          ' (' + noFile.map(function (b) { return '"' + esc(b.label) + '"'; }).join(', ') + '). People don\'t see ' +
+          (noFile.length === 1 ? 'it' : 'them') + ' until you upload one in FPP\'s File Manager and choose it in the button.', 'buttons', 'Buttons');
+    }
+    var people = draft.links.length;
+    if (!people) {
+      add('todo', 'Create at least one person, so they get a link to their buttons.', 'people', 'People &amp; links');
+    } else {
+      add('done', people + (people === 1 ? ' person has' : ' people have') + ' a link.', 'people', 'People &amp; links');
+      var empty = draft.profiles.filter(function (p) {
+        return !(p.buttons || []).length && draft.links.some(function (l) { return l.profile === p.id; });
+      });
+      empty.forEach(function (p) {
+        add('warn', 'The profile "' + esc(p.name) + '" has no buttons, so its people see an empty page.', 'people', 'People &amp; links');
+      });
+    }
+    var r = remote;
+    if (r) {
+      var safe = r.safety || {}, f = r.funnel || {};
+      if (accessMode(r) === 'home' && !wantsInternet) {
+        add('info', 'Links work on your home network only. To let people use them from anywhere, set up remote access.', 'remote', 'Remote access');
+      } else if (safe.tripped && r.want.funnel) {
+        add('warn', 'Taken off the internet by the safety switch. ' + esc(safe.reason || ''), 'remote', 'Remote access');
+      } else if (f.on && state.enabled) {
+        add('done', 'Links work from anywhere, through Tailscale Funnel.', 'remote', 'Remote access');
+      } else if (!state.enabled) {
+        add('info', 'Remote access is set up, but nothing is reachable while Remote Buttons is off.', 'remote', 'Remote access');
+      } else {
+        add('todo', 'Finish setting up Tailscale Funnel, so links work from anywhere.', 'remote', 'Remote access');
+      }
+    }
+    if (state.pushover) { add('done', 'Phone alerts are on.', 'alerts', 'Alerts'); }
+    else { add('info', 'Phone alerts are off (optional).', 'alerts', 'Alerts'); }
+    var icon = {done: '<span class="text-success fw-bold">✓</span>', todo: '<span class="text-warning fw-bold">→</span>',
+                warn: '<span class="text-danger fw-bold">!</span>', info: '<span class="text-body-secondary">○</span>'};
+    $('#rb-checklist').html(items.map(function (it) {
+      return '<li class="list-group-item rb-check"><span class="rb-check-icon">' + icon[it.kind] + '</span>' +
+        '<span class="rb-check-text">' + it.text + '</span>' +
+        (it.tab ? '<button type="button" class="btn btn-sm btn-outline-secondary text-nowrap rb-goto" data-tab="' + it.tab + '">' + it.tabName + '</button>' : '') +
+        '</li>';
+    }).join(''));
+  }
+
+  function readPage() {
+    draft.title = $('#rb-title').val().trim() || 'Remote Buttons';
+    var notice = $('#rb-notice').val().trim();
+    if (notice) { draft.notice = notice; } else { delete draft.notice; }
+    renderPreview();
+    draft.log_days = parseInt($('#rb-days').val(), 10) || 30;
+    var on = $('#rb-hours-on').prop('checked');
+    $('#rb-hours-start, #rb-hours-end').prop('disabled', !on);
+    if (on) { draft.hours = {start: $('#rb-hours-start').val(), end: $('#rb-hours-end').val()}; } else { delete draft.hours; }
+    dirty(true);
+  }
+
+  // Buttons tab
+
+  function describe(b) {
+    var a = b.action || {};
+    switch (a.type) {
+      case 'announce': return 'Plays ' + a.file;
+      case 'aa': return 'Announcement Assistant slot ' + a.slot;
+      case 'pause': return 'Pauses for ' + a.minutes + ' minutes';
+      case 'resume': return 'Ends a pause';
+      case 'playlist': return 'Plays ' + a.playlist;
+      case 'stop': return a.mode === 'graceful' ? 'Stops after the current song' : 'Stops now' + (a.playlist ? ', then plays ' + a.playlist : '');
+      case 'command': return 'Runs ' + a.command;
+    }
+    return '';
+  }
+  // An announcement whose audio file isn't in FPP's music folder (e.g. a sample button on a new install).
+  // The button page hides it until there is one. Unknown until FPP's file list has loaded.
+  function missingFile(b) {
+    var a = b.action || {};
+    if (a.type !== 'announce' || !lists.music) { return false; }
+    return !a.file || lists.music.indexOf(String(a.file).replace(/^.*\/media\/music\//, '')) < 0;
+  }
+  // Phone preview: the button page as someone with the chosen profile sees it. Same colors, order and
+  // rules as remote_buttons/web.py and templates/index.html (keep them in step).
+  var DEFAULT_COLORS = {aa: '#245c9c', announce: '#245c9c', pause: '#7a5200', resume: '#1f6b43',
+                        playlist: '#e8edf2', stop: '#a32626', command: '#4b5563'};
+  function textColor(bg) {
+    var lum = [1, 3, 5].map(function (i) {
+      var c = parseInt(bg.substr(i, 2), 16) / 255;
+      return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * lum[0] + 0.7152 * lum[1] + 0.0722 * lum[2] > 0.35 ? '#10151c' : '#ffffff';
+  }
+  function renderPreview() {
+    if (!draft) { return; }
+    var select = $('#rb-preview-profile'), chosen = select.val();
+    select.html(draft.profiles.map(function (p) {
+      return '<option value="' + esc(p.id) + '">' + esc(p.name || p.id) + '</option>';
+    }).join(''));
+    if (chosen && draft.profiles.some(function (p) { return p.id === chosen; })) { select.val(chosen); }
+    var profile = draft.profiles.filter(function (p) { return p.id === select.val(); })[0];
+    var html = '<div class="rb-pv-title">' + esc(draft.title || 'Remote Buttons') + '</div>' +
+      '<div class="rb-pv-state">Now playing: your show</div>';
+    var shown = 0;
+    ((profile && profile.buttons) || []).forEach(function (id) {
+      var i = -1;
+      draft.buttons.forEach(function (b, j) { if (b.id === id) { i = j; } });
+      if (i < 0) { return; }
+      var b = draft.buttons[i], kind = (b.action || {}).type, bg = b.color || DEFAULT_COLORS[kind] || '#245c9c';
+      var lock = state.pins[profile.id] && (TYPES[kind] || {}).risk === 'caution';
+      var note = missingFile(b) ? 'Hidden until it has an audio file' : kind === 'resume' ? 'Only shown while the show is paused' : '';
+      html += '<button type="button" class="rb-pv-btn' + (kind === 'pause' ? ' rb-pv-pause' : '') + (note ? ' rb-pv-hidden' : '') +
+        '" data-i="' + i + '" data-bg="' + esc(bg) + '" data-fg="' + textColor(bg) + '" title="Edit this button">' +
+        esc(b.label) + (lock ? ' 🔒' : '') + (note ? '<span class="rb-pv-note">' + note + '</span>' : '') + '</button>';
+      shown++;
+    });
+    if (!shown) { html += '<div class="rb-pv-empty">No buttons for this profile yet. Choose them on the People &amp; links tab.</div>'; }
+    if (draft.notice) { html += '<div class="rb-pv-notice">' + esc(draft.notice) + '</div>'; }
+    $('#rb-preview').html(html).find('.rb-pv-btn').each(function () {
+      // Set from script: FPP's content policy blocks style attributes in markup.
+      this.style.backgroundColor = $(this).attr('data-bg');
+      this.style.color = $(this).attr('data-fg');
+    });
+  }
+  function renderButtons() {
+    renderPreview();
+    var list = $('#rb-button-list').empty();
+    if (!draft.buttons.length) { list.append('<li class="list-group-item text-body-secondary">No buttons yet.</li>'); }
+    draft.buttons.forEach(function (b, i) {
+      var t = TYPES[(b.action || {}).type] || {name: '?', risk: 'safe'};
+      var risk = t.risk === 'caution' ? ' <span class="badge text-bg-warning" title="Changes or ends the show">caution</span>' : '';
+      var swatch = b.color ? '<span class="rb-swatch me-2" data-color="' + esc(b.color) + '"></span>' : '';
+      if (missingFile(b)) {
+        risk += ' <span class="badge text-bg-danger" title="People don\'t see this button until its audio file is in FPP\'s music folder">needs an audio file</span>';
+      }
+      list.append(
+        '<li class="list-group-item d-flex flex-wrap align-items-center gap-2">' +
+        '<div class="me-auto">' + swatch + '<b>' + esc(b.label) + '</b>' + risk +
+        '<div class="small text-body-secondary">' + esc(t.name) + ': ' + esc(describe(b)) + '</div></div>' +
+        '<button type="button" class="btn btn-sm btn-outline-secondary rb-up" data-i="' + i + '" title="Move up"' + (i ? '' : ' disabled') + '>↑</button>' +
+        '<button type="button" class="btn btn-sm btn-outline-primary rb-edit" data-i="' + i + '">Edit</button>' +
+        '<button type="button" class="btn btn-sm btn-outline-danger rb-del" data-i="' + i + '">Delete</button></li>');
+    });
+    // Set from script: FPP's content policy blocks style attributes in markup.
+    list.find('.rb-swatch').each(function () { this.style.backgroundColor = $(this).attr('data-color'); });
+  }
+
+  function options(values, selected, labels) {
+    var html = '';
+    values.forEach(function (v, i) {
+      html += '<option value="' + esc(v) + '"' + (String(v) === String(selected) ? ' selected' : '') + '>' + esc(labels ? labels[i] : v) + '</option>';
+    });
+    return html;
+  }
+  function field(id, label, input, help, width, tip) {
+    return '<div class="col-md-' + (width || 6) + '"><label class="form-label" for="' + id + '">' + label + (tip ? info(tip) : '') + '</label>' + input +
+      (help ? '<div class="form-text">' + help + '</div>' : '') + '</div>';
+  }
+  function pick(id, values, selected, labels) {
+    // A select of known values, keeping a value that isn't in the list (e.g. a playlist not loaded yet).
+    if (selected && values.indexOf(selected) < 0) { values = [selected].concat(values); labels = labels && [selected].concat(labels); }
+    return '<select class="form-select" id="' + id + '">' + options([''].concat(values), selected || '', labels && ['(choose)'].concat(labels)) + '</select>';
+  }
+
+  function openEditor(index) {
+    var b = index === null ? {label: '', cooldown: 120, action: {type: 'announce', duck: 25}} : JSON.parse(JSON.stringify(draft.buttons[index]));
+    editing = {index: index, button: b};
+    $('#rb-editor-title').text(index === null ? 'New button' : 'Edit button');
+    renderEditor();
+    $('#rb-editor').prop('hidden', false)[0].scrollIntoView({behavior: 'smooth'});
+  }
+  function renderEditor() {
+    var b = editing.button, a = b.action, t = TYPES[a.type];
+    var types = Object.keys(TYPES).filter(function (k) { return k !== 'aa' || lists.aaSlots || a.type === 'aa'; });
+    var html =
+      field('rb-e-label', 'Label', '<input class="form-control" id="rb-e-label" maxlength="60" value="' + esc(b.label) + '">', '', 6,
+            'The words on the button, as people see it on their phone. Keep it to a few words.') +
+      field('rb-e-type', 'What it does', '<select class="form-select" id="rb-e-type">' +
+            options(types, a.type, types.map(function (k) { return TYPES[k].name; })) + '</select>', esc(t.help), 6,
+            'The action this button performs. Actions marked "caution" can change or end the show, so give them only to people you trust.');
+    if (a.type === 'announce') {
+      html += field('rb-e-file', 'Audio file', pick('rb-e-file', lists.music, a.file),
+                    missingFile(b) ? '<span class="text-danger">This file isn\'t in FPP\'s music folder, so people don\'t see this button yet. Upload it in Content Setup &gt; File Manager, or choose another.</span>'
+                                   : 'From FPP\'s music folder (Content Setup > File Manager).', 6,
+                    'The recording to play. Upload it in FPP under Content Setup > File Manager > Audio. Short clips work best: 3 to 10 seconds.') +
+        field('rb-e-duck', 'Show volume during it (%)', '<input type="number" class="form-control" id="rb-e-duck" min="0" max="100" value="' + esc(a.duck === undefined ? 25 : a.duck) + '">', '', 3,
+              'How loud the show music plays while the announcement talks. 0 silences it; 100 leaves it as it is. Afterwards the music fades back up to the level set on FPP\'s mixer.') +
+        field('rb-e-busy', 'If one is already playing', '<select class="form-select" id="rb-e-busy">' +
+              options(['ignore', 'interrupt'], a.busy || 'ignore', ['Ask to try later', 'Replace it']) + '</select>', '', 3,
+              'What happens if this is pressed while another announcement is still playing: tell the person to try again shortly, or stop the other one and play this one.');
+    } else if (a.type === 'aa') {
+      var slots = lists.aaSlots || [];
+      html += field('rb-e-slot', 'Slot', '<select class="form-select" id="rb-e-slot">' +
+        options(slots.map(function (s) { return s.index + 1; }), a.slot, slots.map(function (s) { return (s.index + 1) + ': ' + s.label; })) + '</select>', '', 6,
+        'The Announcement Assistant slot to play. Slots, their audio and their volume settings are set up in the Announcement Assistant plugin.');
+    } else if (a.type === 'pause') {
+      html += field('rb-e-minutes', 'Minutes', '<input type="number" class="form-control" id="rb-e-minutes" min="1" max="120" value="' + esc(a.minutes || 10) + '">',
+                    'The plugin creates a dark playlist for this.', 3,
+                    'How long the show pauses. The lights and music stop for this long, then the show carries on where it left off. Resume ends a pause early.');
+    } else if (a.type === 'playlist') {
+      html += field('rb-e-playlist', 'Playlist', pick('rb-e-playlist', lists.playlists, a.playlist), '', 6,
+                    'The FPP playlist to play. The show is interrupted while it plays, then continues where it left off.');
+    } else if (a.type === 'stop') {
+      html += field('rb-e-mode', 'When', '<select class="form-select" id="rb-e-mode">' +
+                    options(['graceful', 'now'], a.mode || 'now', ['After the current song', 'Right away']) + '</select>', '', 6,
+                    'After the current song: the show finishes the song that is playing, then stops. Right away: it stops immediately.') +
+        field('rb-e-closing', 'Then play (optional, "right away" only)', pick('rb-e-closing', lists.playlists, a.playlist), 'e.g. a short goodnight playlist.', 6,
+              'Optional. A playlist to play after stopping right away, for example a short goodnight message.');
+    } else if (a.type === 'command') {
+      html += field('rb-e-command', 'Command', pick('rb-e-command', lists.commands, a.command),
+                    'Commands that reach beyond the show (reboot, scripts, settings, files…) are not offered.', 6,
+                    'The FPP command to run, the same commands FPP offers elsewhere (for example Effect Start). Commands that could harm the player are never offered.') +
+        field('rb-e-args', 'Arguments, one per line', '<textarea class="form-control" id="rb-e-args" rows="3">' + esc((a.args || []).join('\n')) + '</textarea>', '', 6,
+              'The command\'s settings, one per line, in the order FPP lists them for that command. Check them with FPP\'s Run FPP Command button first.');
+    }
+    html +=
+      field('rb-e-color', 'Color', '<div class="d-flex align-items-center gap-3">' +
+            '<input type="color" class="form-control form-control-color" id="rb-e-color" value="' + esc(b.color || '#245c9c') + '">' +
+            '<div class="form-check mb-0"><input class="form-check-input" type="checkbox" id="rb-e-color-auto"' + (b.color ? '' : ' checked') + '>' +
+            '<label class="form-check-label" for="rb-e-color-auto">Automatic</label></div></div>', '', 3,
+            'The button\'s color on the page. Automatic picks a color from the kind of button.') +
+      field('rb-e-cooldown', 'Wait between presses (s)', '<input type="number" class="form-control" id="rb-e-cooldown" min="0" value="' + esc(b.cooldown || 0) + '">', '', 3,
+            'After this button is pressed, nobody can press it again for this many seconds, so the same announcement can\'t play over and over. 0 = no wait. 120 suits announcements.') +
+      field('rb-e-confirm', 'Ask before pressing (optional)', '<input class="form-control" id="rb-e-confirm" maxlength="120" value="' + esc(b.confirm || '') + '">',
+            t.risk === 'caution' ? 'Recommended for this button.' : '', 6,
+            'Optional. A question shown before the button runs, for example "Stop the show for tonight?". The person has to confirm. Leave it empty to run straight away.') +
+      '<div class="col-12"><div class="form-label mb-2">Phone alerts' +
+      info('Sends a Pushover notification to your phone when anyone presses this button. Set up Pushover on the Alerts tab first.') + '</div>' +
+      '<div class="form-check"><input class="form-check-input" type="checkbox" id="rb-e-alert"' + (b.alert ? ' checked' : '') + '>' +
+      '<label class="form-check-label" for="rb-e-alert">Alert my phone whenever anyone presses this</label></div>' +
+      '<div class="form-check ms-4"><input class="form-check-input" type="checkbox" id="rb-e-high"' + (b.priority === 'high' ? ' checked' : '') + (b.alert ? '' : ' disabled') + '>' +
+      '<label class="form-check-label" for="rb-e-high">Make that alert loud (high priority)</label>' +
+      info('Uses Pushover\'s high priority: a louder sound that also plays when your phone is set to quiet, depending on your phone\'s settings.') + '</div></div>';
+    if (t.risk === 'caution') {
+      html += '<div class="col-12"><div class="alert alert-warning mb-0">Anyone with a link to a profile that has this button can press it. ' +
+              'Give it only to people you trust, or set a PIN for their profile.</div></div>';
+    }
+    $('#rb-editor-fields').html(html);
+  }
+  function readEditor() {
+    var b = editing.button, type = $('#rb-e-type').val();
+    var a = {type: type};
+    // Fields on screen belong to the type shown before this change; read them only if it's the same type.
+    var same = type === (b.action || {}).type;
+    var val = function (id) { var el = $(id); return same && el.length ? el.val() : undefined; };
+    var num = function (id) { var n = parseInt(val(id), 10); return isNaN(n) ? undefined : n; };
+    if (type === 'announce') {
+      a.file = val('#rb-e-file'); a.duck = num('#rb-e-duck'); a.busy = val('#rb-e-busy');
+      if (a.duck === undefined) { a.duck = 25; }
+    } else if (type === 'aa') {
+      a.slot = num('#rb-e-slot');
+    } else if (type === 'pause') {
+      a.minutes = num('#rb-e-minutes') || 10;
+      a.playlist = 'RemoteButtons_Pause_' + a.minutes;
+    } else if (type === 'playlist') {
+      a.playlist = val('#rb-e-playlist');
+    } else if (type === 'stop') {
+      a.mode = val('#rb-e-mode') || 'graceful';
+      if (a.mode === 'now' && val('#rb-e-closing')) { a.playlist = val('#rb-e-closing'); }
+    } else if (type === 'command') {
+      a.command = val('#rb-e-command');
+      a.args = (val('#rb-e-args') || '').split('\n').map(function (x) { return x.trim(); }).filter(Boolean);
+    }
+    Object.keys(a).forEach(function (k) { if (a[k] === undefined || a[k] === '') { delete a[k]; } });
+    // Keep the old fields only when the type is unchanged (a new type starts clean).
+    // Same type: keep fields this editor doesn't show (e.g. a stop's closing announcement).
+    b.action = same ? $.extend({}, b.action, a) : a;
+    if (type !== 'stop' || a.mode !== 'now') { delete b.action.then; }
+    if (type === 'stop' && !a.playlist) { delete b.action.playlist; }
+    b.label = $('#rb-e-label').val().trim();
+    if ($('#rb-e-color-auto').prop('checked')) { delete b.color; } else { b.color = $('#rb-e-color').val(); }
+    var cooldown = parseInt($('#rb-e-cooldown').val(), 10);
+    if (cooldown > 0) { b.cooldown = cooldown; } else { delete b.cooldown; }
+    var confirmText = $('#rb-e-confirm').val().trim();
+    if (confirmText) { b.confirm = confirmText; } else { delete b.confirm; }
+    if ($('#rb-e-alert').prop('checked')) { b.alert = true; } else { delete b.alert; }
+    if ($('#rb-e-high').prop('checked')) { b.priority = 'high'; } else { delete b.priority; }
+  }
+  function closeEditor(save) {
+    if (save) {
+      readEditor();
+      var b = editing.button;
+      if (!b.label) { return fail('Give the button a label.'); }
+      if (editing.index === null) {
+        b.id = slug(b.label, draft.buttons.map(function (x) { return x.id; }));
+        draft.buttons.push(b);
+      } else {
+        draft.buttons[editing.index] = b;
+      }
+      dirty(true);
+    }
+    editing = null;
+    $('#rb-editor').prop('hidden', true);
+    renderButtons();
+    renderProfiles();
+  }
+  function deleteButton(i) {
+    var b = draft.buttons[i];
+    if (!confirm('Delete the button "' + b.label + '"? It is removed from every profile.')) { return; }
+    draft.buttons.splice(i, 1);
+    draft.profiles.forEach(function (p) { p.buttons = (p.buttons || []).filter(function (id) { return id !== b.id; }); });
+    dirty(true);
+    renderButtons();
+    renderProfiles();
+  }
+
+  // Profiles and people
+
+  function renderProfiles() {
+    renderPreview();
+    var box = $('#rb-profiles').empty();
+    draft.profiles.forEach(function (p, i) {
+      var saved = state.settings.profiles.some(function (s) { return s.id === p.id; });
+      var hasPin = !!state.pins[p.id];
+      var risky = false;
+      var checks = draft.buttons.map(function (b) {
+        var on = (p.buttons || []).indexOf(b.id) >= 0;
+        var caution = (TYPES[(b.action || {}).type] || {}).risk === 'caution';
+        risky = risky || (on && caution);
+        return '<div class="form-check"><input class="form-check-input rb-p-btn" type="checkbox" id="rb-p' + i + '-' + esc(b.id) + '" data-i="' + i + '" data-b="' + esc(b.id) + '"' + (on ? ' checked' : '') + '>' +
+          '<label class="form-check-label" for="rb-p' + i + '-' + esc(b.id) + '">' + esc(b.label) + (caution ? ' <span class="badge text-bg-warning">caution</span>' : '') + '</label></div>';
+      }).join('');
+      var pinNote = !saved ? 'Save first to set a PIN.' : hasPin ? 'A PIN is set. Caution buttons ask for it.' : 'No PIN.';
+      var warn = risky && !hasPin && p.id !== 'owner' ?
+        '<div class="alert alert-warning py-1 px-2 small mt-2 mb-0">This profile can change or end the show with no PIN.</div>' : '';
+      box.append(
+        '<div class="col-md-6 col-xl-4"><div class="card h-100"><div class="card-body">' +
+        '<div class="d-flex gap-2 mb-2"><input class="form-control rb-p-name" data-i="' + i + '" value="' + esc(p.name) + '" maxlength="40" aria-label="Profile name">' +
+        '<button type="button" class="btn btn-sm btn-outline-danger rb-p-del" data-i="' + i + '" title="Delete profile">✕</button></div>' +
+        checks +
+        '<div class="form-check mt-2"><input class="form-check-input rb-p-alert" type="checkbox" id="rb-p' + i + '-alert" data-i="' + i + '"' + (p.alert_all ? ' checked' : '') + '>' +
+        '<label class="form-check-label" for="rb-p' + i + '-alert">Alert me on every press</label></div>' +
+        '<div class="d-flex flex-wrap align-items-center gap-2 mt-2"><label class="small" for="rb-p' + i + '-hour">Presses per hour, per person</label>' +
+        '<input type="number" class="form-control form-control-sm rb-hour-box rb-p-hour" id="rb-p' + i + '-hour" data-i="' + i + '" min="0" max="1000" value="' + esc(p.max_per_hour || 0) + '">' +
+        info('The most presses each person with this profile can make in an hour, across all their buttons. Stops a link from being used to play announcements over and over. 0 = no limit.') + '</div>' +
+        '<div class="small text-body-secondary mt-2">' + pinNote + '</div>' +
+        (saved ? '<div class="d-flex gap-2 mt-1"><input type="password" inputmode="numeric" maxlength="4" class="form-control form-control-sm rb-p-pin" data-i="' + i + '" placeholder="4 digits" aria-label="New PIN" autocomplete="new-password">' +
+          '<button type="button" class="btn btn-sm btn-outline-primary text-nowrap rb-p-setpin" data-i="' + i + '">Set PIN</button>' +
+          (hasPin ? '<button type="button" class="btn btn-sm btn-outline-danger text-nowrap rb-p-clearpin" data-i="' + i + '">Remove</button>' : '') + '</div>' : '') +
+        warn + '</div></div></div>');
+    });
+    var select = $('#rb-new-profile');
+    var chosen = select.val();
+    select.html(options(draft.profiles.map(function (p) { return p.id; }), chosen, draft.profiles.map(function (p) { return p.name; })));
+    renderLinks();
+  }
+
+  var remote = null;      // the last reply from GET remote (Tailscale)
+  function guestUrl(token) {
+    if (remote && remote.funnel && remote.funnel.on && remote.funnel.url) { return remote.funnel.url + token + '/'; }
+    return location.protocol.replace('https', 'http') + '//' + location.hostname + ':' + state.port + '/' + token + '/';
+  }
+  function renderLinks() {
+    var body = $('#rb-links').empty();
+    if (!draft.links.length) { body.append('<tr><td colspan="5" class="text-body-secondary">No one yet. Add a person below.</td></tr>'); }
+    draft.links.forEach(function (l, i) {
+      var saved = state.links.filter(function (s) { return s.id === l.id; })[0];
+      var link = saved && saved.token ?
+        '<div class="input-group input-group-sm"><input class="form-control rb-url" readonly value="' + esc(guestUrl(saved.token)) + '" aria-label="Link">' +
+        '<button type="button" class="btn btn-outline-secondary rb-copy" data-i="' + i + '">Copy</button>' +
+        '<button type="button" class="btn btn-outline-secondary rb-qr" data-i="' + i + '">QR</button>' +
+        '<button type="button" class="btn btn-outline-warning rb-reset" data-i="' + i + '" title="Make a new link; the old one stops working">New link</button></div>' +
+        '<div class="rb-qr-box bg-white mt-2" id="rb-qr-' + i + '" hidden></div>' :
+        '<span class="text-body-secondary">Save to make the link</span>';
+      body.append('<tr><td class="rb-l-name">' + esc(l.name) + '</td>' +
+        '<td data-label="Profile"><select class="form-select form-select-sm rb-l-profile" data-i="' + i + '" aria-label="Profile">' +
+        options(draft.profiles.map(function (p) { return p.id; }), l.profile, draft.profiles.map(function (p) { return p.name; })) + '</select></td>' +
+        '<td data-label="Quiet"><input class="form-check-input rb-l-quiet" type="checkbox" data-i="' + i + '"' + (l.quiet ? ' checked' : '') + ' aria-label="Quiet"></td>' +
+        '<td class="rb-link-cell" data-label="Link">' + link + '</td>' +
+        '<td><button type="button" class="btn btn-sm btn-outline-danger rb-l-del" data-i="' + i + '">Remove</button></td></tr>');
+    });
+  }
+  function linkToken(i) {
+    var saved = state.links.filter(function (s) { return s.id === draft.links[i].id; })[0];
+    return saved && saved.token;
+  }
+
+  // Remote access (Tailscale Funnel)
+
+  var remoteTimer = null;
+  function loadRemote() {
+    return call('GET', 'remote').then(function (r) {
+      var wasPublic = remote && remote.funnel && remote.funnel.on;
+      remote = r;
+      renderRemote();
+      if (!!(r.funnel && r.funnel.on) !== !!wasPublic) { renderLinks(); }
+    }, function (msg) { $('#rb-ts-steps').html('<li class="list-group-item">' + esc(msg) + '</li>'); });
+  }
+  function busy(r) {
+    return r.installing || r.connecting || (r.funnel && r.funnel.pending) ||
+      (r.installed && r.state && r.state !== 'Running' && r.auth_url) || (r.want && r.want.funnel && r.state === 'Running' && !r.funnel.on);
+  }
+  function pollRemote() {
+    clearTimeout(remoteTimer);
+    if (!$('#rb-tab-remote').hasClass('active')) { return; }
+    loadRemote().always(function () {
+      if (remote && busy(remote)) { remoteTimer = setTimeout(pollRemote, 3000); }
+    });
+  }
+  function remoteAction(action) {
+    $('#rb-ts-steps button, .rb-mode').prop('disabled', true);
+    call('POST', 'remote', {action: action}).then(function (r) { remote = r; renderRemote(); renderLinks(); pollRemote(); }, function (msg) {
+      fail(msg); renderRemote();
+    });
+  }
+  function qrInto(box, text) {
+    call('POST', 'qr', {text: text}).then(function (r) { box.html(r.svg); });
+  }
+  var wantsInternet = false;     // ticked "I understand the risks" but hasn't picked an option yet
+  // The way in: the owner's choice, or, before the first choice, whatever is already set up.
+  function accessMode(r) {
+    if (r.want && (r.want.access === 'home' || r.want.access === 'tailscale')) { return r.want.access; }
+    return (r.want && r.want.funnel) || (r.funnel && r.funnel.on) ? 'tailscale' : 'home';
+  }
+  function renderRemote() {
+    var r = remote;
+    if (!r || !state) { return; }
+    var mode = accessMode(r);
+    // "I understand the risks" only reveals the internet options; nothing changes until one is chosen.
+    var internet = mode !== 'home' || wantsInternet;
+    $('#rb-remote-warn').prop('hidden', state.enabled);
+    $('#rb-risk-' + (internet ? 'internet' : 'home')).prop('checked', true);
+    $('#rb-internet-options').prop('hidden', !internet);
+    $('.rb-mode').prop('disabled', function () { return $(this).is('#rb-mode-cloudflare, #rb-mode-portforward'); });
+    $('.rb-mode').prop('checked', function () { return $(this).val() === mode; });
+    // Agreed to the risks but no option chosen yet: say what to do next, and point at the one that works today.
+    var choosing = internet && mode === 'home';
+    $('#rb-mode-prompt').prop('hidden', !choosing);
+    $('label[for="rb-mode-tailscale"]').toggleClass('rb-mode-next', choosing);
+    $('.rb-access').each(function () {
+      var m = $(this).data('mode');
+      $(this).prop('hidden', m === 'home' ? internet : m !== mode);
+    });
+    $('#rb-home-note').text(r.installed && r.state === 'Running' ?
+      'Tailscale is still installed and signed in on this player; only the button page\'s public address is off.' : '');
+    if (mode === 'tailscale') { renderTailscale(r); }
+    renderChecklist();
+  }
+  // Tailscale as four steps. Done steps show a tick and one line; the current step shows what to do.
+  function renderTailscale(r) {
+    var badge = $('#rb-ts-badge'), f = r.funnel || {}, safe = r.safety || {};
+    var button = function (action, label, cls) {
+      return '<button type="button" class="buttons ' + (cls || 'btn-primary') + ' rb-ts-do" data-action="' + action + '">' + label + '</button>';
+    };
+    var out = function (text) { return text ? '<pre class="small border rounded p-2 mt-2 mb-0 rb-pre">' + esc(text) + '</pre>' : ''; };
+    var link = function (url) { return '<a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + esc(url) + '</a>'; };
+    var hhmm = function (t) { return new Date(t * 1000).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}); };
+    var connected = r.installed && r.state === 'Running';
+    var steps = [], current = -1;
+
+    steps.push({title: 'A Tailscale account', done: connected,
+      body: '<p class="mb-0">Make a free account at ' + link('https://login.tailscale.com/start') +
+        ' if you don\'t have one. You can sign in with Google, Microsoft, Apple or GitHub. Already use Tailscale? Use that account.</p>'});
+
+    var install;
+    if (r.installed) {
+      install = 'Installed' + (r.version ? ' (version ' + esc(r.version.split('-')[0]) + ')' : '') + '.';
+    } else if (r.installing) {
+      install = '<p class="mb-0">Installing Tailscale. This takes a minute or two.</p>' + out(r.install_output);
+    } else {
+      install = '<p>Installs Tailscale from Tailscale\'s own package source. No command line needed.</p>' +
+        button('install', 'Install Tailscale') + out(r.install_output);
+    }
+    steps.push({title: 'Install Tailscale on this player', done: r.installed, body: install});
+
+    var signin;
+    if (connected) {
+      signin = 'Signed in' + (r.tailnet ? ' to <b>' + esc(r.tailnet) + '</b>' : '') + ' as <code>' + esc(r.dns_name) + '</code>.';
+    } else if (r.auth_url) {
+      signin = '<p><b>Approve this player in your Tailscale account:</b> open the link, or scan the code with your phone, and sign in.</p>' +
+        '<p>' + link(r.auth_url) + '</p><div class="rb-qr-box bg-white" id="rb-ts-qr"></div>' +
+        '<p class="small text-body-secondary mt-2 mb-0">Waiting for approval… this page continues by itself.</p>';
+    } else {
+      signin = '<p>Connects this player to your Tailscale account. You\'ll get a link and a QR code to approve it.</p>' +
+        (r.installed ? button('connect', 'Sign in to Tailscale') : '');
+    }
+    steps.push({title: 'Sign this player in to Tailscale', done: connected, body: signin});
+
+    var pub, pubDone = false;
+    if (safe.tripped && r.want.funnel) {
+      badge.text('Paused for safety').attr('class', 'badge text-bg-danger');
+      pub = '<div class="alert alert-danger mb-2"><b>Taken off the internet by the safety switch' + (safe.since ? ' at ' + esc(hhmm(safe.since)) : '') +
+        '.</b> ' + esc(safe.reason || '') + '. ' +
+        (safe.until ? 'It comes back by itself at ' + esc(hhmm(safe.until)) + '.' : 'It stays off until you turn it back on.') +
+        ' Links still work on your home network.</div>' + button('funnel-on', 'Make public now', 'btn-outline-primary');
+    } else if (f.on) {
+      pubDone = true;
+      badge.text('Public').attr('class', 'badge text-bg-success');
+      pub = '<div class="alert alert-success mb-2"><p class="mb-2"><b>The button page is public.</b> Its internet address is ' +
+        '<code class="rb-base-url">' + esc(f.url) + '</code></p>' +
+        '<p class="mb-0">That address on its own always shows "Not found", to anyone, on purpose. Only each person\'s own link opens their ' +
+        'buttons: the address plus their private code, from the People &amp; links tab. Those links now use this address and work from anywhere.</p></div>' +
+        button('funnel-off', 'Stop publishing', 'btn-outline-danger');
+    } else if (f.pending || (r.want.funnel && !f.output)) {
+      badge.text('Turning on…').attr('class', 'badge text-bg-warning');
+      pub = f.enable_url ?
+        '<p><b>One more step at Tailscale (first time only):</b> open this link, sign in, and click <b>Enable</b> to allow Funnel ' +
+          '(and HTTPS certificates) on your tailnet. This page continues by itself.</p><p>' + link(f.enable_url) + '</p>' +
+          button('funnel-off', 'Cancel', 'btn-outline-secondary') :
+        '<p class="mb-0">Turning on Funnel…</p>';
+    } else {
+      pub = '<p>Gives the button page a public address, https://<i>this-player</i>.ts.net. The first time, Tailscale asks you to allow ' +
+        'Funnel on your account; a link appears here.</p>' +
+        (!state.enabled ? '<p class="mb-0 text-body-secondary">Turn Remote Buttons on (Status tab) first.</p>' :
+          connected ? button('funnel-on', 'Make the button page public') : '') + out(f.output);
+    }
+    steps.push({title: 'Publish the button page', done: pubDone, body: pub});
+
+    // Step 1 can't be checked from here: it stays open as a note until the player is signed in.
+    for (var i = 1; i < steps.length; i++) { if (!steps[i].done) { current = i; break; } }
+    if (!badge.hasClass('text-bg-danger') && !pubDone && !(f.pending || r.want.funnel)) {
+      badge.text(current <= 1 ? 'Not set up' : 'Step ' + (current + 1) + ' of 4').attr('class', 'badge text-bg-secondary');
+    }
+    var html = steps.map(function (st, k) {
+      var mark = st.done ? '<span class="text-success fw-bold">✓</span> ' : '';
+      var open = k === current || (k === 3 && pubDone) || (k === 0 && !st.done);
+      var cls = 'list-group-item' + (k === current ? ' list-group-item-primary' : '') + (!st.done && k > current && current >= 0 ? ' text-body-secondary' : '');
+      return '<li class="' + cls + '"><span class="fw-semibold">' + mark + st.title + '</span>' +
+        (st.done && !open ? '<span class="small ms-2">' + (k === 0 ? '' : st.body) + '</span>' : '') +
+        (open ? '<div class="mt-2">' + st.body + '</div>' : '') + '</li>';
+    }).join('');
+    $('#rb-ts-steps').html(html);
+    if (r.installed && !connected && r.auth_url) { qrInto($('#rb-ts-qr'), r.auth_url); }
+  }
+
+  // Advanced: the safety switch and link-guessing limits (only on the page at FPP's Advanced level)
+
+  // Mirrors DEFAULTS in remote_buttons/breaker.py (a test checks they match).
+  var PROTECT_DEFAULTS = {max_requests_per_minute: 300, requests_seconds: 60, max_cpu_percent: 50, cpu_seconds: 90,
+                          retry_minutes: 30, miss_limit: 20, block_minutes: 15};
+  function renderAdvanced() {
+    var p = draft.protect || {};
+    $('.rb-prot').each(function () {
+      var k = $(this).data('key');
+      $(this).val(p[k] !== undefined ? p[k] : PROTECT_DEFAULTS[k]);
+    });
+  }
+  function readAdvanced() {
+    var p = {};
+    $('.rb-prot').each(function () {
+      var k = $(this).data('key'), v = parseInt($(this).val(), 10);
+      if (!isNaN(v) && v !== PROTECT_DEFAULTS[k]) { p[k] = v; }      // store only what differs
+    });
+    if (Object.keys(p).length) { draft.protect = p; } else { delete draft.protect; }
+    dirty(true);
+  }
+
+  // Activity and alerts
+
+  function renderActivity() {
+    call('GET', 'activity').then(function (r) {
+      var body = $('#rb-activity').empty();
+      $('#rb-activity-note').text('Kept for ' + (draft ? draft.log_days || 30 : 30) + ' days, then deleted automatically.');
+      if (!r.entries.length) { body.append('<tr><td colspan="5" class="text-body-secondary">Nothing yet.</td></tr>'); }
+      r.entries.forEach(function (e) {
+        var when = new Date(e.time);
+        body.append('<tr><td>' + esc(isNaN(when) ? e.time : when.toLocaleString()) + '</td><td>' + esc(e.who) + '</td><td>' +
+          esc(e.button || e.action || '') + '</td><td>' + esc(e.result || '') + '</td><td>' + esc(e.ip || '') + '</td></tr>');
+      });
+    }, fail);
+  }
+  function renderAlerts() {
+    var po = state.pushover;
+    $('#rb-pushover-status').toggleClass('alert-success', !!po).toggleClass('alert-secondary', !po);
+    $('#rb-pushover-text').html(po ?
+      '<b>Alerts are on.</b> Saved keys: user key ending in <code>' + esc(po.user) + '</code>, app token ending in <code>' + esc(po.token) + '</code>.' :
+      '<b>Alerts are off.</b> Enter your Pushover keys below to turn them on.');
+    $('#rb-po-test, #rb-po-clear').prop('hidden', !po);
+    $('#rb-po-heading').text(po ? 'Replace the keys' : 'Enter your Pushover keys');
+    $('#rb-po-save').text(po ? 'Save new keys' : 'Save keys');
+    // Open the how-to while there are no keys; fold it away once alerts work.
+    $('#rb-po-help').prop('open', !po);
+  }
+
+  // Wiring
+
+  function bind() {
+    $('#rb').on('input change', '.rb-field', readPage);
+    $('#rb-save').on('click', function () {
+      if (editing) { return fail('Finish editing the button first (Done or Cancel).'); }
+      call('POST', 'save', {settings: draft}).then(function (r) { load(r); toast('Saved. The button page picks it up within a few seconds.'); }, fail);
+    });
+    // The main switch acts at once; the port changes from Remote access.
+    var setService = function (enabled, port, btn) {
+      if (btn) { btn.prop('disabled', true); }
+      return call('POST', 'service', {enabled: enabled, port: port})
+        .then(function (r) {
+          state.enabled = r.enabled; state.running = r.running; state.port = r.port;
+          renderPage(); renderLinks(); renderRemote();
+          toast(r.running ? 'Remote Buttons is on.' : r.enabled ? 'Turning on… this takes a few seconds.' : 'Remote Buttons is off.');
+          if (r.enabled && !r.running) { setTimeout(refresh, 4000); }
+        }, function (msg) { fail(msg); renderPage(); })
+        .always(function () { if (btn) { btn.prop('disabled', false); } });
+    };
+    $('#rb-enabled').on('change', function () {
+      var on = $(this).prop('checked');
+      if (!on && remote && remote.funnel && remote.funnel.on &&
+          !confirm('Turn Remote Buttons off? The button page stops, at home and on the internet, until you turn it back on.')) {
+        $(this).prop('checked', true);
+        return;
+      }
+      setService(on, state.port, $(this));
+    });
+    $('#rb-apply').on('click', function () {
+      var port = parseInt($('#rb-port').val(), 10);
+      if (port === state.port) { return toast('That is already the port.'); }
+      if (!confirm('Change the port to ' + port + '? Every home-network link changes; send people their new links.')) { return; }
+      setService(state.enabled, port, $(this));
+    });
+    // (i): the title shows on hover; a click or tap shows the text under the setting.
+    $('#rb').on('click', '.rb-info', function (e) {
+      e.preventDefault();
+      var host = $(this).closest('.form-check, label, .form-label, .card-title, h5');
+      var tip = host.next('.rb-tip');
+      if (tip.length) { tip.remove(); return; }
+      $('<div class="form-text rb-tip mt-0 mb-2"></div>').text($(this).data('tip')).insertAfter(host);
+    });
+    $('#rb').on('change', '#rb-preview-profile', renderPreview);
+    $('#rb').on('click', '.rb-pv-btn', function () { openEditor(parseInt($(this).attr('data-i'), 10)); });
+    $('#rb').on('click', '.rb-goto', function () {
+      bootstrap.Tab.getOrCreateInstance(document.querySelector('[data-bs-target="#rb-tab-' + $(this).data('tab') + '"]')).show();
+    });
+    $('#rb-editor-fields').on('change', '#rb-e-alert', function () {
+      $('#rb-e-high').prop('disabled', !$(this).prop('checked'));
+      if (!$(this).prop('checked')) { $('#rb-e-high').prop('checked', false); }
+    });
+
+    $('#rb-add-button').on('click', function () { openEditor(null); });
+    $('#rb-button-list').on('click', '.rb-edit', function () { openEditor($(this).data('i')); })
+      .on('click', '.rb-del', function () { deleteButton($(this).data('i')); })
+      .on('click', '.rb-up', function () {
+        var i = $(this).data('i'), b = draft.buttons.splice(i, 1)[0];
+        draft.buttons.splice(i - 1, 0, b); dirty(true); renderButtons(); renderProfiles();
+      });
+    $('#rb-editor-fields').on('change', '#rb-e-type, #rb-e-mode', function () { readEditor(); renderEditor(); });
+    $('#rb-editor-done').on('click', function () { closeEditor(true); });
+    $('#rb-editor-cancel').on('click', function () { closeEditor(false); });
+
+    $('#rb-add-profile').on('click', function () {
+      var name = 'New profile ' + (draft.profiles.length + 1);
+      draft.profiles.push({id: slug(name, draft.profiles.map(function (p) { return p.id; })), name: name, buttons: [], max_per_hour: 10});
+      dirty(true); renderProfiles();
+    });
+    $('#rb-profiles')
+      .on('input', '.rb-p-name', function () { draft.profiles[$(this).data('i')].name = $(this).val(); dirty(true); })
+      .on('change', '.rb-p-name', renderProfiles)
+      .on('change', '.rb-p-btn', function () {
+        var p = draft.profiles[$(this).data('i')], id = String($(this).data('b')), on = $(this).prop('checked');
+        var chosen = (p.buttons || []).filter(function (bid) { return bid !== id; });
+        if (on) { chosen.push(id); }
+        // keep the order of the Buttons tab
+        p.buttons = draft.buttons.map(function (b) { return b.id; }).filter(function (bid) { return chosen.indexOf(bid) >= 0; });
+        dirty(true); renderProfiles();
+      })
+      .on('input change', '.rb-p-hour', function () {
+        var p = draft.profiles[$(this).data('i')], n = parseInt($(this).val(), 10);
+        if (n > 0) { p.max_per_hour = Math.min(n, 1000); } else { delete p.max_per_hour; }
+        dirty(true);
+      })
+      .on('change', '.rb-p-alert', function () {
+        var p = draft.profiles[$(this).data('i')];
+        if ($(this).prop('checked')) { p.alert_all = true; } else { delete p.alert_all; }
+        dirty(true);
+      })
+      .on('click', '.rb-p-del', function () {
+        var p = draft.profiles[$(this).data('i')];
+        if (draft.links.some(function (l) { return l.profile === p.id; })) { return fail('Move or remove the people in "' + p.name + '" first.'); }
+        if (!confirm('Delete the profile "' + p.name + '"?')) { return; }
+        draft.profiles.splice($(this).data('i'), 1); dirty(true); renderProfiles();
+      })
+      .on('click', '.rb-p-setpin, .rb-p-clearpin', function () {
+        var i = $(this).data('i'), clear = $(this).hasClass('rb-p-clearpin');
+        var pin = clear ? '' : $('.rb-p-pin[data-i="' + i + '"]').val();
+        if (!clear && !/^[0-9]{4}$/.test(pin)) { return fail('A PIN is 4 digits.'); }
+        call('POST', 'pin', {profile: draft.profiles[i].id, pin: pin}).then(function (r) {
+          state.pins = r.pins; renderProfiles(); toast(clear ? 'PIN removed.' : 'PIN set.');
+        }, fail);
+      });
+
+    $('#rb-add-link').on('click', function () {
+      var name = $('#rb-new-name').val().trim();
+      if (!name) { return fail('Type the person\'s name.'); }
+      if (!$('#rb-new-profile').val()) { return fail('Add a profile first.'); }
+      draft.links.push({id: slug(name, draft.links.map(function (l) { return l.id; })), name: name, profile: $('#rb-new-profile').val()});
+      $('#rb-new-name').val('');
+      dirty(true); renderLinks();
+      toast('Added. Save changes to make their link.');
+    });
+    $('#rb-links')
+      .on('change', '.rb-l-profile', function () { draft.links[$(this).data('i')].profile = $(this).val(); dirty(true); })
+      .on('change', '.rb-l-quiet', function () {
+        var l = draft.links[$(this).data('i')];
+        if ($(this).prop('checked')) { l.quiet = true; } else { delete l.quiet; }
+        dirty(true);
+      })
+      .on('click', '.rb-l-del', function () {
+        var l = draft.links[$(this).data('i')];
+        if (!confirm('Remove ' + l.name + '? Their link stops working when you save.')) { return; }
+        draft.links.splice($(this).data('i'), 1); dirty(true); renderLinks();
+      })
+      .on('click', '.rb-copy', function () {
+        var url = guestUrl(linkToken($(this).data('i')));
+        if (navigator.clipboard && window.isSecureContext) {
+          navigator.clipboard.writeText(url).then(function () { toast('Link copied.'); });
+        } else {
+          $(this).closest('.input-group').find('.rb-url').trigger('select');
+          document.execCommand('copy'); toast('Link copied.');
+        }
+      })
+      .on('click', '.rb-qr', function () {
+        var i = $(this).data('i'), box = $('#rb-qr-' + i);
+        if (!box.prop('hidden')) { return box.prop('hidden', true); }
+        call('POST', 'qr', {text: guestUrl(linkToken(i))}).then(function (r) {
+          // The SVG comes from our own QR tool (remote_buttons/tool.py), not from user input.
+          box.html(r.svg).prop('hidden', false);
+        }, fail);
+      })
+      .on('click', '.rb-reset', function () {
+        var l = draft.links[$(this).data('i')];
+        if (!confirm('Make a new link for ' + l.name + '? Their old link stops working right away.')) { return; }
+        call('POST', 'link-reset', {id: l.id}).then(function (r) {
+          state.links = r.links; renderLinks(); toast('New link made. Send it to ' + l.name + '.');
+        }, fail);
+      });
+
+    $('button[data-bs-target="#rb-tab-activity"]').on('shown.bs.tab', renderActivity);
+    $('button[data-bs-target="#rb-tab-remote"]').on('shown.bs.tab', pollRemote);
+    $('#rb').on('input change', '.rb-prot', readAdvanced);
+    $('#rb-prot-reset').on('click', function () { delete draft.protect; renderAdvanced(); dirty(true); });
+    $('#rb-ts-steps').on('click', '.rb-ts-do', function () {
+      var action = $(this).data('action');
+      if (action === 'funnel-on' && !confirm('Publish the button page on the internet? Anyone with a person\'s link can then press their buttons from anywhere.')) { return; }
+      remoteAction(action);
+    });
+    $('.rb-risk').on('change', function () {
+      var mode = accessMode(remote || {});
+      if ($(this).val() === 'internet') {
+        wantsInternet = true;
+        renderRemote();
+        return;
+      }
+      wantsInternet = false;
+      if (mode === 'home') { renderRemote(); return; }
+      if (remote && (remote.funnel.on || remote.want.funnel) &&
+          !confirm('Turn off Tailscale Funnel? Links stop working away from home. Tailscale stays installed and signed in.')) {
+        renderRemote();
+        return;
+      }
+      remoteAction('use-home');
+    });
+    $('.rb-mode').on('change', function () {
+      if ($(this).val() === 'tailscale' && accessMode(remote || {}) !== 'tailscale') { remoteAction('use-tailscale'); }
+    });
+    $('#rb-activity-refresh').on('click', renderActivity);
+    $('#rb-activity-clear').on('click', function () {
+      if (!confirm('Delete the whole press log? This cannot be undone.')) { return; }
+      call('POST', 'activity-clear', {}).then(function () { renderActivity(); toast('Press log deleted.'); }, fail);
+    });
+
+    $('#rb-po-save').on('click', function () {
+      call('POST', 'pushover', {user_key: $('#rb-po-user').val(), api_token: $('#rb-po-token').val()}).then(function (r) {
+        state.pushover = r.pushover; $('#rb-po-user, #rb-po-token').val(''); renderAlerts(); toast('Alert keys saved. Alerts are on.');
+      }, fail);
+    });
+    $('#rb-po-test').on('click', function () {
+      call('POST', 'pushover-test', {}).then(function () { toast('Test alert sent. Check your phone.'); }, fail);
+    });
+    $('#rb-po-clear').on('click', function () {
+      if (!confirm('Remove the saved Pushover keys? Alerts stop until you enter keys again.')) { return; }
+      call('POST', 'pushover', {clear: true}).then(function (r) { state.pushover = r.pushover; renderAlerts(); toast('Keys removed. Alerts are off.'); }, fail);
+    });
+
+    window.addEventListener('beforeunload', function (e) {
+      if (!$('#rb-save').prop('disabled')) { e.preventDefault(); e.returnValue = ''; }
+    });
+  }
+
+  $(function () {
+    if (!document.getElementById('rb')) { return; }
+    bind();
+    loadLists();
+    refresh().then(loadRemote);
+  });
+}());

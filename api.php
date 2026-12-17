@@ -1,0 +1,412 @@
+<?php
+// Remote Buttons: the owner's side. FPP serves these at /api/plugin/fpp-remote-buttons/<endpoint>,
+// inside its own web interface (reached exactly as FPP's own pages are). The pages guests open are
+// a separate service (remote_buttons/serve.py) that only runs once the owner turns it on.
+//
+// Every reply is JSON with "ok". Secrets (link tokens, PIN hashes, Pushover keys) are made and kept
+// here, in plugindata/, mode 0600; settings are checked by the same Python code the guest pages use.
+
+function getEndpointsfppremotebuttons() {
+    $eps = array(
+        array('GET', 'state', 'fppremotebuttonsState'),
+        // Not 'settings': FPP reserves /api/plugin/<repo>/settings/<name> and matches it first.
+        array('POST', 'save', 'fppremotebuttonsSaveSettings'),
+        array('POST', 'link-reset', 'fppremotebuttonsResetLink'),
+        array('POST', 'pin', 'fppremotebuttonsSetPin'),
+        array('POST', 'pushover', 'fppremotebuttonsSetPushover'),
+        array('POST', 'pushover-test', 'fppremotebuttonsTestPushover'),
+        array('POST', 'service', 'fppremotebuttonsSetService'),
+        array('GET', 'activity', 'fppremotebuttonsActivity'),
+        array('POST', 'activity-clear', 'fppremotebuttonsClearActivity'),
+        array('POST', 'qr', 'fppremotebuttonsQr'),
+        array('GET', 'remote', 'fppremotebuttonsRemote'),
+        array('POST', 'remote', 'fppremotebuttonsRemoteAction'),
+    );
+    $result = array();
+    foreach ($eps as $ep) {
+        array_push($result, array('method' => $ep[0], 'endpoint' => $ep[1], 'callback' => $ep[2]));
+    }
+    return $result;
+}
+
+define('FPPREMOTEBUTTONS_REPO', 'fpp-remote-buttons');
+
+function fppremotebuttonsPath($name) {
+    global $settings;
+    $data = $settings['mediaDirectory'] . '/plugindata/' . FPPREMOTEBUTTONS_REPO;
+    switch ($name) {
+        case 'data': return $data;
+        case 'plugin': return $settings['pluginDirectory'] . '/' . FPPREMOTEBUTTONS_REPO;
+        case 'log': return $settings['logDirectory'] . '/plugin-' . FPPREMOTEBUTTONS_REPO . '.log';
+        default: return $data . '/' . $name;
+    }
+}
+
+function fppremotebuttonsLog($message) {
+    // Never pass names, tokens or keys here (FPP plugin guidelines 1.3).
+    @file_put_contents(fppremotebuttonsPath('log'), date('Y-m-d H:i:s') . " page: $message\n", FILE_APPEND | LOCK_EX);
+}
+
+function fppremotebuttonsReply($data) {
+    return json($data);
+}
+
+function fppremotebuttonsBody() {
+    $body = json_decode(file_get_contents('php://input'), true);
+    return is_array($body) ? $body : array();
+}
+
+function fppremotebuttonsRead($name, $default) {
+    $raw = @file_get_contents(fppremotebuttonsPath($name));
+    $data = $raw === false ? null : json_decode($raw, true);
+    return is_array($data) ? $data : $default;
+}
+
+function fppremotebuttonsWrite($name, $data) {
+    // Write a temporary file and rename it, so the guest service never reads half a file.
+    $path = fppremotebuttonsPath($name);
+    $tmp = $path . '.tmp';
+    $json = json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    $old = umask(0077);
+    $ok = file_put_contents($tmp, $json . "\n", LOCK_EX) !== false && chmod($tmp, 0600) && rename($tmp, $path);
+    umask($old);
+    return $ok;
+}
+
+function fppremotebuttonsTool($command, $input, $module = 'remote_buttons.tool', $args = array()) {
+    // Array form: no shell, and the input (which may hold secrets) goes on stdin, never the command line.
+    $python = defined('FPPREMOTEBUTTONS_PYTHON') ? FPPREMOTEBUTTONS_PYTHON : '/usr/bin/python3';   // tests override
+    $proc = proc_open(array_merge(array($python, '-m', $module, $command), $args),
+                      array(0 => array('pipe', 'r'), 1 => array('pipe', 'w'), 2 => array('pipe', 'w')),
+                      $pipes, fppremotebuttonsPath('plugin'));
+    if (!is_resource($proc)) {
+        return null;
+    }
+    fwrite($pipes[0], $input);
+    fclose($pipes[0]);
+    $out = stream_get_contents($pipes[1]);
+    $err = stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    if (proc_close($proc) !== 0 && $err !== '') {
+        fppremotebuttonsLog("tool $command failed: " . substr(trim($err), -300));
+    }
+    return $out;
+}
+
+function fppremotebuttonsToken() {
+    return rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
+}
+
+function fppremotebuttonsHashPin($pin) {
+    // Same format as remote_buttons/pins.py: pbkdf2_sha256$rounds$salt$hash
+    $salt = bin2hex(random_bytes(16));
+    $rounds = 100000;
+    return 'pbkdf2_sha256$' . $rounds . '$' . $salt . '$' . hash_pbkdf2('sha256', $pin, hex2bin($salt), $rounds, 64);
+}
+
+function fppremotebuttonsSetting($key, $default) {
+    $value = ReadSettingFromFile($key, FPPREMOTEBUTTONS_REPO);
+    return ($value === false || $value === null || $value === '') ? $default : $value;
+}
+
+// Whether alert keys are saved, and only their last 4 characters, so the owner can tell which.
+function fppremotebuttonsPushoverSummary($secrets) {
+    $keys = isset($secrets['pushover']) ? $secrets['pushover'] : array();
+    if (empty($keys['user_key']) || empty($keys['api_token'])) {
+        return false;
+    }
+    return array('user' => substr($keys['user_key'], -4), 'token' => substr($keys['api_token'], -4));
+}
+
+// GET state: everything the settings page shows.
+function fppremotebuttonsState() {
+    $settings = fppremotebuttonsRead('settings.json', null);
+    $secrets = fppremotebuttonsRead('secrets.json', array());
+    $tokens = isset($secrets['tokens']) ? $secrets['tokens'] : array();
+    $pins = isset($secrets['pins']) ? $secrets['pins'] : array();
+    $links = array();
+    if ($settings && isset($settings['links'])) {
+        foreach ($settings['links'] as $link) {
+            $link['token'] = isset($tokens[$link['id']]) ? $tokens[$link['id']] : '';
+            array_push($links, $link);
+        }
+    }
+    $hasPin = array();
+    foreach ($pins as $profile => $hash) {
+        $hasPin[$profile] = true;
+    }
+    $active = trim((string)shell_exec('systemctl is-active fpp-remote-buttons.service 2>/dev/null'));
+    return fppremotebuttonsReply(array(
+        'ok' => $settings !== null,
+        'error' => $settings === null ? 'The settings file is missing or unreadable. Reinstall the plugin.' : null,
+        'settings' => $settings,
+        'links' => $links,
+        'pins' => (object)$hasPin,
+        'pushover' => fppremotebuttonsPushoverSummary($secrets),
+        'enabled' => fppremotebuttonsSetting('RemoteButtonsEnabled', '0') === '1',
+        'port' => intval(fppremotebuttonsSetting('RemoteButtonsPort', '8098')),
+        'running' => $active === 'active',
+    ));
+}
+
+// POST save {settings}: buttons, profiles, links (without tokens), title, notice, hours.
+function fppremotebuttonsSaveSettings() {
+    $body = fppremotebuttonsBody();
+    $new = isset($body['settings']) && is_array($body['settings']) ? $body['settings'] : null;
+    if ($new === null) {
+        return fppremotebuttonsReply(array('ok' => false, 'error' => 'No settings were sent.'));
+    }
+    $secrets = fppremotebuttonsRead('secrets.json', array());
+    $tokens = isset($secrets['tokens']) ? $secrets['tokens'] : array();
+    $pins = isset($secrets['pins']) ? $secrets['pins'] : array();
+
+    // Tokens and PINs are never taken from the browser: new links get a new token here.
+    $keepTokens = array();
+    $links = isset($new['links']) && is_array($new['links']) ? $new['links'] : array();
+    foreach ($links as $i => $link) {
+        unset($links[$i]['token']);
+        $id = isset($link['id']) ? (string)$link['id'] : '';
+        $keepTokens[$id] = isset($tokens[$id]) ? $tokens[$id] : fppremotebuttonsToken();
+    }
+    $new['links'] = array_values($links);
+    $keepPins = array();
+    $profiles = isset($new['profiles']) && is_array($new['profiles']) ? $new['profiles'] : array();
+    foreach ($profiles as $i => $profile) {
+        unset($profiles[$i]['pin']);
+        $id = isset($profile['id']) ? (string)$profile['id'] : '';
+        if (isset($pins[$id])) {
+            $keepPins[$id] = $pins[$id];
+        }
+    }
+    $new['profiles'] = array_values($profiles);
+    $secrets['tokens'] = (object)$keepTokens;
+    $secrets['pins'] = (object)$keepPins;
+
+    $check = json_decode((string)fppremotebuttonsTool('validate', json_encode(array('settings' => $new, 'secrets' => $secrets))), true);
+    if (!is_array($check)) {
+        return fppremotebuttonsReply(array('ok' => false, 'error' => 'Could not check the settings. See the plugin log.'));
+    }
+    if (!$check['ok']) {
+        return fppremotebuttonsReply(array('ok' => false, 'error' => $check['error']));
+    }
+    // Secrets first, so a new link's token exists before the guest service sees the link.
+    if (!fppremotebuttonsWrite('secrets.json', $secrets) || !fppremotebuttonsWrite('settings.json', $new)) {
+        return fppremotebuttonsReply(array('ok' => false, 'error' => 'Could not save. Check that the plugin is installed correctly.'));
+    }
+    fppremotebuttonsPausePlaylists($new);
+    fppremotebuttonsLog('settings saved');
+    return fppremotebuttonsState();
+}
+
+// Pause buttons insert a dark playlist of N minutes. Make the ones this plugin names
+// (RemoteButtons_Pause_<minutes>) when missing; the owner's own playlists are never touched.
+function fppremotebuttonsPausePlaylists($new) {
+    global $settings;
+    $dir = $settings['mediaDirectory'] . '/playlists';
+    foreach ((isset($new['buttons']) ? $new['buttons'] : array()) as $b) {
+        $a = isset($b['action']) ? $b['action'] : array();
+        if (!isset($a['type'], $a['playlist'], $a['minutes']) || $a['type'] !== 'pause') {
+            continue;
+        }
+        $minutes = intval($a['minutes']);
+        if ($a['playlist'] !== 'RemoteButtons_Pause_' . $minutes || $minutes < 1 || $minutes > 720) {
+            continue;
+        }
+        $path = $dir . '/' . $a['playlist'] . '.json';
+        if (!is_dir($dir) || file_exists($path)) {
+            continue;
+        }
+        $seconds = $minutes * 60;
+        $playlist = array(
+            'name' => $a['playlist'], 'version' => 4, 'repeat' => 0, 'loopCount' => 0,
+            'desc' => "Remote Buttons: $minutes dark minutes", 'random' => 0,
+            'leadIn' => array(), 'leadOut' => array(),
+            'mainPlaylist' => array(array('type' => 'pause', 'enabled' => 1, 'playOnce' => 0, 'duration' => $seconds)),
+            'playlistInfo' => array('total_duration' => $seconds, 'total_items' => 1),
+        );
+        if (file_put_contents($path, json_encode($playlist, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n") !== false) {
+            fppremotebuttonsLog("created playlist {$a['playlist']}");
+        }
+    }
+}
+
+// POST link-reset {id}: a new link for one person. The old one stops working.
+function fppremotebuttonsResetLink() {
+    $body = fppremotebuttonsBody();
+    $id = isset($body['id']) ? (string)$body['id'] : '';
+    $secrets = fppremotebuttonsRead('secrets.json', array());
+    if ($id === '' || !isset($secrets['tokens'][$id])) {
+        return fppremotebuttonsReply(array('ok' => false, 'error' => 'Save the person first.'));
+    }
+    $secrets['tokens'][$id] = fppremotebuttonsToken();
+    if (!fppremotebuttonsWrite('secrets.json', $secrets)) {
+        return fppremotebuttonsReply(array('ok' => false, 'error' => 'Could not save.'));
+    }
+    fppremotebuttonsLog('a link was replaced');
+    return fppremotebuttonsState();
+}
+
+// POST pin {profile, pin}: set a 4-digit PIN, or clear it with an empty pin.
+function fppremotebuttonsSetPin() {
+    $body = fppremotebuttonsBody();
+    $profile = isset($body['profile']) ? (string)$body['profile'] : '';
+    $pin = isset($body['pin']) ? (string)$body['pin'] : '';
+    $settings = fppremotebuttonsRead('settings.json', array());
+    $known = false;
+    foreach ((isset($settings['profiles']) ? $settings['profiles'] : array()) as $p) {
+        $known = $known || (isset($p['id']) && $p['id'] === $profile);
+    }
+    if (!$known) {
+        return fppremotebuttonsReply(array('ok' => false, 'error' => 'Save the profile first.'));
+    }
+    if ($pin !== '' && !preg_match('/^[0-9]{4}$/', $pin)) {
+        return fppremotebuttonsReply(array('ok' => false, 'error' => 'A PIN is 4 digits.'));
+    }
+    $secrets = fppremotebuttonsRead('secrets.json', array());
+    $pins = isset($secrets['pins']) ? $secrets['pins'] : array();
+    if ($pin === '') {
+        unset($pins[$profile]);
+    } else {
+        $pins[$profile] = fppremotebuttonsHashPin($pin);
+    }
+    $secrets['pins'] = (object)$pins;
+    if (!fppremotebuttonsWrite('secrets.json', $secrets)) {
+        return fppremotebuttonsReply(array('ok' => false, 'error' => 'Could not save.'));
+    }
+    fppremotebuttonsLog($pin === '' ? 'a PIN was removed' : 'a PIN was set');
+    return fppremotebuttonsState();
+}
+
+// POST pushover {user_key, api_token} or {clear: true}
+function fppremotebuttonsSetPushover() {
+    $body = fppremotebuttonsBody();
+    $secrets = fppremotebuttonsRead('secrets.json', array());
+    if (!empty($body['clear'])) {
+        unset($secrets['pushover']);
+    } else {
+        $user = trim(isset($body['user_key']) ? (string)$body['user_key'] : '');
+        $token = trim(isset($body['api_token']) ? (string)$body['api_token'] : '');
+        if (!preg_match('/^[A-Za-z0-9]{20,40}$/', $user) || !preg_match('/^[A-Za-z0-9]{20,40}$/', $token)) {
+            return fppremotebuttonsReply(array('ok' => false, 'error' => 'Those don\'t look like Pushover keys (letters and numbers, about 30 long).'));
+        }
+        $secrets['pushover'] = array('user_key' => $user, 'api_token' => $token);
+    }
+    if (!fppremotebuttonsWrite('secrets.json', $secrets)) {
+        return fppremotebuttonsReply(array('ok' => false, 'error' => 'Could not save.'));
+    }
+    fppremotebuttonsLog(!empty($body['clear']) ? 'alerts turned off' : 'alert keys saved');
+    return fppremotebuttonsState();
+}
+
+// POST pushover-test: sends one test alert with the saved keys.
+function fppremotebuttonsTestPushover() {
+    $secrets = fppremotebuttonsRead('secrets.json', array());
+    $keys = isset($secrets['pushover']) ? $secrets['pushover'] : array();
+    $result = json_decode((string)fppremotebuttonsTool('test-alert', json_encode((object)$keys)), true);
+    return fppremotebuttonsReply(is_array($result) ? $result : array('ok' => false, 'error' => 'Could not send. See the plugin log.'));
+}
+
+// POST service {enabled, port}: turns the button page on or off. A watcher applies it as root.
+function fppremotebuttonsSetService() {
+    $body = fppremotebuttonsBody();
+    $port = isset($body['port']) ? intval($body['port']) : 8098;
+    if ($port <= 1024 || $port > 65535) {
+        return fppremotebuttonsReply(array('ok' => false, 'error' => 'The port is a number from 1025 to 65535.'));
+    }
+    WriteSettingToFile('RemoteButtonsPort', (string)$port, FPPREMOTEBUTTONS_REPO);
+    WriteSettingToFile('RemoteButtonsEnabled', empty($body['enabled']) ? '0' : '1', FPPREMOTEBUTTONS_REPO);
+    fppremotebuttonsLog('button page turned ' . (empty($body['enabled']) ? 'off' : 'on'));
+    sleep(2);   // give the watcher a moment, so the reply shows the new state
+    return fppremotebuttonsState();
+}
+
+// GET activity: the press log, newest first.
+function fppremotebuttonsActivity() {
+    $lines = @file(fppremotebuttonsPath('audit.log'), FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+    $entries = array();
+    foreach (array_reverse($lines ? array_slice($lines, -500) : array()) as $line) {
+        $entry = json_decode($line, true);
+        if (is_array($entry)) {
+            array_push($entries, $entry);
+        }
+    }
+    return fppremotebuttonsReply(array('ok' => true, 'entries' => $entries));
+}
+
+// POST activity-clear: deletes the whole press log.
+function fppremotebuttonsClearActivity() {
+    $path = fppremotebuttonsPath('audit.log');
+    $ok = !file_exists($path) || file_put_contents($path, '', LOCK_EX) !== false;
+    fppremotebuttonsLog('press log deleted');
+    return fppremotebuttonsReply(array('ok' => $ok));
+}
+
+// POST qr {text}: a QR code (SVG) for a link.
+function fppremotebuttonsQr() {
+    $body = fppremotebuttonsBody();
+    $text = isset($body['text']) ? (string)$body['text'] : '';
+    if ($text === '' || strlen($text) > 500) {
+        return fppremotebuttonsReply(array('ok' => false, 'error' => 'Nothing to encode.'));
+    }
+    $svg = fppremotebuttonsTool('qr', $text);
+    return fppremotebuttonsReply(array('ok' => strpos((string)$svg, '<svg') !== false, 'svg' => $svg));
+}
+// GET remote: Tailscale's state for the Remote access tab (read as fpp; nothing is changed).
+function fppremotebuttonsRemote() {
+    $port = intval(fppremotebuttonsSetting('RemoteButtonsPort', '8098'));
+    $out = fppremotebuttonsTool('status', '', 'remote_buttons.tsctl', array(fppremotebuttonsPath('data'), (string)$port));
+    $status = json_decode((string)$out, true);
+    if (!is_array($status)) {
+        return fppremotebuttonsReply(array('ok' => false, 'error' => 'Could not read Tailscale\'s state. See the plugin log.'));
+    }
+    $status['ok'] = true;
+    $status['want'] = array(
+        'install' => fppremotebuttonsSetting('RemoteButtonsTailscaleInstall', '0') === '1',
+        'funnel' => fppremotebuttonsSetting('RemoteButtonsFunnel', '') === '1',
+        // The way in chosen on the Remote access tab: "home" or "tailscale" ("" before the first choice).
+        'access' => fppremotebuttonsSetting('RemoteButtonsAccess', ''),
+    );
+    return fppremotebuttonsReply($status);
+}
+
+// POST remote {action}: asks the root watcher (scripts/apply.sh) to install Tailscale, start a
+// login, or turn the plugin's Funnel entry on or off, or records the chosen way in. Only these
+// values, nothing else.
+function fppremotebuttonsRemoteAction() {
+    $body = fppremotebuttonsBody();
+    $action = isset($body['action']) ? (string)$body['action'] : '';
+    switch ($action) {
+        case 'install':
+            WriteSettingToFile('RemoteButtonsTailscaleInstall', '1', FPPREMOTEBUTTONS_REPO);
+            break;
+        case 'connect':
+            WriteSettingToFile('RemoteButtonsTailscaleConnect', (string)time(), FPPREMOTEBUTTONS_REPO);
+            break;
+        case 'funnel-on':
+            // The owner's click also resets the safety switch, including a "stay off" second trip.
+            fppremotebuttonsWrite('breaker.json', array('tripped' => false, 'trips' => array()));
+            WriteSettingToFile('RemoteButtonsFunnel', '1', FPPREMOTEBUTTONS_REPO);
+            break;
+        case 'funnel-off':
+            WriteSettingToFile('RemoteButtonsFunnel', '0', FPPREMOTEBUTTONS_REPO);
+            break;
+        case 'use-home':
+            // Home network only: turn the plugin's Funnel entry off. Tailscale itself stays installed and signed in.
+            WriteSettingToFile('RemoteButtonsAccess', 'home', FPPREMOTEBUTTONS_REPO);
+            WriteSettingToFile('RemoteButtonsFunnel', '0', FPPREMOTEBUTTONS_REPO);
+            break;
+        case 'use-tailscale':
+            // Only shows the Tailscale steps; nothing is installed or published until those buttons are clicked.
+            WriteSettingToFile('RemoteButtonsAccess', 'tailscale', FPPREMOTEBUTTONS_REPO);
+            break;
+        default:
+            return fppremotebuttonsReply(array('ok' => false, 'error' => 'Unknown action.'));
+    }
+    fppremotebuttonsLog("remote access: $action");
+    if (!defined('FPPREMOTEBUTTONS_PYTHON')) {
+        sleep(2);   // give the watcher a moment, so the reply shows the change starting
+    }
+    return fppremotebuttonsRemote();
+}
+?>

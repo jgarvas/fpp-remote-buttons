@@ -1,0 +1,134 @@
+/* Remote Buttons settings page. Theme colors come from Bootstrap's variables (light and dark). */
+.rb .rb-narrow { max-width: 9rem; }
+.rb .rb-link-cell { min-width: 18rem; }
+.rb .rb-swatch {
+  display: inline-block; width: 1rem; height: 1rem; vertical-align: -0.15rem;
+  border-radius: 0.25rem; border: 1px solid var(--bs-border-color);
+}
+/* A QR code must stay dark on light to scan, in either theme. */
+.rb .rb-qr-box { max-width: 12rem; padding: 0.5rem; border-radius: 0.375rem; }
+.rb .rb-qr-box svg { display: block; width: 100%; height: auto; }
+.rb .rb-pre { white-space: pre-wrap; max-height: 12rem; overflow: auto; }
+
+/* Time fields wide enough for "10:30 PM" in every browser. */
+.rb-time { width: 9rem; }
+/* The (i) next to a setting, and the text it shows when clicked. */
+#rb .rb-info { text-decoration: none; line-height: 1; margin-left: 0.25rem; vertical-align: baseline; }
+#rb .rb-tip { max-width: 48rem; }
+
+/* Way-in cards on the Remote access tab. Body text colour, not the button's blue, so they read well in
+   FPP's dark theme, including the dimmed "Coming soon" ones; the chosen card keeps Bootstrap's filled look. */
+#rb .rb-mode-card { white-space: normal; font-weight: normal; color: var(--bs-body-color); border-color: var(--bs-border-color); }
+#rb .rb-mode-card:hover { border-color: var(--bs-primary); background-color: transparent; color: var(--bs-body-color); }
+#rb .btn-check:checked + .rb-mode-card {
+  color: var(--bs-btn-active-color); background-color: var(--bs-btn-active-bg); border-color: var(--bs-btn-active-border-color);
+}
+
+/* Checkboxes and radios. FPP sizes every checkbox like a text box, so Bootstrap's usual layout (a
+   floated box in a fixed gutter) runs into the label. Lay each one out as box + label side by side,
+   centred, with a fixed gap, whatever size FPP draws the box. */
+#rb .form-check { display: flex; align-items: center; gap: 0.6rem; padding-left: 0; min-height: 0; margin-bottom: 0.35rem; }
+#rb .form-check .form-check-label { margin: 0; }
+#rb input.form-check-input[type='checkbox'], #rb input.form-check-input[type='radio'] {
+  float: none; flex: none; margin: 0; padding: 0; width: 1.25rem; height: 1.25rem;
+}
+/* FPP draws every ticked checkbox as a green box with a 22 px check image: shrink the image to fit our
+   boxes (as FPP does in its own tables), and draw the on/off switch as a real switch with a sliding knob. */
+#rb input.form-check-input[type='checkbox']:checked { background-size: 0.75rem; }
+#rb .form-switch input.form-check-input[type='checkbox'] {
+  width: 2.6rem; height: 1.4rem; border-radius: 2rem;
+  background-image: var(--bs-form-switch-bg); background-repeat: no-repeat; background-position: left center; background-size: contain;
+}
+#rb .form-switch input.form-check-input[type='checkbox']:checked {
+  background-color: var(--bs-success); border-color: var(--bs-success);
+  background-image: var(--bs-form-switch-bg); background-position: right center; background-size: contain;
+}
+#rb .rb-check-icon { width: 1rem; text-align: center; }
+
+/* Links inside alerts: use the alert's own text colour. FPP's dark theme otherwise draws them in a
+   colour close to the alert's background, so they only show on hover. */
+#rb .alert a, #rb .alert a:visited { color: inherit; text-decoration: underline; font-weight: 600; }
+#rb .alert a:hover { color: inherit; text-decoration-thickness: 2px; }
+
+/* Buttons tab: each button in its own outlined row, with a little space between them (and none of FPP's list indent). */
+#rb #rb-button-list { padding-left: 0; }
+#rb #rb-button-list > .list-group-item {
+  border: 1px solid var(--bs-border-color); border-radius: var(--bs-border-radius); margin-bottom: 0.5rem; padding: 0.6rem 0.9rem;
+}
+
+/* The option to click next, right after "I understand the risks". */
+#rb .rb-mode-card.rb-mode-next { border: 2px solid var(--bs-primary); box-shadow: 0 0 0 0.2rem color-mix(in srgb, var(--bs-primary) 35%, transparent); }
+/* The public base address: shown as text, not a link, since on its own it only ever says "Not found". */
+#rb .rb-base-url { word-break: break-all; }
+
+/* Status checklist: the text takes the row; on a phone the tab button drops below it instead of squeezing it. */
+#rb .rb-check { display: grid; grid-template-columns: 1rem 1fr auto; align-items: center; column-gap: 0.9rem; row-gap: 0.3rem; }
+#rb .rb-check .rb-goto { grid-column: 3; }
+@media (max-width: 575.98px) {
+  #rb .rb-check { grid-template-columns: 1rem 1fr; align-items: start; }
+  #rb .rb-check .rb-goto { grid-column: 2; justify-self: start; }
+}
+#rb .rb-hour-box { width: 6rem; flex: none; }
+#rb .rb-l-profile { min-width: 8rem; }
+
+/* People table on a phone: one block per person instead of a table that scrolls sideways. */
+@media (max-width: 575.98px) {
+  #rb .rb-people thead { display: none; }
+  #rb .rb-people tr { display: block; padding: 0.5rem 0; border-bottom: 1px solid var(--bs-border-color); }
+  #rb .rb-people td { display: flex; align-items: center; gap: 0.75rem; border: 0; padding: 0.25rem 0; }
+  #rb .rb-people td[data-label]::before { content: attr(data-label); min-width: 4.5rem; color: var(--bs-secondary-color); }
+  #rb .rb-people td.rb-l-name { font-weight: 600; }
+  #rb .rb-people .rb-link-cell { min-width: 0; flex-wrap: wrap; }
+}
+
+/* Buttons tab: a phone showing the button page. Colors match remote_buttons/templates/index.html. */
+#rb .rb-preview-side { position: sticky; top: 1rem; }
+#rb .rb-phone { max-width: 20rem; margin: 0 auto; padding: 0.9rem 0.6rem; border-radius: 2.2rem; background: #000;
+  border: 1px solid var(--bs-border-color); box-shadow: 0 0.5rem 1.5rem rgba(0, 0, 0, 0.25); }
+#rb .rb-phone-screen { min-height: 28rem; max-height: 36rem; overflow-y: auto; padding: 1.2rem 0.9rem 1.5rem; border-radius: 1.6rem;
+  background: #10151c; color: #eef2f6; font: 15px/1.4 system-ui, sans-serif; }
+#rb .rb-pv-title { font-size: 1.15rem; font-weight: 700; margin-bottom: 0.15rem; }
+#rb .rb-pv-state { color: #a9b6c4; margin-bottom: 1.1rem; font-size: 0.85rem; }
+#rb .rb-pv-btn { display: block; width: 100%; min-height: 3.6rem; margin: 0 0 0.6rem; padding: 0.6rem 0.8rem; border: 0;
+  border-radius: 0.65rem; font: inherit; font-weight: 600; text-align: center; cursor: pointer; }
+#rb .rb-pv-btn:hover { filter: brightness(1.12); }
+#rb .rb-pv-btn.rb-pv-pause { margin-top: 1.6rem; }
+#rb .rb-pv-btn.rb-pv-hidden { opacity: 0.45; outline: 2px dashed #a9b6c4; outline-offset: -2px; }
+#rb .rb-pv-note { display: block; font-size: 0.72rem; font-weight: 400; }
+#rb .rb-pv-empty { color: #a9b6c4; font-size: 0.85rem; }
+#rb .rb-pv-notice { margin-top: 1.4rem; color: #a9b6c4; font-size: 0.72rem; }
+
+/* Remote access: "How it connects" sits in the Tailscale card's bottom corner. */
+#rb .rb-topo-btn { position: absolute; right: 0.75rem; bottom: 0.75rem; z-index: 2; font-size: 0.8rem;
+  background-color: var(--bs-body-bg); color: var(--bs-body-color); border: 1px solid var(--bs-border-color); }
+#rb .rb-topo-btn:hover { border-color: var(--bs-primary); color: var(--bs-primary); }
+
+/* The drawing in the pop-up: theme colors, so it reads in light and dark. */
+#rb .rb-topo { width: 100%; height: auto; font-family: system-ui, sans-serif; }
+#rb .rb-topo text { fill: var(--bs-body-color); font-size: 11px; }
+#rb .rb-topo .t-zone { font-size: 12px; font-weight: 700; fill: var(--bs-secondary-color); letter-spacing: 0.04em; }
+#rb .rb-topo .t-home { fill: var(--bs-success); }
+#rb .rb-topo .t-label { font-size: 13px; font-weight: 700; }
+#rb .rb-topo .t-small { font-size: 10px; }
+#rb .rb-topo .t-bold { font-weight: 700; }
+#rb .rb-topo .t-muted { fill: var(--bs-secondary-color); }
+#rb .rb-topo .t-step { font-size: 11.5px; font-weight: 700; }
+#rb .rb-topo .t-out { fill: var(--bs-success); }
+#rb .rb-topo .t-visit, #rb .rb-topo .t-cloud { fill: var(--bs-primary); }
+#rb .rb-topo .t-cloud { font-size: 14px; font-weight: 700; }
+#rb .rb-topo .t-bad, #rb .rb-topo .t-blocked { fill: var(--bs-danger); }
+#rb .rb-topo .t-blocked { font-size: 18px; font-weight: 700; }
+#rb .rb-topo .home { fill: color-mix(in srgb, var(--bs-success) 7%, transparent); stroke: color-mix(in srgb, var(--bs-success) 50%, transparent); }
+#rb .rb-topo .router { fill: var(--bs-secondary-color); }
+#rb .rb-topo .cloud { fill: color-mix(in srgb, var(--bs-primary) 12%, transparent); stroke: var(--bs-primary); stroke-width: 1.5; }
+#rb .rb-topo .phone { fill: #10151c; stroke: var(--bs-border-color); }
+#rb .rb-topo .phone-screen { fill: #245c9c; }
+#rb .rb-topo .box { fill: var(--bs-body-bg); stroke: var(--bs-success); stroke-width: 2; }
+#rb .rb-topo .part-on { fill: color-mix(in srgb, var(--bs-success) 12%, transparent); stroke: var(--bs-success); }
+#rb .rb-topo .part-off { fill: var(--bs-tertiary-bg); stroke: var(--bs-border-color); stroke-dasharray: 4 3; }
+#rb .rb-topo .l-out { fill: none; stroke: var(--bs-success); stroke-width: 3; }
+#rb .rb-topo .l-back { fill: none; stroke: var(--bs-success); stroke-width: 2; stroke-dasharray: 6 4; }
+#rb .rb-topo .l-visit { fill: none; stroke: var(--bs-primary); stroke-width: 2.5; }
+#rb .rb-topo .l-blocked { fill: none; stroke: var(--bs-danger); stroke-width: 2; stroke-dasharray: 7 5; }
+#rb .rb-topo .f-out { fill: var(--bs-success); }
+#rb .rb-topo .f-visit { fill: var(--bs-primary); }

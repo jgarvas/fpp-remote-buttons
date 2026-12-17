@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+.pytest_cache/
+config.toml
+notify.toml
+*.json.local
+data/
+.DS_Store
+settings.json
+secrets.json
+
+# Full-size artwork masters: kept locally, not shipped with the plugin
+art/
+
+# Private planning notes and handoff files; never published.
+docs/

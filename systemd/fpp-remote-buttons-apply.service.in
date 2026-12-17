@@ -1,0 +1,8 @@
+# Installed by scripts/fpp_install.sh. Started by the .path unit when the on/off setting changes.
+[Unit]
+Description=Remote Buttons for FPP: start or stop the button page to match its setting
+
+[Service]
+Type=oneshot
+Environment=FPPDIR=@FPPDIR@
+ExecStart=/bin/bash @PLUGINDIR@/scripts/apply.sh

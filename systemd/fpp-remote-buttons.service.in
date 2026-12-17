@@ -1,0 +1,37 @@
+# Installed by scripts/fpp_install.sh from systemd/fpp-remote-buttons.service.in.
+# Enabled and started only by scripts/apply.sh, after the owner turns the button page on.
+[Unit]
+Description=Remote Buttons for FPP: the button page for invited people
+After=network-online.target fppd.service
+Wants=network-online.target
+
+[Service]
+User=fpp
+Group=fpp
+WorkingDirectory=@PLUGINDIR@
+Environment=LOGDIR=@LOGDIR@ PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -m remote_buttons.serve --data @MEDIADIR@/plugindata/fpp-remote-buttons --plugin-config @MEDIADIR@/config/plugin.fpp-remote-buttons
+Restart=on-failure
+RestartSec=5
+# Low priority, so it never competes with the show.
+Nice=10
+# Never more than half of one CPU core, whatever arrives from the internet.
+CPUQuota=50%
+MemoryMax=128M
+
+# It runs as fpp only to share its files with FPP's own pages. NoNewPrivileges stops it from ever
+# gaining more privileges; everything outside its data folder and log is read-only.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=@MEDIADIR@/plugindata/fpp-remote-buttons @LOGDIR@
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

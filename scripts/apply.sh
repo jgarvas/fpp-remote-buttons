@@ -1,0 +1,143 @@
+#!/bin/bash
+# Remote Buttons: make the player match the plugin's settings. Run as root by
+# fpp-remote-buttons-apply.service whenever config/plugin.fpp-remote-buttons changes, so the
+# plugin's page (which runs as fpp) never needs root. It reads only these settings, each from a
+# fixed set of values, and does only these things:
+#
+#   RemoteButtonsEnabled / RemoteButtonsPort   start, restart or stop the button page
+#   RemoteButtonsTailscaleInstall = 1          install Tailscale (pinned source), if missing
+#   RemoteButtonsTailscaleConnect = <number>   start a Tailscale login, when a new number appears
+#   RemoteButtonsFunnel = 1 / 0                add or remove the plugin's own Funnel entry
+#   (and plugindata/.../breaker.json)          the safety switch: off while "tripped" is true
+: "${FPPDIR:=/opt/fpp}"
+. "${FPPDIR}/scripts/common"
+
+REPO=fpp-remote-buttons
+SERVICE=fpp-remote-buttons.service
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
+CONF="${MEDIADIR}/config/plugin.${REPO}"
+DATA="${MEDIADIR}/plugindata/${REPO}"
+TS_DIR="${DATA}/tailscale"
+PLUGIN_LOG="${LOGDIR}/plugin-${REPO}.log"
+log() { echo "$(date '+%Y-%m-%d %H:%M:%S') apply: $*" >> "$PLUGIN_LOG"; }
+# The log is shared with the button page, which runs as fpp: keep it owned by fpp, like FPP's own logs.
+touch "$PLUGIN_LOG" && chown fpp:fpp "$PLUGIN_LOG" && chmod 0664 "$PLUGIN_LOG"
+
+setting() {   # the value of one `key = "value"` line, quotes optional
+    [ -f "$CONF" ] && sed -n "s/^$1[[:space:]]*=[[:space:]]*\"\{0,1\}\([^\"]*\)\"\{0,1\}[[:space:]]*\$/\1/p" "$CONF" | tail -n 1
+}
+PORT="$(setting RemoteButtonsPort)"
+case "$PORT" in ''|*[!0-9]*) PORT=8098 ;; esac
+
+# --- The button page ---------------------------------------------------------------------
+applied="${DATA}/.applied"          # what was last applied; fpp_install.sh removes it to force a restart
+if [ "$(setting RemoteButtonsEnabled)" = "1" ]; then
+    want="on $PORT"
+    if [ "$(cat "$applied" 2>/dev/null)" != "$want" ] || ! systemctl is-active --quiet "$SERVICE"; then
+        systemctl enable "$SERVICE" 2>/dev/null
+        if systemctl restart "$SERVICE"; then
+            log "button page on (port $PORT)"
+        else
+            log "button page failed to start; see this log and: journalctl -u $SERVICE"
+        fi
+        [ -d "$DATA" ] && echo "$want" > "$applied"
+    fi
+else
+    if systemctl is-enabled --quiet "$SERVICE" 2>/dev/null || systemctl is-active --quiet "$SERVICE"; then
+        systemctl disable --now "$SERVICE" 2>/dev/null
+        log "button page off"
+    fi
+    rm -f "$applied"
+fi
+
+# --- Tailscale ------------------------------------------------------------------------------
+py() { (cd "$HERE" && python3 -m remote_buttons.tsctl "$@"); }
+ts_file() {   # an output file the settings page (user fpp) can read
+    install -d -m 0700 -o fpp -g fpp "$TS_DIR"
+    : > "$TS_DIR/$1"; chown fpp:fpp "$TS_DIR/$1"; chmod 0600 "$TS_DIR/$1"
+}
+job() {       # run a long step as its own job, so it outlives this script; output to a file
+    local name="$1" out="$2"; shift 2
+    ts_file "$out"
+    systemctl reset-failed "$name.service" 2>/dev/null
+    systemd-run --quiet --collect --unit="$name" -p StandardOutput="truncate:$TS_DIR/$out" \
+        -p StandardError=inherit -p TimeoutStopSec=5 "$@"
+}
+ts_state() { tailscale status --json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("BackendState",""))' 2>/dev/null; }
+
+# Install, only when asked and only if missing. Never part of fpp_install.sh (guidelines 4.4, 14.14).
+if [ "$(setting RemoteButtonsTailscaleInstall)" = "1" ] && ! command -v tailscale >/dev/null \
+        && ! systemctl is-active --quiet fpp-remote-buttons-ts-install.service; then
+    . "${REMOTE_BUTTONS_OS_RELEASE:-/etc/os-release}"   # tests point this elsewhere
+    case "${ID}:${VERSION_CODENAME}" in
+        debian:bookworm|debian:trixie)
+            log "installing Tailscale from pkgs.tailscale.com"
+            job fpp-remote-buttons-ts-install install.out /bin/bash "$HERE/scripts/tailscale-install.sh" "$VERSION_CODENAME" "$TS_DIR"
+            ;;
+        *)
+            ts_file install.out
+            echo "This player runs ${PRETTY_NAME:-an unknown system}. The plugin can install Tailscale on Debian 12 or 13 only; install it yourself from tailscale.com, then come back." > "$TS_DIR/install.out"
+            ;;
+    esac
+fi
+
+if command -v tailscale >/dev/null; then
+    # Log in: each click on Connect writes a new number; act once per number, only if needed.
+    want_connect="$(setting RemoteButtonsTailscaleConnect)"
+    case "$want_connect" in *[!0-9]*) want_connect="" ;; esac
+    if [ -n "$want_connect" ] && [ "$want_connect" != "$(cat "$TS_DIR/connect.done" 2>/dev/null)" ]; then
+        install -d -m 0700 -o fpp -g fpp "$TS_DIR"
+        echo "$want_connect" > "$TS_DIR/connect.done"
+        case "$(ts_state)" in
+            NeedsLogin|NoState|Stopped|"")
+                systemctl stop fpp-remote-buttons-ts-up.service 2>/dev/null
+                log "starting a Tailscale login"
+                # No flags: a bare "up" keeps every setting the owner may have chosen before.
+                job fpp-remote-buttons-ts-up up.out /usr/bin/timeout 900 tailscale up
+                ;;
+        esac
+    fi
+
+    # Funnel: only the plugin's own entry (the one whose "/" forwards to the button page).
+    want_funnel="$(setting RemoteButtonsFunnel)"
+    # The safety switch (remote_buttons/breaker.py) takes it off while tripped, without
+    # changing the owner's setting; it comes back when the trip clears.
+    tripped="$(python3 -c 'import json,sys; print(1 if json.load(open(sys.argv[1])).get("tripped") else 0)' "$DATA/breaker.json" 2>/dev/null)"
+    if [ "$want_funnel" = "1" ] && [ "$tripped" = "1" ]; then
+        want_funnel=0
+        safety=" by the safety switch"
+    fi
+    # Remote Buttons turned off: nothing to publish. The owner's "public" choice is kept, so turning
+    # Remote Buttons back on also puts it back on the internet.
+    if [ "$want_funnel" = "1" ] && [ "$(setting RemoteButtonsEnabled)" != "1" ]; then
+        want_funnel=0
+        safety=" because Remote Buttons is off"
+    fi
+    if [ "$want_funnel" = "1" ] && [ "$(ts_state)" = "Running" ]; then
+        mine="$(py ours "$PORT")"
+        if [ -z "$mine" ] && ! systemctl is-active --quiet fpp-remote-buttons-ts-funnel.service; then
+            # A changed button page port leaves an old entry behind: remove it first.
+            for old in $(cat "$TS_DIR/funnel.port" 2>/dev/null); do tailscale funnel --https="$old" off >/dev/null 2>&1; done
+            https="$(py funnel-port "$PORT")"
+            if [ -n "$https" ]; then
+                install -d -m 0700 -o fpp -g fpp "$TS_DIR"
+                echo "$https" > "$TS_DIR/funnel.port"
+                log "turning on Tailscale Funnel (https port $https)"
+                # Waits, up to 15 minutes, if Funnel must first be allowed on the tailnet.
+                job fpp-remote-buttons-ts-funnel funnel.out /usr/bin/timeout 900 \
+                    tailscale funnel --bg --https="$https" "http://127.0.0.1:$PORT"
+            else
+                ts_file funnel.out
+                echo "Funnel's ports (443, 8443, 10000) are all in use by other things on this player." > "$TS_DIR/funnel.out"
+            fi
+        fi
+    elif [ "$want_funnel" = "0" ]; then
+        systemctl stop fpp-remote-buttons-ts-funnel.service 2>/dev/null
+        mine="$(py ours "$PORT") $(cat "$TS_DIR/funnel.port" 2>/dev/null)"
+        for https in $(echo $mine | tr ' ' '\n' | sort -u); do
+            tailscale funnel --https="$https" off >/dev/null 2>&1 && log "Tailscale Funnel off${safety:-} (https port $https)"
+        done
+        rm -f "$TS_DIR/funnel.port"
+    fi
+fi
+exit 0

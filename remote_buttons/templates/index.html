@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="dark">
+<title>{{ title }}</title>
+<style nonce="{{ nonce }}">
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #10151c; color: #eef2f6; font: 18px/1.4 system-ui, sans-serif; }
+  main { max-width: 30rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+  h1 { font-size: 1.4rem; margin: 0 0 .25rem; }
+  #state { color: #a9b6c4; margin: 0 0 1.5rem; overflow-wrap: anywhere; }
+  button { display: block; width: 100%; min-height: 4.5rem; margin: 0 0 .75rem; padding: .75rem 1rem;
+           border: 0; border-radius: .75rem; background: #245c9c; color: #fff; font: inherit;
+           font-weight: 600; cursor: pointer; }
+  button.pause { margin-top: 2rem; }
+  button[hidden], #pinbox[hidden] { display: none; }
+  button:disabled { opacity: .5; cursor: wait; }
+  button:focus-visible, input:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+  .lock::after { content: " 🔒"; }
+  {% for b in buttons %}
+  button[data-id="{{ b.id }}"] { background: {{ b.bg }}; color: {{ b.fg }}; }
+  {% endfor %}
+  #pinbox { margin: 1rem 0 0; padding: 1rem; border-radius: .75rem; background: #1c2633; }
+  #pinbox label { display: block; margin: 0 0 .5rem; }
+  #pin { width: 100%; padding: .75rem; font: inherit; font-size: 1.6rem; letter-spacing: .5em;
+         text-align: center; border: 0; border-radius: .5rem; background: #0b0f14; color: #fff; }
+  #pinbox .row { display: flex; gap: .75rem; margin-top: .75rem; }
+  #pinbox .row button { min-height: 3.25rem; margin: 0; }
+  #pinok { background: #1f6b43; }
+  #pincancel { background: #3a4656; }
+  #message { min-height: 3.5rem; margin: 1rem 0 0; padding: .9rem 1rem; border-radius: .75rem; }
+  #message.good { background: #173d2a; }
+  #message.bad { background: #4a2020; }
+  #notice { margin: 2rem 0 0; color: #a9b6c4; font-size: .8rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>{{ title }}</h1>
+  <p id="state">Checking the show…</p>
+  {% for b in buttons %}
+  <button type="button" class="action {{ b.kind }}{{ ' lock' if b.pin }}" data-id="{{ b.id }}" data-confirm="{{ b.confirm }}"{{ ' hidden' if b.kind == 'resume' }}>{{ b.label }}</button>
+  {% endfor %}
+  <div id="pinbox" hidden>
+    <label for="pin">Enter the 4-digit PIN</label>
+    <input id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="4" pattern="[0-9]*">
+    <div class="row"><button type="button" id="pinok">OK</button><button type="button" id="pincancel">Cancel</button></div>
+  </div>
+  <p id="message" role="status" aria-live="polite"></p>
+  {% if notice %}<p id="notice">{{ notice }}</p>{% endif %}
+</main>
+<script nonce="{{ nonce }}">
+  const stateEl = document.getElementById("state");
+  const messageEl = document.getElementById("message");
+  const buttons = [...document.querySelectorAll("button.action")];
+  const pinbox = document.getElementById("pinbox");
+  const pinInput = document.getElementById("pin");
+  let waiting = null;   // the button to press again once the PIN is accepted
+
+  function show(text, kind) { messageEl.textContent = text; messageEl.className = kind; }
+  function busy(on) { buttons.forEach(x => x.disabled = on); }
+
+  async function refresh() {
+    if (document.hidden) return;
+    try {
+      const r = await fetch("api/status");
+      if (!r.ok) throw new Error(r.status);
+      const s = await r.json();
+      stateEl.textContent = {
+        playing: s.now_playing ? `Now playing: ${s.now_playing}` : "The show is running.",
+        stopped: "The show is not running.",
+        lights: "Something else is on. The show is on hold.",
+        offline: "Can't reach the show right now.",
+        paused: `Paused. Continues in about ${Math.max(1, Math.ceil(s.resume_in / 60))} min.`,
+      }[s.state];
+      document.querySelectorAll("button.resume").forEach(b => b.hidden = !s.can_resume);
+    } catch { stateEl.textContent = "Can't reach the server."; }
+  }
+
+  async function press(b, confirmed) {
+    if (!confirmed && b.dataset.confirm && !confirm(b.dataset.confirm)) return;
+    busy(true);
+    show("Sending…", "");
+    try {
+      const r = await fetch("api/trigger/" + encodeURIComponent(b.dataset.id), { method: "POST" });
+      const d = await r.json();
+      if (d.pin_required) {
+        waiting = b;
+        pinbox.hidden = false;
+        pinInput.value = "";
+        pinInput.focus();
+      }
+      show(d.message, d.ok ? "good" : "bad");
+    } catch { show("No answer from the server. Check your connection and try again.", "bad"); }
+    busy(false);
+    refresh();
+  }
+
+  async function sendPin() {
+    const b = waiting;
+    try {
+      const r = await fetch("api/pin", { method: "POST", headers: { "Content-Type": "application/json" },
+                                         body: JSON.stringify({ pin: pinInput.value }) });
+      const d = await r.json();
+      if (!d.ok) { show(d.message, "bad"); pinInput.value = ""; if (r.status === 429) closePin(); return; }
+      closePin();
+      if (b) press(b, true);
+    } catch { show("No answer from the server. Check your connection and try again.", "bad"); }
+  }
+
+  function closePin() { pinbox.hidden = true; waiting = null; }
+
+  buttons.forEach(b => b.addEventListener("click", () => press(b, false)));
+  document.getElementById("pinok").addEventListener("click", sendPin);
+  document.getElementById("pincancel").addEventListener("click", () => { closePin(); show("", ""); });
+  pinInput.addEventListener("keydown", e => { if (e.key === "Enter") sendPin(); });
+  document.addEventListener("visibilitychange", refresh);
+  refresh();
+  setInterval(refresh, 10000);
+</script>
+</body>
+</html>

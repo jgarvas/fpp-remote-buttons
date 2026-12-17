@@ -1,0 +1,305 @@
+"""The guest side: secret-link pages and the small JSON API the page calls.
+
+Only these routes exist. Everything else, including any wrong token, is a 404.
+"""
+import logging
+from datetime import datetime
+import math
+import os
+import secrets
+import threading
+import time
+from pathlib import Path
+
+from flask import Flask, abort, g, jsonify, redirect, render_template, request
+
+from .alerts import Alerts
+from .breaker import Breaker
+from .config import load
+from .fpp import FPPError
+from .pins import COOKIE
+from .relay import Relay, now_playing
+
+log = logging.getLogger("remote-buttons")
+
+DEFAULT_COLORS = {"aa": "#245c9c", "announce": "#245c9c", "pause": "#7a5200", "resume": "#1f6b43",
+                  "playlist": "#e8edf2", "stop": "#a32626", "command": "#4b5563"}
+
+
+def text_color(background):
+    """White or near-black, whichever reads better on the button's color."""
+    r, g_, b = (int(background[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    lum = sum(w * (c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4)
+              for w, c in zip((0.2126, 0.7152, 0.0722), (r, g_, b)))
+    return "#10151c" if lum > 0.35 else "#ffffff"
+
+
+class MissGuard:
+    """Slows down link guessing. An address that asks for LIMIT unknown links (or any page that
+    doesn't exist) within WINDOW seconds gets 429 for everything for BLOCK_SECONDS. Links are
+    43 random characters, so this is about scanners' load and noise more than real guessing.
+    Loopback is never blocked: without a working proxy setup every tunnel visitor would be it."""
+    LIMIT, WINDOW, BLOCK_SECONDS, MAX_TRACKED = 20, 600, 900, 5000
+
+    def __init__(self, clock=time.monotonic):
+        self.clock, self.lock = clock, threading.Lock()
+        self.misses, self.until = {}, {}
+        self.limit, self.block_seconds = self.LIMIT, self.BLOCK_SECONDS
+
+    def configure(self, protect):
+        self.limit, self.block_seconds = protect["miss_limit"], protect["block_minutes"] * 60
+
+    @staticmethod
+    def exempt(ip):
+        return not ip or ip.startswith("127.") or ip == "::1"
+
+    def blocked(self, ip):
+        if self.exempt(ip):
+            return False
+        with self.lock:
+            until = self.until.get(ip)
+            if until and until > self.clock():
+                return True
+            self.until.pop(ip, None)
+            return False
+
+    def miss(self, ip):
+        """Counts one miss. True when this miss starts a block."""
+        if self.exempt(ip):
+            return False
+        now = self.clock()
+        with self.lock:
+            if len(self.misses) >= self.MAX_TRACKED:      # bound memory under a wide scan
+                cutoff = now - self.WINDOW
+                self.misses = {k: v for k, v in self.misses.items() if v and v[-1] > cutoff}
+                self.until = {k: v for k, v in self.until.items() if v > now}
+                if len(self.misses) >= self.MAX_TRACKED:
+                    self.misses.clear()
+            recent = [t for t in self.misses.get(ip, []) if t > now - self.WINDOW] + [now]
+            if len(recent) >= self.limit:
+                self.misses.pop(ip, None)
+                self.until[ip] = now + self.block_seconds
+                return True
+            self.misses[ip] = recent
+            return False
+
+
+def create_app(config_path=None, secrets_path=None, data_dir=None, alerts=None,
+               reload_seconds=2.0, purge_every=6 * 3600, safety=True, breaker_clock=None, breaker_cpu=None):
+    """The guest app. Settings are re-read when their files change; a broken edit keeps the last
+    good settings running."""
+    path = Path(config_path or os.environ["REMOTE_BUTTONS_CONFIG"]).resolve()
+    secrets_path = secrets_path or os.environ.get("REMOTE_BUTTONS_SECRETS")
+    alerts = alerts or Alerts()
+
+    def build(previous=None):
+        cfg = load(path, secrets_path)
+        if data_dir:
+            cfg["data_dir"] = str(data_dir)
+        alerts.configure(cfg.get("pushover"))
+        return Relay(cfg, path.parent, previous=previous, alerts=alerts)
+
+    def stamp():
+        return tuple(Path(f).stat().st_mtime_ns if f and Path(f).exists() else None
+                     for f in (path, secrets_path))
+
+    app = Flask(__name__, static_folder=None)
+    app.config["MAX_CONTENT_LENGTH"] = 1024
+    app.relay = build()
+    app.relay.purge_audit()
+    reload_lock = threading.Lock()
+    seen = {"stamp": stamp(), "checked": time.monotonic()}
+
+    @app.before_request
+    def reload_if_changed():
+        if time.monotonic() - seen["checked"] < reload_seconds or not reload_lock.acquire(blocking=False):
+            return
+        try:
+            seen["checked"] = time.monotonic()
+            now = stamp()
+            if now != seen["stamp"]:
+                seen["stamp"] = now
+                app.relay = build(app.relay)
+                app.guard.configure(app.relay.protect)
+                log.info("settings reloaded")
+        except (ValueError, KeyError, TypeError, OSError) as e:
+            log.error("new settings not loaded, still using the previous ones: %s", e)
+        finally:
+            reload_lock.release()
+
+    if purge_every:
+        def purge():
+            while True:
+                time.sleep(purge_every)
+                try:
+                    app.relay.purge_audit()
+                except OSError as e:
+                    log.error("could not purge old log entries: %s", e)
+        threading.Thread(target=purge, daemon=True).start()
+
+    guard = app.guard = MissGuard()
+    guard.configure(app.relay.protect)
+
+    def system_alert(title, message, urgent=True):
+        # Logged with the presses, and sent through Pushover if keys are saved; never "quiet".
+        relay = app.relay
+        relay.audit("Safety switch", "safety", "off" if urgent else "on", message=message)
+        alerts.send({"time": datetime.now(relay.tz).isoformat(timespec="seconds"), "who": "Remote Buttons",
+                     "action": "safety", "result": "off" if urgent else "on",
+                     "title": title, "message": message, "alert": "high" if urgent else "normal"})
+
+    app.breaker = Breaker(app.relay.data, lambda: app.relay.protect,
+                          alert=system_alert, **({"clock": breaker_clock} if breaker_clock else {}),
+                          **({"cpu": breaker_cpu} if breaker_cpu else {}))
+    app.system_alert = system_alert
+    if safety:
+        threading.Thread(target=app.breaker.run, daemon=True).start()
+
+    @app.before_request
+    def count_for_breaker():
+        app.breaker.hit(request.headers)
+
+    @app.before_request
+    def refuse_guessers():
+        if guard.blocked(request.remote_addr):
+            return "Too many requests. Try again later.", 429
+
+    @app.after_request
+    def count_misses(resp):
+        if resp.status_code == 404 and guard.miss(request.remote_addr):
+            log.warning("blocked an address for %d minutes after %d unknown links",
+                        guard.block_seconds // 60, guard.limit)
+        return resp
+
+    @app.errorhandler(404)
+    @app.errorhandler(405)
+    def not_found(e):
+        # The same few bytes for every miss: nothing that tells a scanner what answers here.
+        return "Not found\n", 404, {"Content-Type": "text/plain; charset=utf-8"}
+
+    @app.get("/favicon.ico")
+    def favicon():
+        # Browsers ask for this on every visit; answer so it never counts as a miss.
+        return "", 204
+
+    def require_user(token):
+        link = app.relay.user(token)
+        if link is None:
+            abort(404)
+        return link
+
+    def client_ip():
+        # For the log only; never used to grant access.
+        header = app.relay.client_ip_header
+        return (request.headers.get(header) if header else None) or request.remote_addr
+
+    def audit(link, action, result, **kw):
+        app.relay.audit(link["name"], action, result, client_ip(), profile=link["profile"], **kw)
+
+    def view(relay, link, b):
+        kind = relay.actions[b["id"]].type
+        bg = b.get("color") or DEFAULT_COLORS[kind]
+        return {"id": b["id"], "label": b["label"], "confirm": b.get("confirm", ""), "kind": kind,
+                "bg": bg, "fg": text_color(bg), "pin": relay.needs_pin(link, b["id"])}
+
+    @app.get("/<token>")
+    def add_slash(token):
+        require_user(token)
+        return redirect(f"{token}/")   # relative, so it works behind any proxy prefix
+
+    @app.get("/<token>/")
+    def index(token):
+        relay = app.relay
+        link = require_user(token)
+        audit(link, "open_page", "ok")
+        g.nonce = secrets.token_urlsafe(16)
+        return render_template("index.html", title=relay.title, notice=relay.notice, nonce=g.nonce,
+                               buttons=[view(relay, link, b) for b in relay.visible(link)])
+
+    @app.get("/<token>/api/status")
+    def status(token):
+        relay = app.relay
+        link = require_user(token)
+        try:
+            s = relay.fpp.status()
+        except FPPError:
+            return jsonify(state="offline")
+        if relay.is_paused(s):
+            return jsonify(state="paused", resume_in=int(s.get("seconds_remaining") or 0),
+                           can_resume=True)
+        if relay.is_running_extra(s):
+            return jsonify(state="lights", can_resume=relay.can_resume(link, s))
+        if relay.is_off(s):
+            return jsonify(state="stopped")
+        return jsonify(state="playing", now_playing=now_playing(s))
+
+    def https():
+        return request.is_secure or request.headers.get("X-Forwarded-Proto") == "https"
+
+    @app.post("/<token>/api/pin")
+    def pin(token):
+        relay = app.relay
+        link = require_user(token)
+        profile = relay.profile(link)
+        if "pin" not in profile:
+            abort(404)
+        body = request.get_json(silent=True)
+        entered = str(body.get("pin", "")) if isinstance(body, dict) else ""
+        outcome, extra = relay.pins.try_pin(link, profile, entered)
+        if outcome == "ok":
+            audit(link, "pin", "ok")
+            resp = jsonify(ok=True, message="PIN accepted.")
+            resp.set_cookie(COOKIE, relay.pins.cookie(link, profile),
+                            max_age=profile.get("pin_minutes", 15) * 60,
+                            httponly=True, samesite="Strict", secure=https())
+            return resp
+        if outcome == "wrong":
+            audit(link, "pin", "wrong")
+            tries = "1 try" if extra == 1 else f"{extra} tries"
+            return jsonify(ok=False, message=f"Wrong PIN. {tries} left."), 403
+        minutes = math.ceil(extra / 60)
+        if outcome == "locked_now":
+            # Always alert, even for quiet links: someone may be guessing.
+            audit(link, "pin", "locked", alert="high",
+                  message=f"Too many wrong PINs. Locked for {minutes} minutes.")
+        return jsonify(ok=False, message=f"Too many wrong PINs. Try again in {minutes} min."), 429
+
+    @app.post("/<token>/api/trigger/<button_id>")
+    def trigger(token, button_id):
+        relay = app.relay
+        link = require_user(token)
+        if not relay.allowed(link, button_id):
+            abort(404)
+        button = relay.buttons[button_id]
+        if relay.needs_pin(link, button_id):
+            wait = relay.pins.locked_for(link["id"])
+            if wait:
+                return jsonify(ok=False, message=(
+                    f"Too many wrong PINs. Try again in {math.ceil(wait / 60)} min.")), 429
+            if not relay.pins.valid(link, relay.profile(link), request.cookies.get(COOKIE)):
+                return jsonify(ok=False, pin_required=True,
+                               message="Enter the PIN to use this button."), 403
+        alert = relay.alert_for(link, button_id)
+        try:
+            result, message = relay.press(link, button_id)
+        except FPPError as e:
+            message = "Couldn't confirm that with the show. Try again, or tell the show's owner."
+            audit(link, button_id, "error", detail=str(e), button=button["label"], message=message,
+                  alert=alert)
+            return jsonify(ok=False, message=message), 502
+        audit(link, button_id, result, button=button["label"], message=message, alert=alert)
+        return jsonify(ok=result == "ok", message=message)
+
+    @app.after_request
+    def headers(resp):
+        nonce = g.get("nonce", "")
+        resp.headers["Cache-Control"] = "no-store"
+        resp.headers["Referrer-Policy"] = "no-referrer"
+        resp.headers["X-Robots-Tag"] = "noindex, nofollow"
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        resp.headers["Content-Security-Policy"] = (
+            f"default-src 'none'; connect-src 'self'; script-src 'nonce-{nonce}'; "
+            f"style-src 'nonce-{nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+        return resp
+
+    return app

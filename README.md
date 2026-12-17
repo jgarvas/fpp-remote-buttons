@@ -1,0 +1,133 @@
+# Remote Buttons for FPP
+
+Give neighbors, family and helpers their own link to a page of big show buttons on their phone.
+No app, no account and no password: each person gets a private link (and a QR code), and sees
+only the buttons you choose for them.
+
+Buttons can:
+
+- **play an announcement over the show** ("Please turn your radio down", "Please don't block
+  driveways"), fading the show music down while it plays and back up afterwards;
+- **pause** the show for some minutes, and **resume** it;
+- **play a playlist**, then carry on with the show;
+- **stop** the show, after the current song or right away;
+- **run an FPP show command** (effects, overlays, volume, outputs, playlists);
+- play an **Announcement Assistant** slot, if you use that plugin (it isn't required).
+
+FPP's own web interface is never shown to the people you invite. They can only press the
+buttons on their link.
+
+## Requirements
+
+- FPP 10.0 or later (any 10.x), on a Raspberry Pi or other FPP OS player.
+- To reach the buttons from away from home: a free [Tailscale](https://tailscale.com) account.
+  The plugin installs and sets up Tailscale for you. Without it, links work on your home
+  network.
+
+## Install
+
+In FPP, open **Content Setup > Plugin Manager**, find **Remote Buttons** and click Install. (If
+it isn't listed yet, paste `https://github.com/jgarvas/fpp-remote-buttons` into Plugin
+Manager's search box.) Then open **Content Setup > Remote Buttons**.
+
+## Getting started
+
+1. **Status**: turn **Remote Buttons** on. The checklist below the switch shows what's left
+   to set up, with a button to the right tab.
+2. **Buttons**: a new install starts with sample buttons. The two sample announcements need
+   audio files: upload short clips (3 to 10 seconds) in **Content Setup > File Manager >
+   Audio**, then choose them in each button. Until then, people don't see those buttons.
+3. **People & links**: add each person and choose their **profile** (which set of buttons they
+   get), then **Save changes**. Each person gets a link and a QR code to send them.
+4. **Remote access** (optional): read the warning, choose **I understand the risks**, then
+   **Tailscale Funnel**, and follow the four steps: a Tailscale account, Install Tailscale,
+   sign this player in, and Make the button page public. Everyone's links then work from
+   anywhere, on Wi-Fi or mobile data.
+
+The public address on its own (`https://<player>.<tailnet>.ts.net/`) always shows "Not found",
+on purpose. Only each person's link, with its private code, opens their buttons.
+
+## Keeping the show safe
+
+- **Links are keys.** Anyone who has a link can press its buttons. Give each person their own
+  link, and revoke one at any time on the People & links tab.
+- **Profiles** decide who sees which buttons. A profile can have a 4-digit **PIN** for its
+  "caution" buttons (stop, playlists, commands). After 5 wrong tries those buttons lock for 15
+  minutes, and the other buttons keep working.
+- **Limits** on each button (time between presses) and each profile (presses per hour, per
+  person), plus optional **hours** for announcements and pause.
+- **Only show commands.** A button can run only FPP's show commands. Commands that reach beyond
+  the show (reboot, scripts, URLs, settings, presets and If, which can run any other command)
+  and commands added by other plugins are refused.
+- **A safety switch.** If internet traffic gets heavy (by default 300 requests a minute, or the
+  button page and Tailscale using half the CPU for 90 seconds), the plugin takes the page off
+  the internet so the show keeps running. It tries again after 30 minutes, and stays off if it
+  trips twice in 12 hours. Addresses that keep trying wrong links are blocked for 15 minutes.
+  With FPP's interface level set to Advanced, these limits can be changed on the Advanced tab.
+- **Phone alerts** (optional) through [Pushover](https://pushover.net): for chosen buttons or
+  people, and whenever the safety switch trips.
+- Turning **Remote Buttons** off on the Status tab stops the button page everywhere, including
+  on the internet.
+
+## Privacy
+
+- **Kept on this player:** the names you give people, and a log of who pressed what, when, the
+  result and their IP address. The log is kept 30 days (you can change this) and can be
+  deleted from the Activity tab.
+- **Pushover** (only if you set it up): the person's name, the button and the result, sent to
+  your phone.
+- **Tailscale** (only if you turn it on): visitors' requests reach this player through
+  Tailscale's servers.
+- Nothing else leaves the player. No analytics.
+
+## Uninstall
+
+Plugin Manager's Uninstall removes the plugin's services, settings, people, links, log and its
+`RemoteButtons_Pause_<minutes>` playlists, and takes the button page off the internet. Tailscale
+is removed too, but only if the plugin installed it; a Tailscale you installed yourself is left
+alone.
+
+Plugin Manager's **Reinstall** keeps everything on FPP 10.4 and later. **On FPP 10.0 to 10.3,
+Reinstall erases your buttons, people and links** (everyone needs a new link), because those
+versions don't tell a plugin that an uninstall is part of a Reinstall. Updates keep everything
+on every version.
+
+## Coming later
+
+Cloudflare Tunnel (links on your own domain) and port forwarding are shown as "Coming soon" on
+the Remote access tab.
+
+## Credits
+
+The built-in announcements were inspired by the Announcement Assistant plugin, which Remote
+Buttons also works with. No code is shared.
+
+## For developers
+
+| Part | Where | Runs as |
+|---|---|---|
+| Settings page | `content.php`, `js/`, `css/` | FPP's web server |
+| Owner API (settings, links, PINs, alerts, log) | `api.php`, at `/api/plugin/fpp-remote-buttons/...` | FPP's web server |
+| The button page | `remote_buttons/` (Flask + waitress), port 8098 | `fpp-remote-buttons.service`, sandboxed |
+| On/off, port and Tailscale steps | `fpp-remote-buttons-apply.path` runs `scripts/apply.sh` | root |
+
+Data lives in `media/plugindata/fpp-remote-buttons/`; the log is
+`logs/plugin-fpp-remote-buttons.log` (no names, tokens or keys are written there).
+
+    python3 -m venv .venv && .venv/bin/pip install -r requirements.txt pytest jsonschema
+    .venv/bin/pytest -q          # PHP tests run too when php is installed
+
+Run the button page against a fake FPP:
+
+    cp config.example.json settings.json   # set url to "http://127.0.0.1:8099" and the tokens
+    .venv/bin/python tests/fake_fpp.py     # in one terminal
+    REMOTE_BUTTONS_CONFIG=settings.json .venv/bin/waitress-serve --listen 127.0.0.1:8098 \
+      --call 'remote_buttons:create_app'
+
+Try changes on a **development** FPP, never a show player. The script checks the hostname first:
+
+    dev/deploy-dev.sh fpp@fpp-dev.local
+
+## License
+
+[MIT](LICENSE)
