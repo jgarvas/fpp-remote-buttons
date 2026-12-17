@@ -1255,6 +1255,58 @@
     $('button[data-bs-target="#rb-tab-remote"]').on('shown.bs.tab', pollRemote);
     $('#rb').on('input change', '.rb-prot', readAdvanced);
     $('#rb-prot-reset').on('click', function () { delete draft.protect; renderAdvanced(); dirty(true); });
+
+    // Back up and restore: the plugin's own export file (FPP's settings backup leaves plugindata/ out).
+    $('#rb-export-private').on('change', function () { $('#rb-export-warn').prop('hidden', !this.checked); });
+    $('#rb-export').on('click', function () {
+      if (unsaved && !confirm('You have unsaved changes. The file has your settings as last saved. Export anyway?')) { return; }
+      call('POST', 'export', {private: $('#rb-export-private').is(':checked')}).then(function (r) {
+        var url = URL.createObjectURL(new Blob([JSON.stringify(r.file, null, 1)], {type: 'application/json'}));
+        $('<a>').attr({href: url, download: r.name}).appendTo('body')[0].click();
+        setTimeout(function () { URL.revokeObjectURL(url); $('a[download]').remove(); }, 1000);
+        toast(r.file.private ? 'Exported, with private data. Keep the file safe.' : 'Exported.');
+      }, fail);
+    });
+    $('#rb-import').on('click', function () {
+      var f = $('#rb-import-file')[0].files[0];
+      if (!f) { return fail('Choose an export file first.'); }
+      var reader = new FileReader();
+      reader.onload = function () {
+        var file;
+        try { file = JSON.parse(reader.result); } catch (e) { return fail('That file isn\'t a Remote Buttons export.'); }
+        var s = file && file.settings || {};
+        var count = function (a, one, many) { a = a || []; return a.length + ' ' + (a.length === 1 ? one : many); };
+        var q = 'Replace the buttons, profiles, people and page settings on this player with the file\'s?\n\n' +
+          'The file has ' + count(s.buttons, 'button', 'buttons') + ', ' + count(s.profiles, 'profile', 'profiles') + ' and ' +
+          count(s.links, 'person', 'people') + (file.exported ? ', exported ' + new Date(file.exported).toLocaleString() : '') + '.\n\n' +
+          (file.private ? 'It includes private data: people keep their links, and saved keys and tokens come along.' :
+            'It has no private data: people this player already knows keep their links; anyone else gets a new one.') +
+          (unsaved ? '\n\nYour unsaved changes here are lost.' : '');
+        if (!confirm(q)) { return; }
+        call('POST', 'import', {file: file}).then(function (r) {
+          var im = r.imported;
+          delete r.imported;
+          load(r);
+          dirty(false);
+          loadRemote();
+          var lines = ['<b>Imported.</b> ' + im.people + (im.people === 1 ? ' person' : ' people') +
+            (im.new ? ': ' + im.new + ' got a new link, shown on People &amp; links. Send them the new one.' : ', all with their links as before.')];
+          if (im.pins) { lines.push(im.pins + (im.pins === 1 ? ' PIN' : ' PINs') + ' in place.'); }
+          if (im.pushover) { lines.push('Alert keys imported.'); }
+          if (im.cloudflare || im.dns) {
+            lines.push((im.cloudflare ? 'The Cloudflare tunnel token' : '') + (im.cloudflare && im.dns ? ' and ' : '') +
+              (im.dns ? 'the port forwarding name and token' : '') + ' are saved. Finish on the Remote access tab.');
+          }
+          if (im.missing_audio.length) {
+            lines.push('<span class="text-warning-emphasis">Not on this player yet (copy them into Music with FPP\'s File Manager):</span> ' +
+              im.missing_audio.map(function (m) { return '<code>' + esc(m) + '</code>'; }).join(', '));
+          }
+          $('#rb-import-result').html('<div class="alert alert-success mb-0">' + lines.join('<br>') + '</div>').prop('hidden', false);
+          $('#rb-import-file').val('');
+        }, fail);
+      };
+      reader.readAsText(f);
+    });
     $('#rb-ts-steps').on('click', '.rb-ts-do', function () {
       var action = $(this).data('action');
       if (action === 'funnel-on' && !confirm('Publish the button page on the internet? Anyone with a person\'s link can then press their buttons from anywhere.')) { return; }

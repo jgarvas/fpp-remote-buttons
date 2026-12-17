@@ -345,6 +345,30 @@ function rbInfo($id, $text) {
       </div>
       <button type="button" id="rb-prot-reset" class="buttons btn-outline-secondary">Reset to defaults</button>
       <span class="small text-body-secondary ms-2">Click <b>Save changes</b> to apply.</span>
+
+      <h5 class="mt-5">Back up and restore</h5>
+      <p class="text-body-secondary">FPP's own settings backup doesn't include Remote Buttons' buttons, profiles and people. Export them to a file
+        here, and import it after a reinstall or on another player. Audio files aren't in it: copy those with FPP's File Manager.</p>
+      <div class="card mb-3"><div class="card-body">
+        <h6 class="card-title">Export</h6>
+        <div class="form-check mb-2">
+          <input class="form-check-input" type="checkbox" id="rb-export-private">
+          <label class="form-check-label" for="rb-export-private">Include private data: people's links, PINs, Pushover keys, and the
+            Cloudflare tunnel and DNS tokens</label>
+        </div>
+        <div id="rb-export-warn" class="alert alert-warning py-2 small" hidden><b>Keep this file like a password.</b> Anyone who has it can press
+          everyone's buttons, send alerts from your Pushover account and run your tunnel. Without private data, the file is safe to keep anywhere, but
+          after an import on another player everyone gets a new link and you enter the keys and tokens again.</div>
+        <button type="button" id="rb-export" class="buttons btn-outline-primary">Export to a file</button>
+      </div></div>
+      <div class="card"><div class="card-body">
+        <h6 class="card-title">Import</h6>
+        <p class="small text-body-secondary mb-2">Replaces the buttons, profiles, people and page settings on this player with the file's. Remote access
+          isn't turned on by an import.</p>
+        <input type="file" class="form-control form-control-sm mb-2 w-auto" id="rb-import-file" accept=".json,application/json" aria-label="Export file">
+        <button type="button" id="rb-import" class="buttons btn-outline-primary">Import</button>
+        <div id="rb-import-result" class="mt-3" hidden></div>
+      </div></div>
     </div>
 <?php } ?>
   </div>

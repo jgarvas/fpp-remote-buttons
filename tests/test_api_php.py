@@ -341,3 +341,121 @@ def test_port_forwarding_outside_port(media):
     r = call(media, "fppremotebuttonsRemoteAction", {"action": "pf-port", "outside": 443})
     assert r["ok"] and r["portforward"]["outside_port"] == 443
     assert not call(media, "fppremotebuttonsRemoteAction", {"action": "pf-port", "outside": 0})["ok"]
+
+
+# Export and import (the plugin's own backup)
+
+PERSON = {"id": "sam", "name": "Sam", "profile": "family", "quiet": False}
+
+
+def secrets(media):
+    return data(media, "secrets.json")
+
+
+def test_export_leaves_private_data_out_by_default(media):
+    add_person(media, PERSON)
+    call(media, "fppremotebuttonsSetPin", {"profile": "neighbor", "pin": "4321"})
+    call(media, "fppremotebuttonsSetPushover", {"user_key": "u" * 30, "api_token": "t" * 30})
+    call(media, "fppremotebuttonsRemoteAction", {"action": "cf-token", "token": CF_TOKEN})
+    r = call(media, "fppremotebuttonsExport", {})
+    text = json.dumps(r["file"])
+    assert r["file"]["format"] == "fpp-remote-buttons-export" and r["file"]["private"] is False
+    assert "secrets" not in r["file"] and "remote" not in r["file"] and "PRIVATE" not in r["name"]
+    assert [p["name"] for p in r["file"]["settings"]["links"]] == ["Sam"]
+    for secret in [secrets(media)["tokens"]["sam"], "u" * 30, "pbkdf2_sha256", CF_TOKEN]:
+        assert secret not in text
+
+
+def test_export_with_private_data(media):
+    add_person(media, PERSON)
+    call(media, "fppremotebuttonsSetPushover", {"user_key": "u" * 30, "api_token": "t" * 30})
+    call(media, "fppremotebuttonsRemoteAction", {"action": "cf-token", "token": CF_TOKEN})
+    call(media, "fppremotebuttonsRemoteAction", {"action": "pf-dns", "provider": "duckdns", "name": "myshow", "token": DUCK_TOKEN})
+    r = call(media, "fppremotebuttonsExport", {"private": True})
+    f = r["file"]
+    assert f["private"] and r["name"].endswith("-PRIVATE.json")
+    assert f["secrets"]["tokens"]["sam"] == secrets(media)["tokens"]["sam"]
+    assert f["secrets"]["pushover"]["user_key"] == "u" * 30
+    assert f["remote"] == {"cloudflare_token": CF_TOKEN, "dns": {"provider": "duckdns", "name": "myshow", "token": DUCK_TOKEN}}
+    assert "exported, with private" in (media / "logs/plugin-fpp-remote-buttons.log").read_text()
+    assert CF_TOKEN not in (media / "logs/plugin-fpp-remote-buttons.log").read_text()
+
+
+def fresh(tmp_path, name):
+    """A second player, as freshly installed."""
+    other = tmp_path / name
+    d = other / "plugindata" / "fpp-remote-buttons"
+    d.mkdir(parents=True)
+    for sub in ("logs", "config", "playlists", "music"):
+        (other / sub).mkdir()
+    shutil.copy(ROOT / "sample-settings.json", d / "settings.json")
+    (d / "secrets.json").write_text("{}")
+    return other
+
+
+def test_private_import_on_another_player_keeps_every_link(media, tmp_path):
+    add_person(media, PERSON)
+    call(media, "fppremotebuttonsSetPin", {"profile": "neighbor", "pin": "4321"})
+    call(media, "fppremotebuttonsSetPushover", {"user_key": "u" * 30, "api_token": "t" * 30})
+    call(media, "fppremotebuttonsRemoteAction", {"action": "cf-token", "token": CF_TOKEN})
+    call(media, "fppremotebuttonsRemoteAction", {"action": "pf-dns", "provider": "duckdns", "name": "myshow", "token": DUCK_TOKEN})
+    f = call(media, "fppremotebuttonsExport", {"private": True})["file"]
+    other = fresh(tmp_path, "other")
+    r = call(other, "fppremotebuttonsImport", {"file": f})
+    im = r["imported"]
+    assert im["people"] == 1 and im["kept"] == 1 and im["new"] == 0 and im["pins"] == 1
+    assert im["pushover"] and im["cloudflare"] and im["dns"]
+    assert secrets(other)["tokens"] == secrets(media)["tokens"] and secrets(other)["pins"] == secrets(media)["pins"]
+    assert (other / "plugindata/fpp-remote-buttons/cloudflare/token.env").read_text() == f"TUNNEL_TOKEN={CF_TOKEN}\n"
+    assert json.loads((other / "plugindata/fpp-remote-buttons/portforward/dns.json").read_text())["name"] == "myshow"
+    c = conf(other)
+    assert c.get("RemoteButtonsCloudflare") != "1" and c.get("RemoteButtonsPF") != "1" and c.get("RemoteButtonsEnabled") != "1"
+    assert sorted(im["missing_audio"]) == ["RemoteButtons/driveways.mp3", "RemoteButtons/radio-down.mp3", "RemoteButtons/show-break.mp3"]
+    # The imported link opens the same buttons on the new player.
+    app = create_app(other / "plugindata/fpp-remote-buttons/settings.json", other / "plugindata/fpp-remote-buttons/secrets.json",
+                     safety=False)
+    assert app.test_client().get(f"/{secrets(media)['tokens']['sam']}/").status_code == 200
+
+
+def test_plain_import_keeps_links_this_player_knows_and_makes_the_rest(media, tmp_path):
+    add_person(media, PERSON)
+    before = secrets(media)["tokens"]["sam"]
+    f = call(media, "fppremotebuttonsExport", {})["file"]
+    f["settings"]["links"].append({"id": "lee", "name": "Lee", "profile": "neighbor", "quiet": False})
+    r = call(media, "fppremotebuttonsImport", {"file": f})            # the same player
+    assert r["imported"]["kept"] == 1 and r["imported"]["new"] == 1
+    assert secrets(media)["tokens"]["sam"] == before and len(secrets(media)["tokens"]["lee"]) >= 32
+    other = fresh(tmp_path, "other")
+    r = call(other, "fppremotebuttonsImport", {"file": f})            # a new player: everyone gets a new link
+    assert r["imported"]["new"] == 2 and secrets(other)["tokens"]["sam"] != before
+    assert not r["imported"]["pushover"] and not r["imported"]["cloudflare"]
+
+
+@pytest.mark.parametrize("change, error", [
+    (lambda f: f.update(format="something-else"), "isn't a Remote Buttons export"),
+    (lambda f: f.update(version=2), "newer version"),
+    (lambda f: f.pop("settings"), "no settings"),
+    (lambda f: f["settings"]["buttons"].append({"id": "x"}), "Nothing was imported"),
+])
+def test_bad_import_files_change_nothing(media, change, error):
+    add_person(media, PERSON)
+    f = call(media, "fppremotebuttonsExport", {})["file"]
+    settings_before = (media / "plugindata/fpp-remote-buttons/settings.json").read_text()
+    secrets_before = secrets(media)
+    change(f)
+    r = call(media, "fppremotebuttonsImport", {"file": f})
+    assert not r["ok"] and error in r["error"]
+    assert (media / "plugindata/fpp-remote-buttons/settings.json").read_text() == settings_before
+    assert secrets(media) == secrets_before
+
+
+def test_import_ignores_malformed_private_data(media, tmp_path):
+    add_person(media, PERSON)
+    f = call(media, "fppremotebuttonsExport", {"private": True})["file"]
+    f["secrets"] = {"tokens": {"sam": "short"}, "pins": {"neighbor": "1234"}, "pushover": {"user_key": "x", "api_token": "y"}}
+    f["remote"] = {"cloudflare_token": "TUNNEL_TOKEN=x\nevil=1", "dns": {"provider": "duckdns", "name": "../x", "token": "t"}}
+    other = fresh(tmp_path, "other")
+    im = call(other, "fppremotebuttonsImport", {"file": f})["imported"]
+    assert im["new"] == 1 and im["pins"] == 0 and not im["pushover"] and not im["cloudflare"] and not im["dns"]
+    assert secrets(other)["tokens"]["sam"] != "short" and "pushover" not in secrets(other)
+    assert not (other / "plugindata/fpp-remote-buttons/cloudflare/token.env").exists()

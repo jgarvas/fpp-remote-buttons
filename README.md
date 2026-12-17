@@ -130,6 +130,16 @@ Reinstall erases your buttons, people and links** (everyone needs a new link), b
 versions don't tell a plugin that an uninstall is part of a Reinstall. Updates keep everything
 on every version.
 
+## Backing up
+
+FPP's settings backup saves only the plugin's on/off and remote access choices, not its buttons,
+profiles and people. To keep those, use **Export** on the Advanced tab (shown at FPP's Advanced
+level), and **Import** the file after a reinstall or on another player. By default the file has no
+private data, so after importing it on another player everyone gets a new link. Tick **Include
+private data** to bring along people's links, PINs, Pushover keys, and the Cloudflare tunnel and
+DNS tokens, then keep that file like a password. Audio isn't in the file: copy it with FPP's File
+Manager. A File Copy backup with Plugins ticked also has everything, private data included.
+
 ## Credits
 
 The built-in announcements were inspired by the Announcement Assistant plugin, which Remote

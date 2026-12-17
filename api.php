@@ -20,6 +20,8 @@ function getEndpointsfppremotebuttons() {
         array('POST', 'activity-clear', 'fppremotebuttonsClearActivity'),
         array('POST', 'qr', 'fppremotebuttonsQr'),
         array('POST', 'dismiss', 'fppremotebuttonsDismiss'),
+        array('POST', 'export', 'fppremotebuttonsExport'),
+        array('POST', 'import', 'fppremotebuttonsImport'),
         array('GET', 'remote', 'fppremotebuttonsRemote'),
         array('POST', 'remote', 'fppremotebuttonsRemoteAction'),
     );
@@ -132,6 +134,10 @@ function fppremotebuttonsPushoverSummary($secrets) {
 
 // GET state: everything the settings page shows.
 function fppremotebuttonsState() {
+    return fppremotebuttonsReply(fppremotebuttonsStateData());
+}
+
+function fppremotebuttonsStateData() {
     $settings = fppremotebuttonsRead('settings.json', null);
     $secrets = fppremotebuttonsRead('secrets.json', array());
     $tokens = isset($secrets['tokens']) ? $secrets['tokens'] : array();
@@ -148,7 +154,7 @@ function fppremotebuttonsState() {
         $hasPin[$profile] = true;
     }
     $active = trim((string)shell_exec('systemctl is-active fpp-remote-buttons.service 2>/dev/null'));
-    return fppremotebuttonsReply(array(
+    return array(
         'ok' => $settings !== null,
         'error' => $settings === null ? 'The settings file is missing or unreadable. Reinstall the plugin.' : null,
         'settings' => $settings,
@@ -159,7 +165,7 @@ function fppremotebuttonsState() {
         'port' => intval(fppremotebuttonsSetting('RemoteButtonsPort', '8098')),
         'running' => $active === 'active',
         'dismissed' => (object)fppremotebuttonsRead('ui.json', array()),
-    ));
+    );
 }
 
 // POST dismiss {what}: hides one of the settings page's info boxes for good. Kept in ui.json, a
@@ -207,21 +213,178 @@ function fppremotebuttonsSaveSettings() {
     $new['profiles'] = array_values($profiles);
     $secrets['tokens'] = (object)$keepTokens;
     $secrets['pins'] = (object)$keepPins;
+    $error = fppremotebuttonsStore($new, $secrets);
+    if ($error !== null) {
+        return fppremotebuttonsReply(array('ok' => false, 'error' => $error));
+    }
+    fppremotebuttonsLog('settings saved');
+    return fppremotebuttonsState();
+}
 
+// Checks settings with the guest pages' own code, then writes them. Returns null, or why not.
+function fppremotebuttonsStore($new, $secrets) {
     $check = json_decode((string)fppremotebuttonsTool('validate', json_encode(array('settings' => $new, 'secrets' => $secrets))), true);
     if (!is_array($check)) {
-        return fppremotebuttonsReply(array('ok' => false, 'error' => 'Could not check the settings. See the plugin log.'));
+        return 'Could not check the settings. See the plugin log.';
     }
     if (!$check['ok']) {
-        return fppremotebuttonsReply(array('ok' => false, 'error' => $check['error']));
+        return $check['error'];
     }
     // Secrets first, so a new link's token exists before the guest service sees the link.
     if (!fppremotebuttonsWrite('secrets.json', $secrets) || !fppremotebuttonsWrite('settings.json', $new)) {
-        return fppremotebuttonsReply(array('ok' => false, 'error' => 'Could not save. Check that the plugin is installed correctly.'));
+        return 'Could not save. Check that the plugin is installed correctly.';
     }
     fppremotebuttonsPausePlaylists($new);
-    fppremotebuttonsLog('settings saved');
-    return fppremotebuttonsState();
+    return null;
+}
+
+// Export and import: the plugin's own backup, because FPP's settings backup only takes
+// config/plugin.<repo> and never plugindata/. By default the file holds no secrets: buttons,
+// profiles, people (names and profiles) and page settings. With private=true it also holds
+// people's link codes, PIN hashes, Pushover keys, and the Cloudflare tunnel and DNS tokens.
+define('FPPREMOTEBUTTONS_EXPORT', 'fpp-remote-buttons-export');
+
+// POST export {private}: the file's contents, for the browser to download.
+function fppremotebuttonsExport() {
+    $body = fppremotebuttonsBody();
+    $private = !empty($body['private']);
+    $settings = fppremotebuttonsRead('settings.json', null);
+    if ($settings === null) {
+        return fppremotebuttonsReply(array('ok' => false, 'error' => 'The settings file is missing or unreadable.'));
+    }
+    $file = array('format' => FPPREMOTEBUTTONS_EXPORT, 'version' => 1, 'exported' => date('c'),
+                  'private' => $private, 'settings' => $settings);
+    if ($private) {
+        $secrets = fppremotebuttonsRead('secrets.json', array());
+        $keep = array();
+        foreach (array('tokens', 'pins', 'pushover') as $k) {
+            if (!empty($secrets[$k])) {
+                $keep[$k] = $secrets[$k];
+            }
+        }
+        $file['secrets'] = (object)$keep;
+        $remote = array();
+        $env = @file_get_contents(fppremotebuttonsPath('cloudflare/token.env'));
+        if ($env && preg_match('/^TUNNEL_TOKEN=(\S+)$/m', $env, $m)) {
+            $remote['cloudflare_token'] = $m[1];
+        }
+        $dns = fppremotebuttonsRead('portforward/dns.json', null);
+        if (is_array($dns)) {
+            $remote['dns'] = $dns;
+        }
+        $file['remote'] = (object)$remote;
+    }
+    fppremotebuttonsLog($private ? 'settings exported, with private keys and links' : 'settings exported');
+    $name = 'remote-buttons-' . preg_replace('/[^A-Za-z0-9-]/', '', (string)gethostname()) . '-' . date('Y-m-d') .
+            ($private ? '-PRIVATE' : '') . '.json';
+    return fppremotebuttonsReply(array('ok' => true, 'file' => $file, 'name' => $name));
+}
+
+// POST import {file}: replaces buttons, profiles, people and page settings with the file's.
+// Private items come from the file when it has them; otherwise what this player has for the same
+// person or profile is kept (so importing onto the same player keeps links working), and anyone
+// else gets a new link. Remote access is never turned on by an import.
+function fppremotebuttonsImport() {
+    $body = fppremotebuttonsBody();
+    $file = isset($body['file']) && is_array($body['file']) ? $body['file'] : null;
+    if ($file === null || !isset($file['format']) || $file['format'] !== FPPREMOTEBUTTONS_EXPORT) {
+        return fppremotebuttonsReply(array('ok' => false, 'error' => 'That isn\'t a Remote Buttons export file.'));
+    }
+    if (!isset($file['version']) || intval($file['version']) !== 1) {
+        return fppremotebuttonsReply(array('ok' => false, 'error' => 'That file is from a newer version of Remote Buttons. Update the plugin first.'));
+    }
+    $new = isset($file['settings']) && is_array($file['settings']) ? $file['settings'] : null;
+    if ($new === null) {
+        return fppremotebuttonsReply(array('ok' => false, 'error' => 'The file has no settings in it.'));
+    }
+    $from = isset($file['secrets']) && is_array($file['secrets']) ? $file['secrets'] : array();
+    $secrets = fppremotebuttonsRead('secrets.json', array());
+    $tokens = isset($secrets['tokens']) ? $secrets['tokens'] : array();
+    $pins = isset($secrets['pins']) ? $secrets['pins'] : array();
+    $summary = array('people' => 0, 'kept' => 0, 'new' => 0, 'pins' => 0, 'pushover' => false,
+                     'cloudflare' => false, 'dns' => false);
+
+    $keepTokens = array();
+    $links = isset($new['links']) && is_array($new['links']) ? $new['links'] : array();
+    foreach ($links as $i => $link) {
+        unset($links[$i]['token']);
+        $id = isset($link['id']) ? (string)$link['id'] : '';
+        $mine = isset($from['tokens'][$id]) ? (string)$from['tokens'][$id] : '';
+        if (preg_match('/^[A-Za-z0-9_-]{32,100}$/', $mine)) {
+            $keepTokens[$id] = $mine;
+            $summary['kept']++;
+        } else if (isset($tokens[$id])) {
+            $keepTokens[$id] = $tokens[$id];
+            $summary['kept']++;
+        } else {
+            $keepTokens[$id] = fppremotebuttonsToken();
+            $summary['new']++;
+        }
+        $summary['people']++;
+    }
+    $new['links'] = array_values($links);
+    $keepPins = array();
+    $profiles = isset($new['profiles']) && is_array($new['profiles']) ? $new['profiles'] : array();
+    foreach ($profiles as $i => $profile) {
+        unset($profiles[$i]['pin']);
+        $id = isset($profile['id']) ? (string)$profile['id'] : '';
+        $hash = isset($from['pins'][$id]) ? (string)$from['pins'][$id] : '';
+        if (preg_match('/^pbkdf2_sha256\$[0-9]{4,7}\$[0-9a-f]{32}\$[0-9a-f]{64}$/', $hash)) {
+            $keepPins[$id] = $hash;
+        } else if (isset($pins[$id])) {
+            $keepPins[$id] = $pins[$id];
+        }
+    }
+    $summary['pins'] = count($keepPins);
+    $new['profiles'] = array_values($profiles);
+    $secrets['tokens'] = (object)$keepTokens;
+    $secrets['pins'] = (object)$keepPins;
+    $po = isset($from['pushover']) && is_array($from['pushover']) ? $from['pushover'] : null;
+    if ($po && isset($po['user_key'], $po['api_token']) && preg_match('/^[A-Za-z0-9]{20,40}$/', (string)$po['user_key'])
+            && preg_match('/^[A-Za-z0-9]{20,40}$/', (string)$po['api_token'])) {
+        $secrets['pushover'] = array('user_key' => (string)$po['user_key'], 'api_token' => (string)$po['api_token']);
+        $summary['pushover'] = true;
+    }
+
+    $error = fppremotebuttonsStore($new, $secrets);
+    if ($error !== null) {
+        return fppremotebuttonsReply(array('ok' => false, 'error' => 'Nothing was imported: ' . $error));
+    }
+
+    // Remote access tokens: saved for the steps on the Remote access tab, never turned on here.
+    $remote = isset($file['remote']) && is_array($file['remote']) ? $file['remote'] : array();
+    $token = isset($remote['cloudflare_token']) ? fppremotebuttonsCloudflareToken($remote['cloudflare_token']) : null;
+    if ($token !== null) {
+        if (!is_dir(fppremotebuttonsPath('cloudflare'))) {
+            @mkdir(fppremotebuttonsPath('cloudflare'), 0700, true);
+        }
+        $summary['cloudflare'] = fppremotebuttonsWriteRaw('cloudflare/token.env', "TUNNEL_TOKEN=$token\n");
+        WriteSettingToFile('RemoteButtonsCloudflareToken', (string)time(), FPPREMOTEBUTTONS_REPO);
+    }
+    if (isset($remote['dns']) && is_array($remote['dns']) && fppremotebuttonsPortForwardDns($remote['dns']) === null) {
+        $summary['dns'] = true;
+        WriteSettingToFile('RemoteButtonsPFSetup', (string)time(), FPPREMOTEBUTTONS_REPO);
+    }
+
+    // Audio the buttons play that isn't on this player yet: the owner copies it into Music.
+    global $settings;
+    $missing = array();
+    $walk = function ($node) use (&$walk, &$missing, $settings) {
+        foreach ((array)$node as $k => $v) {
+            if ($k === 'file' && is_string($v) && $v !== '' && strpos($v, '..') === false
+                    && !is_file($settings['mediaDirectory'] . '/music/' . $v)) {
+                $missing[$v] = true;
+            } else if (is_array($v)) {
+                $walk($v);
+            }
+        }
+    };
+    $walk(isset($new['buttons']) ? $new['buttons'] : array());
+    $summary['missing_audio'] = array_keys($missing);
+    fppremotebuttonsLog('settings imported: ' . $summary['people'] . ' people, ' . $summary['new'] . ' new links');
+    $state = fppremotebuttonsStateData();
+    $state['imported'] = $summary;
+    return fppremotebuttonsReply($state);
 }
 
 // Pause buttons insert a dark playlist of N minutes. Make the ones this plugin names
