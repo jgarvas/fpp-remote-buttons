@@ -25,6 +25,11 @@ echo "Downloading the package list…"
 apt-get update -o Dir::Etc::sourcelist="$LIST" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 -qq
 
 echo "Installing tailscale…"
+# Not in pluginInfo.json's dependencies.packages, on purpose (FPP plugin guidelines 6.2, first case):
+# - tailscale comes from a package source this script adds (above), which dependencies can't express;
+# - it must never install with the plugin: only when the owner clicks "Install Tailscale" on the Remote
+#   access tab (installers may not set up tunnels);
+# - fpp_uninstall.sh purges it, its state and the source, but only if this script installed it.
 if DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends tailscale; then
     touch "${TS_DIR}/installed-by-plugin"
     systemctl enable --now tailscaled
