@@ -142,7 +142,7 @@
     } else if (!state.running) {
       add('warn', 'Remote Buttons is starting, or failed to start. If this stays, see the plugin log (Help &gt; Logs).');
     } else {
-      add('done', 'The button page is running.');
+      add('done', 'Remote Buttons is on (switch above), and people can use their buttons.');
     }
     var n = draft.buttons.length;
     if (n) { add('done', n + ' button' + (n === 1 ? '' : 's') + '.', 'buttons', 'Buttons'); }
