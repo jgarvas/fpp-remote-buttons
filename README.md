@@ -45,10 +45,11 @@ buttons on their link.
     internet providers that share one address among many homes (common with Starlink, T-Mobile
     and Verizon home internet).
 
-  The plugin installs and sets up Tailscale or Cloudflare's `cloudflared` for you, or keeps the
-  name and free Let's Encrypt HTTPS certificate current for port forwarding. Without any of them, links work on
-  your home network. See [How remote access works](#how-remote-access-works) for a picture of
-  each.
+  The plugin installs Tailscale or Cloudflare's `cloudflared` for you and walks you through
+  configuring either of those tunnel providers. For port forwarding, it keeps your DuckDNS (or
+  Cloudflare) name pointed at your home's internet address and gets a free HTTPS certificate
+  from Let's Encrypt, renewing it by itself. See
+  [How remote access works](#how-remote-access-works) for a picture of each.
 
 ## Install
 
