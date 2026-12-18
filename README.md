@@ -41,7 +41,8 @@ buttons on their link.
 
   The plugin installs and sets up Tailscale or Cloudflare's `cloudflared` for you, or keeps the
   name and free Let's Encrypt HTTPS certificate current for port forwarding. Without any of them, links work on
-  your home network.
+  your home network. See [How remote access works](#how-remote-access-works) for a picture of
+  each.
 
 ## Install
 
@@ -86,6 +87,61 @@ Manager's search box.) Then open **Content Setup > Remote Buttons**.
 
 The public address on its own always shows "Not found", on purpose. Only each person's link,
 with its private code, opens their buttons.
+
+## How remote access works
+
+Your router normally blocks every connection that starts on the internet, and nothing here changes
+that unless you choose port forwarding. In every mode, only the button page is reachable from
+outside. FPP's own pages, SSH and the rest of your home network are never published.
+
+### Tailscale Funnel
+
+<p align="center">
+  <img src="images/topology-tailscale.png" width="760"
+       alt="Diagram: this FPP connects out to Tailscale Funnel and keeps the line open. A neighbor's phone opens their link at the Funnel address, and Tailscale sends the request back down that same line to the button page only. No ports are opened on the router.">
+</p>
+
+1. The player connects **out** to Tailscale, encrypted, and keeps that connection open.
+2. A neighbor opens their link, an `https://<player>.<tailnet>.ts.net/` address. Tailscale
+   provides the HTTPS certificate.
+3. Tailscale sends the request back down the connection the player opened, to the button page
+   only.
+
+Nothing is opened on your router, and it works with any internet provider, including ones that
+share one address among many homes. You need a free Tailscale account, but no domain.
+
+### Cloudflare Tunnel
+
+<p align="center">
+  <img src="images/topology-cloudflare.png" width="760"
+       alt="Diagram: this FPP connects out to Cloudflare Tunnel and keeps the line open. A neighbor's phone opens their link on your domain, and Cloudflare sends the request back down that same line to the button page only. No ports are opened on the router.">
+</p>
+
+This works the same way as Tailscale Funnel: the player's `cloudflared` connects out to
+Cloudflare and keeps the line open, and Cloudflare sends each visit back down it. The difference
+is the address: links use a name on your own domain, such as `https://lights.example.com/`,
+with Cloudflare's HTTPS certificate. You need a free Cloudflare account and a domain that uses
+Cloudflare. Nothing is opened on your router.
+
+### Port forwarding
+
+<p align="center">
+  <img src="images/topology-portforward.png" width="760"
+       alt="Diagram: this FPP keeps a DuckDNS name pointed at your home. A neighbor's phone looks up the name, then connects straight to your home over HTTPS on port 8443, through the one rule you added to your router. Every other port stays closed.">
+</p>
+
+1. Every 5 minutes, the player keeps a name such as `myshow.duckdns.org` (or a name on your
+   Cloudflare domain) pointed at your home's current internet address.
+2. A neighbor's phone looks up that name.
+3. The phone connects **straight to your home** over HTTPS on port 8443, through the one rule
+   you added to your router. The player serves the button page itself, with a free certificate
+   it gets from Let's Encrypt and renews on its own.
+
+No outside service carries the traffic, but your home's internet address becomes visible to
+anyone who opens a link, and the open port can be found by scanners. Only port 8443 is
+forwarded, and only to the button page; every other port stays closed. It doesn't work with
+internet providers that share one address among many homes (common with Starlink, T-Mobile and
+Verizon home internet). If you can, prefer Tailscale Funnel or Cloudflare Tunnel.
 
 ## Keeping the show safe
 
