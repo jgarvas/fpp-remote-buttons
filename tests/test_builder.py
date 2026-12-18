@@ -1,5 +1,6 @@
 """The button builder: actions, profiles and links, PINs, alerts, and built-in announcements."""
 import json
+from datetime import datetime
 import re
 import sys
 import time
@@ -639,3 +640,26 @@ def test_emergency_off_waits_for_the_reply_first(build):
 def test_emergency_off_only_in_a_profile_with_a_pin(build):
     with pytest.raises(ValueError, match="needs a PIN"):
         build(lambda cfg: with_offline(cfg, "neighbor"))
+
+
+# Time zone
+
+def test_time_zone_comes_from_fpps_setting(tmp_path):
+    from remote_buttons.relay import local_zone
+    (tmp_path / "settings").write_text('fppMode = "player"\nTimeZone = "America/Los_Angeles"\n')
+    assert str(local_zone(tmp_path)) == "America/Los_Angeles"
+
+
+def test_time_zone_skips_a_bad_setting(tmp_path, monkeypatch):
+    from remote_buttons import relay
+    (tmp_path / "settings").write_text('TimeZone = "Not/AZone"\n')
+    monkeypatch.setattr(relay, "Path", lambda p: tmp_path / "none" if str(p).startswith("/etc") else Path(p))
+    assert relay.local_zone(tmp_path) is None          # nothing usable: the system's local time
+
+
+def test_no_time_zone_uses_local_time_not_utc(build, monkeypatch):
+    from remote_buttons import relay
+    monkeypatch.setattr(relay, "local_zone", lambda media_dir=None: None)
+    app = build(lambda cfg: cfg.pop("timezone"))
+    assert app.relay.tz is None
+    assert app.relay.now().utcoffset() == datetime.now().astimezone().utcoffset()

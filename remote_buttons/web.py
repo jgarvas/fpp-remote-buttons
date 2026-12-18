@@ -167,7 +167,7 @@ def create_app(config_path=None, secrets_path=None, data_dir=None, alerts=None,
         # Logged with the presses, and sent through Pushover if keys are saved; never "quiet".
         relay = app.relay
         relay.audit("Safety switch", "safety", "off" if urgent else "on", message=message)
-        alerts.send({"time": datetime.now(relay.tz).isoformat(timespec="seconds"), "who": "Remote Buttons",
+        alerts.send({"time": relay.now().isoformat(timespec="seconds"), "who": "Remote Buttons",
                      "action": "safety", "result": "off" if urgent else "on",
                      "title": title, "message": message, "alert": "high" if urgent else "normal"})
 

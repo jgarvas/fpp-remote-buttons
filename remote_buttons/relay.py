@@ -10,7 +10,7 @@ from collections import deque
 from datetime import datetime
 from datetime import time as clock
 from pathlib import Path
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import actions
 from .fpp import FPP, IDLE, FPPError
@@ -23,21 +23,36 @@ ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")      # button ids appear in URLs 
 COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
-def local_zone():
-    """The player's own timezone name, e.g. "America/New_York". FPP sets it on the OS."""
+def local_zone(media_dir=None):
+    """The player's timezone, e.g. ZoneInfo("America/New_York"), or None to use the system's local
+    time. FPP's own TimeZone setting comes first: on some players /etc/timezone is missing and
+    /etc/localtime is a copy rather than a link, so neither names the zone."""
+    names = []
     try:
-        name = Path("/etc/timezone").read_text().strip()
-        if name:
-            return name
+        for line in (Path(media_dir or "/home/fpp/media") / "settings").read_text().splitlines():
+            key, _, value = line.partition("=")
+            if key.strip() == "TimeZone":
+                names.append(value.strip().strip('"'))
+    except OSError:
+        pass
+    try:
+        names.append(Path("/etc/timezone").read_text().strip())
     except OSError:
         pass
     try:
         target = str(Path("/etc/localtime").resolve())
         if "zoneinfo/" in target:
-            return target.split("zoneinfo/", 1)[1]
+            names.append(target.split("zoneinfo/", 1)[1])
     except OSError:
         pass
-    return "UTC"
+    for name in names:
+        if not name:
+            continue
+        try:
+            return ZoneInfo(name)
+        except (ValueError, KeyError, ZoneInfoNotFoundError):
+            continue
+    return None
 
 
 class Relay:
@@ -52,7 +67,6 @@ class Relay:
         self.log_days = cfg.get("log_days", 30)
         if not isinstance(self.log_days, int) or isinstance(self.log_days, bool) or not 1 <= self.log_days <= 365:
             raise ValueError("log_days is 1-365")
-        self.tz = ZoneInfo(cfg.get("timezone") or local_zone())
         self.hours = None   # no hours: buttons work around the clock
         if "hours" in cfg:
             self.hours = tuple(clock.fromisoformat(cfg["hours"][k]) for k in ("start", "end"))
@@ -65,6 +79,7 @@ class Relay:
         if not media and self.data.parent.name == "plugindata":
             media = self.data.parent.parent
         self.media_dir = Path(media or "/home/fpp/media")
+        self.tz = ZoneInfo(cfg["timezone"]) if cfg.get("timezone") else local_zone(self.media_dir)
         if previous:
             self.show_lock, self.announce_lock, self.audit_lock = (
                 previous.show_lock, previous.announce_lock, previous.audit_lock)
@@ -145,6 +160,10 @@ class Relay:
             if link.get("profile") not in self.profiles:
                 raise ValueError(f"link {link['id']}: unknown profile {link.get('profile')!r}")
 
+    def now(self):
+        """The time here, with its UTC offset: in the player's zone, or the system's local time."""
+        return datetime.now(self.tz) if self.tz else datetime.now().astimezone()
+
     # Who may press what
 
     def user(self, token):
@@ -196,7 +215,7 @@ class Relay:
         if self.hours is None:
             return True
         start, end = self.hours
-        now = datetime.now(self.tz).time()
+        now = self.now().time()
         if start <= end:
             return start <= now < end
         return now >= start or now < end
@@ -236,7 +255,7 @@ class Relay:
 
     def audit(self, who, action, result, ip=None, detail=None, button=None, message=None,
               profile=None, alert=None):
-        entry = {"time": datetime.now(self.tz).isoformat(timespec="seconds"), "who": who,
+        entry = {"time": self.now().isoformat(timespec="seconds"), "who": who,
                  "profile": profile, "action": action, "result": result, "ip": ip,
                  "detail": detail, "button": button, "message": message, "alert": alert}
         entry = {k: v for k, v in entry.items() if v is not None}
@@ -250,7 +269,7 @@ class Relay:
     def purge_audit(self):
         """Drop log entries older than log_days. Returns how many were removed."""
         path = self.data / "audit.log"
-        cutoff = datetime.now(self.tz).timestamp() - self.log_days * 86400
+        cutoff = self.now().timestamp() - self.log_days * 86400
         with self.audit_lock:
             if not path.exists():
                 return 0
