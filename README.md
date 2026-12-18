@@ -4,6 +4,11 @@ Give neighbors, family and helpers their own link to a page of show buttons on t
 No app, no account and no password: each person gets a private link (and a QR code), and sees
 only the buttons you choose for them.
 
+<p align="center">
+  <img src="images/phone.png" width="280"
+       alt="The button page on a phone: the show's name, the song now playing, and four buttons: Please turn your radio down, Please don't block driveways, Pause show for 10 minutes, and Stop show after this song">
+</p>
+
 Buttons can:
 
 - **play an announcement over the show** ("Please turn your radio down", "Please don't block
