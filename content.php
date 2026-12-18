@@ -81,8 +81,13 @@ function rbInfo($id, $text) {
       <div class="d-flex flex-wrap gap-2 mb-2">
         <p class="text-body-secondary mb-0 me-auto">Each button does one thing. Choose who can see which buttons in the profile section on the People &amp; links tab.</p>
         <div class="d-flex gap-2 align-self-start">
+<?php
+// "Copy from Big Buttons" only when that plugin is installed on this player.
+$rbPlugins = isset($settings['pluginDirectory']) ? $settings['pluginDirectory'] : (isset($pluginDirectory) ? $pluginDirectory : '');
+if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
           <button type="button" id="rb-bb-open" class="buttons btn-outline-secondary text-nowrap"
                   title="Copy buttons you already made in the Big Buttons plugin">Copy from Big Buttons</button>
+<?php } ?>
           <button type="button" id="rb-add-button" class="buttons btn-outline-success text-nowrap">Add a button</button>
         </div>
       </div>

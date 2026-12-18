@@ -137,7 +137,8 @@ on every version.
 ## Coming from Big Buttons
 
 If you already made buttons in the [Big Buttons](https://github.com/FalconChristmas/fpp-BigButtons)
-plugin, click **Copy from Big Buttons** on the Buttons tab. It lists your Big Buttons buttons;
+plugin, click **Copy from Big Buttons** on the Buttons tab (it's shown only while Big Buttons
+is installed). It lists your Big Buttons buttons;
 tick the ones you want and they become FPP command buttons here, with the same title, color and
 command. Then add them to profiles on the People & links tab and click **Save changes**.
 
