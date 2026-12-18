@@ -80,7 +80,11 @@ function rbInfo($id, $text) {
       </div>
       <div class="d-flex flex-wrap gap-2 mb-2">
         <p class="text-body-secondary mb-0 me-auto">Each button does one thing. Choose who can see which buttons in the profile section on the People &amp; links tab.</p>
-        <button type="button" id="rb-add-button" class="buttons btn-outline-success">Add a button</button>
+        <div class="d-flex gap-2 align-self-start">
+          <button type="button" id="rb-bb-open" class="buttons btn-outline-secondary text-nowrap"
+                  title="Copy buttons you already made in the Big Buttons plugin">Copy from Big Buttons</button>
+          <button type="button" id="rb-add-button" class="buttons btn-outline-success text-nowrap">Add a button</button>
+        </div>
       </div>
       <div class="row g-4">
       <div class="col-lg-7">
@@ -363,6 +367,24 @@ function rbInfo($id, $text) {
       </div></div>
     </div>
 <?php } ?>
+  </div>
+
+  <div class="modal fade" id="rb-bb" tabindex="-1" aria-labelledby="rb-bb-title" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="rb-bb-title">Copy buttons from Big Buttons</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <p>Tick the buttons to copy. Each becomes an FPP command button here, with the same title, color and command.
+          Big Buttons itself isn't changed, and later changes there don't carry over.</p>
+        <div id="rb-bb-list"></div>
+      </div>
+      <div class="modal-footer justify-content-start">
+        <button type="button" id="rb-bb-copy" class="buttons btn-primary">Copy selected</button>
+        <button type="button" class="buttons btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+      </div>
+    </div></div>
   </div>
 
   <div class="modal fade" id="rb-editor" tabindex="-1" aria-labelledby="rb-editor-title" aria-hidden="true"

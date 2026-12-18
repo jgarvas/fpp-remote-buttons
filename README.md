@@ -52,6 +52,7 @@ Manager's search box.) Then open **Content Setup > Remote Buttons**.
    folder under `RemoteButtons/`.
    To use your own recordings, upload short clips (3 to 10 seconds) in **Content Setup > File
    Manager > Audio** and choose them in a button, or replace the sample files.
+   Already use the **Big Buttons** plugin? See [Coming from Big Buttons](#coming-from-big-buttons).
 3. **People & links**: add each person and choose their **profile** (which set of buttons they
    get), then **Save changes**. Each person gets a link and a QR code to send them.
 4. **Remote access** (optional): read the warning, choose **I understand the risks**, then
@@ -133,6 +134,22 @@ Reinstall erases your buttons, people and links** (everyone needs a new link), b
 versions don't tell a plugin that an uninstall is part of a Reinstall. Updates keep everything
 on every version.
 
+## Coming from Big Buttons
+
+If you already made buttons in the [Big Buttons](https://github.com/FalconChristmas/fpp-BigButtons)
+plugin, click **Copy from Big Buttons** on the Buttons tab. It lists your Big Buttons buttons;
+tick the ones you want and they become FPP command buttons here, with the same title, color and
+command. Then add them to profiles on the People & links tab and click **Save changes**.
+
+- Only show commands can come over. Buttons that open a web page ("Browser URL") or run a command
+  that reaches beyond the show (scripts, restarts, settings, other plugins' commands) are listed
+  with the reason and can't be ticked.
+- A button that Big Buttons also sends to other players (MultiSync) runs on this player only here.
+- Icons, button sizes and tabs aren't copied. Buttons you already have here are marked and left
+  unticked.
+- It's a one-time copy: Big Buttons' settings are only read, never changed, and later changes in
+  Big Buttons don't carry over. Both plugins can stay installed.
+
 ## Backing up
 
 FPP's settings backup saves only the plugin's on/off and remote access choices, not its buttons,
@@ -146,7 +163,8 @@ Manager. A File Copy backup with Plugins ticked also has everything, private dat
 ## Credits
 
 The built-in announcements were inspired by the Announcement Assistant plugin, which Remote
-Buttons also works with. No code is shared.
+Buttons also works with. The FPP command buttons follow the idea of the Big Buttons plugin, whose
+saved buttons can be copied in. No code is shared with either.
 
 ## For developers
 

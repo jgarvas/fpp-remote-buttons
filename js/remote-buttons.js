@@ -529,6 +529,94 @@
     renderProfiles();
   }
 
+  // Copy from Big Buttons: reads that plugin's saved buttons (FPP's config/plugin.fpp-BigButtons.json, through
+  // FPP's own configfile API) and makes our own FPP command buttons from the ones that can go behind a link.
+  // It only reads: Big Buttons' file is never written, and nothing stays linked to it.
+  var bbItems = [];
+  function bbColor(c) {
+    c = String(c || '').trim();
+    if (/^#?[0-9a-f]{6}$/i.test(c)) { return '#' + c.replace('#', '').toLowerCase(); }
+    if (!c) { return null; }
+    var ctx = document.createElement('canvas').getContext('2d');
+    ctx.fillStyle = '#010203';
+    ctx.fillStyle = c;                     // a CSS color name such as "red"; anything else is ignored
+    return /^#[0-9a-f]{6}$/i.test(ctx.fillStyle) && ctx.fillStyle !== '#010203' ? ctx.fillStyle : null;
+  }
+  function bbTabs(cfg) {
+    // Current Big Buttons saves a list of tabs; very old versions saved one {buttons: {...}}.
+    var tabs = $.isArray(cfg) ? cfg : (cfg && cfg.buttons ? [{title: '', buttons: cfg.buttons}] : []);
+    return tabs.map(function (t) {
+      var list = t && t.buttons ? t.buttons : [];
+      var keys = Object.keys(list).sort(function (a, b) { return a - b; });
+      return {title: (t && t.title) || '', buttons: keys.map(function (k) { return list[k]; }).filter(function (b) { return b && typeof b === 'object'; })};
+    });
+  }
+  function bbCheck(b) {
+    var cmd = b.command || '';
+    if (!cmd) { return {skip: 'It has no action set.'}; }
+    if (cmd === 'Browser URL') { return {skip: 'It opens a web page on the phone, which isn\'t a show action.'}; }
+    if (ALLOWED_COMMANDS.indexOf(cmd) < 0) {
+      return {skip: '"' + cmd + '" can\'t be put behind a link: it reaches beyond the show, or comes from another plugin.'};
+    }
+    var args = (b.args || []).map(String);
+    var same = draft.buttons.some(function (d) {
+      return d.action && d.action.type === 'command' && d.action.command === cmd &&
+        JSON.stringify((d.action.args || []).map(String)) === JSON.stringify(args);
+    });
+    return {args: args, same: same,
+            note: b.multisyncCommand === true || b.multisyncCommand === 'true' ? 'Big Buttons also sent this to other players; here it runs on this player only.' : ''};
+  }
+  function openBigButtons() {
+    $.ajax({url: '/api/configfile/plugin.fpp-BigButtons.json', dataType: 'json', cache: false}).then(function (cfg) {
+      bbItems = [];
+      var html = '';
+      bbTabs(cfg).forEach(function (tab) {
+        if (!tab.buttons.length) { return; }
+        html += '<h6 class="mt-3">' + esc(tab.title || 'Buttons') + '</h6><ul class="list-group mb-2">';
+        tab.buttons.forEach(function (b) {
+          var i = bbItems.length, c = bbCheck(b), label = String(b.description || b.command || 'Button').trim().slice(0, 60);
+          bbItems.push({label: label, color: bbColor(b.color), command: b.command, args: c.args, ok: !c.skip});
+          var color = bbItems[i].color ? '<span class="rb-swatch me-2" data-color="' + esc(bbItems[i].color) + '"></span>' : '';
+          html += '<li class="list-group-item"><div class="form-check mb-0">' +
+            '<input class="form-check-input rb-bb-pick" type="checkbox" id="rb-bb-' + i + '" data-i="' + i + '"' +
+            (c.skip ? ' disabled' : (c.same ? '' : ' checked')) + '>' +
+            '<label class="form-check-label" for="rb-bb-' + i + '">' + color + '<b>' + esc(label) + '</b>' +
+            '<span class="d-block small text-body-secondary">' + esc(b.command || 'No action') +
+            (c.args && c.args.length ? ': ' + esc(c.args.join(', ')) : '') + '</span>' +
+            (c.skip ? '<span class="d-block small text-danger-emphasis">Can\'t be copied. ' + esc(c.skip) + '</span>' : '') +
+            (c.same ? '<span class="d-block small text-body-secondary">You already have a button that does this.</span>' : '') +
+            (c.note ? '<span class="d-block small text-warning-emphasis">' + esc(c.note) + '</span>' : '') +
+            '</label></div></li>';
+        });
+        html += '</ul>';
+      });
+      if (!bbItems.length) {
+        return toast('Big Buttons has no buttons saved on this player yet.', true);
+      }
+      $('#rb-bb-list').html(html).find('.rb-swatch').each(function () { this.style.backgroundColor = $(this).attr('data-color'); });
+      bootstrap.Modal.getOrCreateInstance(document.getElementById('rb-bb')).show();
+    }, function () {
+      toast('No Big Buttons buttons found on this player. Install the Big Buttons plugin and save some buttons there first.', true);
+    });
+  }
+  function copyBigButtons() {
+    var ids = draft.buttons.map(function (b) { return b.id; }), copied = 0;
+    $('#rb-bb-list .rb-bb-pick:checked').each(function () {
+      var it = bbItems[$(this).data('i')];
+      if (!it || !it.ok) { return; }
+      var b = {id: slug(it.label, ids), label: it.label, action: {type: 'command', command: it.command, args: it.args}};
+      if (it.color) { b.color = it.color; }
+      ids.push(b.id);
+      draft.buttons.push(b);
+      copied++;
+    });
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('rb-bb')).hide();
+    if (!copied) { return; }
+    dirty(true); renderButtons(); renderProfiles();
+    toast('Copied ' + copied + ' button' + (copied === 1 ? '' : 's') + '. Add ' + (copied === 1 ? 'it' : 'them') +
+          ' to profiles on the People & links tab, then click Save changes.');
+  }
+
   // Profiles and people
 
   function renderProfiles() {
@@ -1162,6 +1250,8 @@
     });
 
     $('#rb-add-button').on('click', function () { openEditor(null); });
+    $('#rb-bb-open').on('click', openBigButtons);
+    $('#rb-bb-copy').on('click', copyBigButtons);
     $('#rb-button-list').on('click', '.rb-edit', function () { openEditor($(this).data('i')); })
       .on('click', '.rb-del', function () { deleteButton($(this).data('i')); })
       .on('click', '.rb-trigger', function () { trigger($(this).data('i'), this); })

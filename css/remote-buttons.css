@@ -162,3 +162,8 @@
 #rb .rb-check { padding-top: 0.35rem; padding-bottom: 0.35rem; }
 /* The bracketed note after "Remote access:". Opacity, not a grey colour, so it is dimmer in FPP's dark theme too. */
 #rb .rb-muted { opacity: 0.7; }
+
+/* Copy from Big Buttons: the same outlined rows as the Buttons tab, without FPP's list bullets. */
+#rb-bb-list .list-group { padding-left: 0; list-style: none; }
+#rb-bb-list .list-group-item { border: 1px solid var(--bs-border-color); border-radius: var(--bs-border-radius); margin-bottom: 0.4rem; }
+#rb-bb-list .rb-swatch { display: inline-block; width: 0.9rem; height: 0.9rem; border-radius: 3px; vertical-align: -0.1rem; }
