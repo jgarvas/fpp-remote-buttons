@@ -1,5 +1,10 @@
 # Remote Buttons for FPP
 
+*After years of running a show without issue, some spectators began blocking neighbors' driveways
+and refusing to move when they returned home or wanted to leave. I needed a way for neighbors to
+trigger an immediate public service announcement (fading the show music down under it rather
+than stopping the show), with a secondary option to temporarily shut it down if necessary.*
+
 Give neighbors, family and helpers their own link to a page of show buttons on their phone.
 No app, no account and no password: each person gets a private link (and a QR code), and sees
 only the buttons you choose for them.
