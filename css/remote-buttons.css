@@ -149,3 +149,7 @@
 #rb .rb-examples[hidden] { display: none !important; }   /* d-flex would otherwise win over hidden */
 #rb .rb-row-text { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }   /* long descriptions wrap; the row's buttons stay together */
 #rb .alert-danger code { color: inherit; }   /* readable inside the red route warning, in both themes */
+
+/* The button editor dialog: as tall as its fields, not the window. FPP's .modal-dialog is a flex
+   row, which stretches the content to the dialog's full (scrollable) height. */
+#rb-editor .modal-content { align-self: flex-start; }

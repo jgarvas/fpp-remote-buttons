@@ -359,7 +359,7 @@
     editing = {index: index, button: b};
     $('#rb-editor-title').text(index === null ? 'New button' : 'Edit button');
     renderEditor();
-    $('#rb-editor').prop('hidden', false)[0].scrollIntoView({behavior: 'smooth'});
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('rb-editor')).show();
   }
   function renderEditor() {
     var b = editing.button, a = b.action, t = TYPES[a.type];
@@ -495,7 +495,7 @@
       dirty(true);
     }
     editing = null;
-    $('#rb-editor').prop('hidden', true);
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('rb-editor')).hide();
     renderButtons();
     renderProfiles();
   }
@@ -1161,7 +1161,8 @@
         function (msg) { box.prop('hidden', false); toast('Could not save that: ' + msg, true); });
     });
     $('#rb-editor-done').on('click', function () { stopListening(); closeEditor(true); });
-    $('#rb-editor-cancel').on('click', function () { stopListening(); closeEditor(false); });
+    // Cancel, or the dialog's ×. Clicking outside it or pressing Esc doesn't close it, so edits aren't lost by accident.
+    $('.rb-editor-close').on('click', function () { stopListening(); closeEditor(false); });
 
     $('#rb-add-profile').on('click', function () {
       var name = 'New profile ' + (draft.profiles.length + 1);

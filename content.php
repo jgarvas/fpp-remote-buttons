@@ -85,14 +85,6 @@ function rbInfo($id, $text) {
       <div class="row g-4">
       <div class="col-lg-7">
       <ul id="rb-button-list" class="list-group mb-3"></ul>
-      <div id="rb-editor" class="card" hidden><div class="card-body">
-        <h5 class="card-title" id="rb-editor-title">Button</h5>
-        <div class="row g-3" id="rb-editor-fields"></div>
-        <div class="d-flex flex-wrap gap-2 mt-3">
-          <button type="button" id="rb-editor-done" class="buttons btn-primary">Done</button>
-          <button type="button" id="rb-editor-cancel" class="buttons btn-outline-secondary">Cancel</button>
-        </div>
-      </div></div>
       </div>
       <div class="col-lg-5">
         <div class="rb-preview-side">
@@ -371,6 +363,21 @@ function rbInfo($id, $text) {
       </div></div>
     </div>
 <?php } ?>
+  </div>
+
+  <div class="modal fade" id="rb-editor" tabindex="-1" aria-labelledby="rb-editor-title" aria-hidden="true"
+       data-bs-backdrop="static" data-bs-keyboard="false">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="rb-editor-title">Button</h5>
+        <button type="button" class="btn-close rb-editor-close" aria-label="Cancel"></button>
+      </div>
+      <div class="modal-body"><div class="row g-3" id="rb-editor-fields"></div></div>
+      <div class="modal-footer justify-content-start">
+        <button type="button" id="rb-editor-done" class="buttons btn-primary">Done</button>
+        <button type="button" id="rb-editor-cancel" class="buttons btn-outline-secondary rb-editor-close">Cancel</button>
+      </div>
+    </div></div>
   </div>
 
   <div class="modal fade" id="rb-topology" tabindex="-1" aria-labelledby="rb-topology-title" aria-hidden="true">
