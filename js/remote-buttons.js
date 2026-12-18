@@ -325,16 +325,33 @@
       }
       list.append(
         '<li class="list-group-item d-flex flex-wrap align-items-center gap-2">' +
+        '<button type="button" class="btn btn-sm btn-outline-secondary rb-up" data-i="' + i + '" title="Move up" aria-label="Move up"' + (i ? '' : ' disabled') + '>↑</button>' +
         '<div class="me-auto rb-row-text">' + swatch + '<b>' + esc(b.label) + '</b>' + risk +
         '<div class="small text-body-secondary">' + esc(t.name) + ': ' + esc(describe(b)) + '</div></div>' +
         '<div class="d-flex gap-2 flex-shrink-0">' + (clipThere
           ? '<button type="button" class="btn btn-sm btn-outline-success rb-listen" data-file="' + esc(clip) + '" aria-pressed="false" title="Play this clip here, in your browser (not through the show)"><i class="fas fa-play me-1"></i>Play</button>' : '') +
-        '<button type="button" class="btn btn-sm btn-outline-secondary rb-up" data-i="' + i + '" title="Move up"' + (i ? '' : ' disabled') + '>↑</button>' +
+        '<button type="button" class="btn btn-sm btn-outline-warning rb-trigger" data-i="' + i + '" title="Press this button now, on the show, to test it"><i class="fas fa-bolt me-1"></i>Trigger</button>' +
         '<button type="button" class="btn btn-sm btn-outline-primary rb-edit" data-i="' + i + '">Edit</button>' +
         '<button type="button" class="btn btn-sm btn-outline-danger rb-del" data-i="' + i + '">Delete</button></div></li>');
     });
     // Set from script: FPP's content policy blocks style attributes in markup.
     list.find('.rb-swatch').each(function () { this.style.backgroundColor = $(this).attr('data-color'); });
+  }
+
+  // Trigger: a real press on the show, run by the button page's service as a person's press would
+  // be (minus its hours, wait and caps), and logged on the Activity tab as "Owner (test)".
+  function trigger(i, btn) {
+    var b = draft.buttons[i];
+    var saved = (state.settings.buttons || []).filter(function (s) { return s.id === b.id; })[0];
+    if (!saved) { return toast('Save this button first, then trigger it.', true); }
+    if (JSON.stringify(saved) !== JSON.stringify(b)) { return toast('This button has unsaved changes. Save first, then trigger it.', true); }
+    var t = TYPES[(b.action || {}).type] || {};
+    if (t.risk === 'caution' && !confirm('Trigger "' + b.label + '" now? This really happens on the show: ' + describe(b) + '.')) { return; }
+    var idle = $(btn).html();
+    $(btn).prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>Triggering');
+    call('POST', 'trigger', {id: b.id})
+      .then(function (r) { toast(b.label + ': ' + r.message); }, function (msg) { toast(b.label + ': ' + msg, true); })
+      .always(function () { $(btn).prop('disabled', false).html(idle); });
   }
 
   function options(values, selected, labels) {
@@ -1144,6 +1161,7 @@
     $('#rb-add-button').on('click', function () { openEditor(null); });
     $('#rb-button-list').on('click', '.rb-edit', function () { openEditor($(this).data('i')); })
       .on('click', '.rb-del', function () { deleteButton($(this).data('i')); })
+      .on('click', '.rb-trigger', function () { trigger($(this).data('i'), this); })
       .on('click', '.rb-up', function () {
         var i = $(this).data('i'), b = draft.buttons.splice(i, 1)[0];
         draft.buttons.splice(i - 1, 0, b); dirty(true); renderButtons(); renderProfiles();

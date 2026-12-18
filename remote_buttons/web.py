@@ -2,6 +2,7 @@
 
 Only these routes exist. Everything else, including any wrong token, is a 404.
 """
+import hmac
 import logging
 from datetime import datetime
 import math
@@ -111,8 +112,10 @@ def create_app(config_path=None, secrets_path=None, data_dir=None, alerts=None,
     seen = {"stamp": stamp(), "checked": time.monotonic()}
 
     @app.before_request
-    def reload_if_changed():
-        if time.monotonic() - seen["checked"] < reload_seconds or not reload_lock.acquire(blocking=False):
+    def reload_if_changed(force=False):
+        if not force and time.monotonic() - seen["checked"] < reload_seconds:
+            return
+        if not reload_lock.acquire(blocking=force):
             return
         try:
             seen["checked"] = time.monotonic()
@@ -136,6 +139,17 @@ def create_app(config_path=None, secrets_path=None, data_dir=None, alerts=None,
                 except OSError as e:
                     log.error("could not purge old log entries: %s", e)
         threading.Thread(target=purge, daemon=True).start()
+
+    # The owner's test presses from the plugin's Buttons tab (FPP's api.php, on this player, as the
+    # same user) prove themselves with this key. It is new every start and only that user can read it.
+    owner_key = secrets.token_urlsafe(32)
+    if data_dir:
+        key_file = Path(data_dir) / "owner.key"
+        key_file.unlink(missing_ok=True)
+        fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(owner_key)
+    app.owner_key = owner_key
 
     guard = app.guard = MissGuard()
     guard.configure(app.relay.protect)
@@ -329,6 +343,32 @@ def create_app(config_path=None, secrets_path=None, data_dir=None, alerts=None,
             return jsonify(ok=False, message=message), 502
         audit(link, button_id, result, button=button["label"], message=message, alert=alert)
         return jsonify(ok=result == "ok", message=message)
+
+    @app.post("/rb-owner/trigger/<button_id>")
+    def owner_trigger(button_id):
+        """A test press from the Buttons tab. Only from this player itself, never through a tunnel
+        (which would carry a forwarding header), and only with the key. Anything else is a 404."""
+        proxied = any(h in request.headers for h in ("Cf-Connecting-IP", "X-Forwarded-For", "Forwarded",
+                                                      "Tailscale-User-Login", "X-Forwarded-Host"))
+        key = request.headers.get("X-Remote-Buttons-Owner", "")
+        if (request.remote_addr not in ("127.0.0.1", "::1") or proxied
+                or not hmac.compare_digest(key.encode(), app.owner_key.encode())):
+            abort(404)
+        reload_if_changed(force=True)       # the owner may have saved a moment ago
+        relay = app.relay
+        if button_id not in relay.buttons:
+            return jsonify(ok=False, message="That button isn't saved yet. Save, then try again."), 404
+        button = relay.buttons[button_id]
+        link = relay.owner_link()
+        try:
+            result, message = relay.test_press(button_id)
+        except FPPError as e:
+            message = "Couldn't confirm that with the show."
+            relay.audit(link["name"], button_id, "error", "this player", detail=str(e),
+                        button=button["label"], message=message)
+            return jsonify(ok=False, message=message), 502
+        relay.audit(link["name"], button_id, result, "this player", button=button["label"], message=message)
+        return jsonify(ok=result == "ok", result=result, message=message)
 
     @app.after_request
     def headers(resp):

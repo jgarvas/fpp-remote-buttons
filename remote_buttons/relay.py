@@ -154,7 +154,14 @@ class Relay:
         return found
 
     def profile(self, link):
+        if link["profile"] is None:          # the owner testing from the Buttons tab: every button
+            return {"buttons": list(self.buttons)}
         return self.profiles[link["profile"]]
+
+    @staticmethod
+    def owner_link():
+        """Stands in for a person's link when the owner tests a button from the plugin's Buttons tab."""
+        return {"id": "_owner", "name": "Owner (test)", "profile": None, "token": ""}
 
     def allowed(self, link, button_id):
         return (button_id in self.buttons and button_id in self.profile(link).get("buttons", [])
@@ -214,6 +221,14 @@ class Relay:
             if per_hour:
                 self.recent[link["id"]].append(now)
         return result, message
+
+    def test_press(self, button_id):
+        """The owner's test from the Buttons tab: runs the button as a press would, but ignores its
+        hours, its wait and hourly caps, and doesn't start its wait for guests."""
+        action = self.actions[button_id]
+        if not action.ready():
+            return "missing file", "Its audio file isn't in FPP's music folder."
+        return action.run(self.owner_link())
 
     def audit(self, who, action, result, ip=None, detail=None, button=None, message=None,
               profile=None, alert=None):

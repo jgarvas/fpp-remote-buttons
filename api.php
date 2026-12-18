@@ -15,6 +15,7 @@ function getEndpointsfppremotebuttons() {
         array('POST', 'pin', 'fppremotebuttonsSetPin'),
         array('POST', 'pushover', 'fppremotebuttonsSetPushover'),
         array('POST', 'pushover-test', 'fppremotebuttonsTestPushover'),
+        array('POST', 'trigger', 'fppremotebuttonsTrigger'),
         array('POST', 'service', 'fppremotebuttonsSetService'),
         array('GET', 'activity', 'fppremotebuttonsActivity'),
         array('POST', 'activity-clear', 'fppremotebuttonsClearActivity'),
@@ -493,6 +494,37 @@ function fppremotebuttonsTestPushover() {
     $keys = isset($secrets['pushover']) ? $secrets['pushover'] : array();
     $result = json_decode((string)fppremotebuttonsTool('test-alert', json_encode((object)$keys)), true);
     return fppremotebuttonsReply(is_array($result) ? $result : array('ok' => false, 'error' => 'Could not send. See the plugin log.'));
+}
+
+// POST trigger {id}: the owner's test press from the Buttons tab. The button page's own service
+// runs it, exactly as a person's press would (its hours, wait and caps aside), and logs it as
+// "Owner (test)". The service only accepts it from this player, with the key it writes at start.
+function fppremotebuttonsTrigger() {
+    $body = fppremotebuttonsBody();
+    $id = isset($body['id']) ? (string)$body['id'] : '';
+    if (!preg_match('/^[A-Za-z0-9_-]{1,64}$/', $id)) {
+        return fppremotebuttonsReply(array('ok' => false, 'error' => 'Unknown button.'));
+    }
+    $off = array('ok' => false, 'error' => 'Remote Buttons is off. Turn it on (Status tab) to test buttons.');
+    if (fppremotebuttonsSetting('RemoteButtonsEnabled', '0') !== '1') {
+        return fppremotebuttonsReply($off);
+    }
+    $key = @file_get_contents(fppremotebuttonsPath('data') . '/owner.key');
+    if ($key === false || trim($key) === '') {
+        return fppremotebuttonsReply($off);
+    }
+    $port = intval(fppremotebuttonsSetting('RemoteButtonsPort', '8098'));
+    $ctx = stream_context_create(array('http' => array(
+        'method' => 'POST', 'timeout' => 60, 'ignore_errors' => true,
+        'header' => "X-Remote-Buttons-Owner: " . trim($key) . "\r\nContent-Length: 0\r\n")));
+    $reply = @file_get_contents('http://127.0.0.1:' . $port . '/rb-owner/trigger/' . rawurlencode($id), false, $ctx);
+    $result = $reply === false ? null : json_decode($reply, true);
+    if (!is_array($result) || !isset($result['message'])) {
+        return fppremotebuttonsReply(array('ok' => false, 'error' => 'The button page didn\'t answer. It may still be starting; try again in a moment.'));
+    }
+    fppremotebuttonsLog('owner tested button ' . $id . ': ' . (isset($result['result']) ? $result['result'] : 'error'));
+    return fppremotebuttonsReply(array('ok' => !empty($result['ok']), 'message' => $result['message'],
+                                       'error' => empty($result['ok']) ? $result['message'] : null));
 }
 
 // POST service {enabled, port}: turns the button page on or off. A watcher applies it as root.

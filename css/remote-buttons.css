@@ -153,3 +153,7 @@
 /* The button editor dialog: as tall as its fields, not the window. FPP's .modal-dialog is a flex
    row, which stretches the content to the dialog's full (scrollable) height. */
 #rb-editor .modal-content { align-self: flex-start; }
+
+/* Trigger on the Buttons tab: Bootstrap's plain warning yellow is hard to read on white, so use the
+   theme's warning text colour (dark amber in light, yellow in dark). */
+#rb .rb-trigger:not(:hover):not(:active) { color: var(--bs-warning-text-emphasis); border-color: var(--bs-warning-text-emphasis); }

@@ -515,3 +515,72 @@ def test_internet_visitors_through_a_forwarded_port_count_for_the_safety_switch(
     c.get("/rb-test", environ_base={"REMOTE_ADDR": "192.168.1.20"})
     c.get("/rb-test", environ_base={"REMOTE_ADDR": "8.8.8.8"})
     assert len(app.breaker.hits) == before + 1
+
+
+# The owner's Trigger button on the Buttons tab
+
+def owner_press(app, button, key=None, **kw):
+    headers = {"X-Remote-Buttons-Owner": app.owner_key if key is None else key}
+    headers.update(kw.pop("headers", {}))
+    return app.test_client().post(f"/rb-owner/trigger/{button}", headers=headers, **kw)
+
+
+def test_owner_trigger_runs_the_button_and_is_logged(app, fpp):
+    r = owner_press(app, "soft-stop")
+    assert r.status_code == 200 and r.json["ok"]
+    assert fpp.commands == [("Stop Gracefully", [])]
+    entry = audit(app)[-1]
+    assert entry["who"] == "Owner (test)" and entry["action"] == "soft-stop" and entry["result"] == "ok"
+    assert "alert" not in entry                         # tests never send Pushover alerts
+
+
+def test_owner_trigger_ignores_the_wait_and_doesnt_start_it(app, fpp):
+    c = app.test_client()
+    assert press(c, "pause").json["ok"]
+    press(c, "resume")
+    assert owner_press(app, "pause").json["ok"]         # guests would still be waiting
+    press(c, "resume")
+    app.relay.last_press.clear()
+    assert owner_press(app, "pause").json["ok"]
+    press(c, "resume")
+    assert press(c, "pause").json["ok"]                 # the owner's test didn't start the wait
+
+
+def test_owner_trigger_can_run_a_button_in_no_profile(build, fpp):
+    def orphan(cfg):
+        cfg["profiles"][0]["buttons"].remove("effect")
+    app = build(orphan)
+    assert owner_press(app, "effect").json["ok"]
+    assert names(fpp) == ["Effect Start"]
+
+
+@pytest.mark.parametrize("how", ["no key", "wrong key", "from the network", "through a tunnel",
+                                 "through a proxy"])
+def test_owner_trigger_is_refused_without_proof(app, fpp, how):
+    kw = {"no key": {"key": ""}, "wrong key": {"key": "x" * 43},
+          "from the network": {"environ_base": {"REMOTE_ADDR": "192.168.1.50"}},
+          "through a tunnel": {"headers": {"Cf-Connecting-IP": "203.0.113.9"}},
+          "through a proxy": {"headers": {"X-Forwarded-For": "203.0.113.9"}}}[how]
+    assert owner_press(app, "soft-stop", **kw).status_code == 404
+    assert fpp.commands == []
+
+
+def test_owner_trigger_unknown_button(app, fpp):
+    r = owner_press(app, "nope")
+    assert r.status_code == 404 and not r.json["ok"] and "Save" in r.json["message"]
+
+
+def test_owner_trigger_sees_settings_saved_a_moment_ago(app, fpp, tmp_path):
+    cfg = json.loads((tmp_path / "settings.json").read_text())
+    cfg["buttons"].append({"id": "new", "label": "New", "action": {"type": "stop", "mode": "graceful"}})
+    (tmp_path / "settings.json").write_text(json.dumps(cfg))
+    assert owner_press(app, "new").json["ok"]
+
+
+def test_owner_key_file_is_private_and_new_each_start(fpp, tmp_path):
+    (tmp_path / "settings.json").write_text(json.dumps(settings(fpp.url)))
+    first = create_app(tmp_path / "settings.json", data_dir=tmp_path, safety=False)
+    key = tmp_path / "owner.key"
+    assert key.read_text() == first.owner_key and (key.stat().st_mode & 0o777) == 0o600
+    second = create_app(tmp_path / "settings.json", data_dir=tmp_path, safety=False)
+    assert key.read_text() == second.owner_key != first.owner_key

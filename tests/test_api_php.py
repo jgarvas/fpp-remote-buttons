@@ -459,3 +459,43 @@ def test_import_ignores_malformed_private_data(media, tmp_path):
     assert im["new"] == 1 and im["pins"] == 0 and not im["pushover"] and not im["cloudflare"] and not im["dns"]
     assert secrets(other)["tokens"]["sam"] != "short" and "pushover" not in secrets(other)
     assert not (other / "plugindata/fpp-remote-buttons/cloudflare/token.env").exists()
+
+
+def test_trigger_needs_the_page_on(media):
+    r = call(media, "fppremotebuttonsTrigger", {"id": "stop"})
+    assert not r["ok"] and "Status tab" in r["error"]
+    assert not call(media, "fppremotebuttonsTrigger", {"id": "../x"})["ok"]
+
+
+def test_trigger_reaches_the_running_service(media):
+    """The Trigger button end to end: api.php reads the key the service wrote and the press runs."""
+    import socket
+    import threading
+    from werkzeug.serving import make_server
+    from fake_fpp import FakeFPP
+    fake = FakeFPP(announcement_seconds=1)
+    d = media / "plugindata/fpp-remote-buttons"
+    cfg = data(media, "settings.json")
+    cfg["fpp"] = {"url": fake.url}
+    cfg["media_dir"] = str(media)
+    cfg["buttons"].append({"id": "soft", "label": "Soft stop", "action": {"type": "stop", "mode": "graceful"}})
+    (d / "settings.json").write_text(json.dumps(cfg))
+    app = create_app(d / "settings.json", d / "secrets.json", data_dir=d, safety=False)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    server = make_server("127.0.0.1", port, app, threaded=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        call(media, "fppremotebuttonsSetService", {"enabled": True, "port": port})
+        r = call(media, "fppremotebuttonsTrigger", {"id": "soft"})
+        assert r["ok"], r
+        assert ("Stop Gracefully", []) in fake.commands
+        assert not call(media, "fppremotebuttonsTrigger", {"id": "missing"})["ok"]
+        (d / "owner.key").write_text("wrong")
+        assert not call(media, "fppremotebuttonsTrigger", {"id": "soft"})["ok"]
+    finally:
+        server.shutdown()
+        fake.server.shutdown()
+    log = (media / "logs/plugin-fpp-remote-buttons.log").read_text()
+    assert app.owner_key not in log
