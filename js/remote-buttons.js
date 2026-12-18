@@ -16,7 +16,8 @@
     resume: {name: 'Resume the show (old)', risk: 'safe', help: 'No longer needed: pause and playlist buttons become "Resume show now" by themselves while they run.'},
     playlist: {name: 'Play a playlist', risk: 'caution', help: 'Interrupts the show with a playlist; the show continues when it ends. While it plays, this button becomes "Resume show now".'},
     stop: {name: 'Stop the show', risk: 'caution', help: 'Ends the show for tonight.'},
-    command: {name: 'FPP command', risk: 'caution', help: 'Runs one FPP command. FPP does not report whether it worked.'}
+    command: {name: 'FPP command', risk: 'caution', help: 'Runs one FPP command. FPP does not report whether it worked.'},
+    offline: {name: 'Emergency off: take buttons off the internet', risk: 'caution', help: 'Turns off remote access (Tailscale Funnel, Cloudflare Tunnel or port forwarding) until you click Make public on the Remote access tab. The show keeps running, and links still work on your home network. Always sends a high-priority alert. Only allowed in a profile that has a PIN.'}
   };
   // Same list as ALLOWED_COMMANDS in remote_buttons/actions.py: the only FPP commands a button may run.
   var ALLOWED_COMMANDS = [
@@ -174,7 +175,7 @@
       if (mode === 'home' && !wantsInternet) {
         add('info', RA + 'not set up <span class="rb-muted">(links only work on your home network)</span>', 'remote', 'Remote access');
       } else if (safe.tripped && wantOn) {
-        add('warn', RA + 'turned off by the safety switch <span class="rb-muted">(links only work on your home network)</span>. ' +
+        add('warn', RA + 'turned off ' + offBy(safe) + ' <span class="rb-muted">(links only work on your home network)</span>. ' +
             esc(safe.reason || ''), 'remote', 'Remote access');
       } else if (publicUrl(r) && state.enabled) {
         add('done', RA + 'connected through ' + how + ' <span class="rb-muted">(links work from the internet)</span>', 'remote', 'Remote access');
@@ -225,6 +226,7 @@
       case 'playlist': return 'Plays ' + a.playlist;
       case 'stop': return a.mode === 'graceful' ? 'Stops after the current song' : 'Stops now' + (a.playlist ? ', then plays ' + a.playlist : '');
       case 'command': return 'Runs ' + a.command;
+      case 'offline': return 'Takes the buttons off the internet until you turn remote access back on';
     }
     return '';
   }
@@ -267,7 +269,9 @@
   // Phone preview: the button page as someone with the chosen profile sees it. Same colors, order and
   // rules as remote_buttons/web.py and templates/index.html (keep them in step).
   var DEFAULT_COLORS = {aa: '#245c9c', announce: '#245c9c', pause: '#7a5200', resume: '#1f6b43',
-                        playlist: '#e8edf2', stop: '#a32626', command: '#4b5563'};
+                        playlist: '#e8edf2', stop: '#a32626', command: '#4b5563', offline: '#7f1d1d'};
+  // Who took the button page off the internet: the safety switch, or someone's emergency off button.
+  function offBy(safe) { return safe.manual ? 'with the emergency off button' : 'by the safety switch'; }
   function textColor(bg) {
     var lum = [1, 3, 5].map(function (i) {
       var c = parseInt(bg.substr(i, 2), 16) / 255;
@@ -625,16 +629,20 @@
     draft.profiles.forEach(function (p, i) {
       var saved = state.settings.profiles.some(function (s) { return s.id === p.id; });
       var hasPin = !!state.pins[p.id];
-      var risky = false;
+      var risky = false, offline = false;
       var checks = draft.buttons.map(function (b) {
         var on = (p.buttons || []).indexOf(b.id) >= 0;
         var caution = (TYPES[(b.action || {}).type] || {}).risk === 'caution';
         risky = risky || (on && caution);
+        offline = offline || (on && (b.action || {}).type === 'offline');
         return '<div class="form-check"><input class="form-check-input rb-p-btn" type="checkbox" id="rb-p' + i + '-' + esc(b.id) + '" data-i="' + i + '" data-b="' + esc(b.id) + '"' + (on ? ' checked' : '') + '>' +
           '<label class="form-check-label" for="rb-p' + i + '-' + esc(b.id) + '">' + esc(b.label) + (caution ? ' <span class="badge text-bg-warning">caution</span>' : '') + '</label></div>';
       }).join('');
       var pinNote = !saved ? 'Save first to set a PIN.' : hasPin ? 'A PIN is set. Caution buttons ask for it.' : 'No PIN.';
-      var warn = risky && !hasPin && p.id !== 'owner' ?
+      var warn = offline && !hasPin ?
+        '<div class="alert alert-danger py-1 px-2 small mt-2 mb-0">An emergency off button needs a PIN on this profile. ' +
+        (saved ? 'Set one below' : 'Untick it, save, set a PIN') + ', then add the button: Save won\'t accept it without one.</div>' :
+        risky && !hasPin && p.id !== 'owner' ?
         '<div class="alert alert-warning py-1 px-2 small mt-2 mb-0">This profile can change or end the show with no PIN.</div>' : '';
       box.append(
         '<div class="col-md-6 col-xl-4"><div class="card h-100"><div class="card-body">' +
@@ -825,8 +833,8 @@
 
     var pub, pubDone = false;
     if (safe.tripped && r.want.funnel) {
-      badge.text('Paused for safety').attr('class', 'badge text-bg-danger');
-      pub = '<div class="alert alert-danger mb-2"><b>Taken off the internet by the safety switch' + (safe.since ? ' at ' + esc(hhmm(safe.since)) : '') +
+      badge.text(safe.manual ? 'Turned off' : 'Paused for safety').attr('class', 'badge text-bg-danger');
+      pub = '<div class="alert alert-danger mb-2"><b>Taken off the internet ' + offBy(safe) + (safe.since ? ' at ' + esc(hhmm(safe.since)) : '') +
         '.</b> ' + esc(safe.reason || '') + '. ' +
         (safe.until ? 'It comes back by itself at ' + esc(hhmm(safe.until)) + '.' : 'It stays off until you turn it back on.') +
         ' Links still work on your home network.</div>' + button('funnel-on', 'Make public now', 'btn-outline-primary');
@@ -925,8 +933,8 @@
       '</ul>Those aren\'t the button page: anyone on the internet may reach them. Remove them from the tunnel in Cloudflare unless you meant to publish them ' +
       '(never FPP\'s own pages, port 80).</div>' : '';
     if (safe.tripped && want.cloudflare) {
-      badge.text('Paused for safety').attr('class', 'badge text-bg-danger');
-      pub = '<div class="alert alert-danger mb-2"><b>Taken off the internet by the safety switch' + (safe.since ? ' at ' + esc(hhmm(safe.since)) : '') +
+      badge.text(safe.manual ? 'Turned off' : 'Paused for safety').attr('class', 'badge text-bg-danger');
+      pub = '<div class="alert alert-danger mb-2"><b>Taken off the internet ' + offBy(safe) + (safe.since ? ' at ' + esc(hhmm(safe.since)) : '') +
         '.</b> ' + esc(safe.reason || '') + '. ' +
         (safe.until ? 'It comes back by itself at ' + esc(hhmm(safe.until)) + '.' : 'It stays off until you turn it back on.') +
         ' Links still work on your home network.</div>' + button('cf-on', 'Make public now', 'btn-outline-primary');
@@ -1078,8 +1086,8 @@
     var open, openDone = on;
     if (safe.tripped && want.portforward) {
       openDone = false;
-      badge.text('Paused for safety').attr('class', 'badge text-bg-danger');
-      open = '<div class="alert alert-danger mb-2"><b>Closed by the safety switch' + (safe.since ? ' at ' + esc(hhmm(safe.since)) : '') +
+      badge.text(safe.manual ? 'Turned off' : 'Paused for safety').attr('class', 'badge text-bg-danger');
+      open = '<div class="alert alert-danger mb-2"><b>Closed ' + offBy(safe) + (safe.since ? ' at ' + esc(hhmm(safe.since)) : '') +
         '.</b> ' + esc(safe.reason || '') + '. ' +
         (safe.until ? 'It opens again by itself at ' + esc(hhmm(safe.until)) + '.' : 'It stays closed until you open it again.') +
         ' Links still work on your home network.</div>' + button('pf-on', 'Open the port now', 'btn-outline-primary');

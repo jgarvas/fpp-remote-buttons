@@ -206,6 +206,14 @@ class Breaker:
         if self.alert:
             self.alert("Buttons taken off the internet", f"Heavy traffic. {reason}. {then}")
 
+    def cut(self, reason):
+        """The emergency button: off the internet until the owner clicks Make public. Recorded like
+        a trip with no return time, so apply.sh takes every way in down and nothing brings it back."""
+        state = self.state()
+        self._write({"tripped": True, "since": self.clock(), "reason": reason, "until": None,
+                     "trips": state.get("trips", []), "manual": True})
+        log.warning("taken off the internet with the emergency button")
+
     def run(self, stop=None):
         while not (stop and stop.is_set()):
             time.sleep(SAMPLE)

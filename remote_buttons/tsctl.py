@@ -91,7 +91,7 @@ def status(data_dir, port):
         breaker = json.loads((Path(data_dir) / "breaker.json").read_text())
     except (OSError, ValueError):
         breaker = {}
-    result["safety"] = {k: breaker.get(k) for k in ("tripped", "since", "reason", "until")}
+    result["safety"] = {k: breaker.get(k) for k in ("tripped", "since", "reason", "until", "manual")}
     if not result["installed"]:
         return result
     st = run_json("status", "--json") or {}

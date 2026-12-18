@@ -22,7 +22,8 @@ are only examples. Each button can:
 - **play a playlist**, then carry on with the show;
 - **stop** the show, after the current song or right away;
 - **run an FPP show command** (effects, overlays, volume, outputs, playlists);
-- play an **Announcement Assistant** slot, if you use that plugin (it isn't required).
+- play an **Announcement Assistant** slot, if you use that plugin (it isn't required);
+- **take the buttons off the internet** in an emergency (see [Keeping the show safe](#keeping-the-show-safe)).
 
 FPP's own web interface is never shown to the people you invite. They can only press the
 buttons on their link.
@@ -161,8 +162,14 @@ Verizon home internet). If you can, prefer Tailscale Funnel or Cloudflare Tunnel
   the internet so the show keeps running. It tries again after 30 minutes, and stays off if it
   trips twice in 12 hours. Addresses that keep trying wrong links are blocked for 15 minutes.
   With FPP's interface level set to Advanced, these limits can be changed on the Advanced tab.
+- **An emergency off button** (optional). Add a button that does "Emergency off: take buttons off
+  the internet" to a trusted profile, such as yours or a helper's. It only goes in a profile with a
+  PIN, and asks for that PIN when pressed. It turns off remote access (Tailscale Funnel, Cloudflare
+  Tunnel or port forwarding) a few seconds later, and always sends a high-priority phone alert. The
+  show keeps running, and links still work on your home network. Remote access stays off until
+  you click **Make public** (or **Open the port**) on the Remote access tab.
 - **Phone alerts** (optional) through [Pushover](https://pushover.net): for chosen buttons or
-  people, and whenever the safety switch trips.
+  people, whenever the safety switch trips, and whenever the emergency off button is pressed.
 - Turning **Remote Buttons** off on the Status tab stops the button page everywhere, including
   on the internet.
 

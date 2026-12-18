@@ -3,6 +3,7 @@
 Risk decides what the editor warns about and when a profile's PIN is asked:
   SAFE     announcements, pause, resume
   CAUTION  anything that changes or ends the show; asks for the PIN if the profile has one
+           (the emergency off button goes only in profiles that have one)
   BLOCKED  never allowed behind a link, whatever the settings say (FPP commands not in ALLOWED_COMMANDS)
 """
 import re
@@ -273,11 +274,29 @@ class Command(Action):
         return "ok", "Sent."
 
 
+class Offline(Action):
+    """Emergency off: takes the button page off the internet (every way in: Funnel, Cloudflare,
+    port forwarding) until the owner clicks Make public. The show keeps running, and links keep
+    working on the home network. Only allowed in a profile with a PIN (Relay._validate)."""
+    type = "offline"
+    risk = CAUTION
+    DELAY = 3       # seconds: let the reply reach the phone before the tunnel it came through goes
+
+    def run(self, link):
+        cut = getattr(self.relay, "cut_off", None)
+        if cut is None:
+            return "error", "That button can't work here."
+        cut(f"{link['name']} pressed {self.relay.label_for(self)}", self.DELAY)
+        return "ok", ("Done. In a few seconds the buttons go off the internet; links work only on the home "
+                      "network until the owner turns remote access back on in FPP.")
+
+
 def is_allowed(command):
     return command in ALLOWED_COMMANDS
 
 
-TYPES = {cls.type: cls for cls in (AnnouncementAssistant, Announcement, Pause, Resume, Playlist, Stop, Command)}
+TYPES = {cls.type: cls for cls in (AnnouncementAssistant, Announcement, Pause, Resume, Playlist, Stop, Command,
+                                       Offline)}
 
 
 def build(spec, relay):

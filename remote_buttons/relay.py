@@ -126,6 +126,8 @@ class Relay:
             unknown = set(p.get("buttons", [])) - set(self.buttons)
             if unknown:
                 raise ValueError(f"profile {pid}: unknown buttons {sorted(unknown)}")
+            if "pin" not in p and any(self.actions[b].type == "offline" for b in p.get("buttons", [])):
+                raise ValueError(f"profile {p.get('name') or pid}: an emergency off button needs a PIN on its profile")
             if "pin" in p and not valid_hash(p["pin"]):
                 raise ValueError(f"profile {pid}: pin must be stored hashed (see pins.hash_pin)")
             if not 1 <= p.get("pin_minutes", 15) <= 1440:
@@ -179,6 +181,8 @@ class Relay:
         if link.get("quiet"):
             return None
         button = self.buttons[button_id]
+        if self.actions[button_id].type == "offline":
+            return "high"           # always, even for a quiet person: it changes who can reach the show
         if button.get("alert") or self.profile(link).get("alert_all"):
             return button.get("priority", "normal")
         return None

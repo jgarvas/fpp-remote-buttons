@@ -24,7 +24,8 @@ from .relay import Relay, now_playing
 log = logging.getLogger("remote-buttons")
 
 DEFAULT_COLORS = {"aa": "#245c9c", "announce": "#245c9c", "pause": "#7a5200", "resume": "#1f6b43",
-                  "playlist": "#e8edf2", "stop": "#a32626", "command": "#4b5563"}
+                  "playlist": "#e8edf2", "stop": "#a32626", "command": "#4b5563",
+                  "offline": "#7f1d1d"}
 
 
 def text_color(background):
@@ -98,7 +99,15 @@ def create_app(config_path=None, secrets_path=None, data_dir=None, alerts=None,
         if data_dir:
             cfg["data_dir"] = str(data_dir)
         alerts.configure(cfg.get("pushover"))
-        return Relay(cfg, path.parent, previous=previous, alerts=alerts)
+        relay = Relay(cfg, path.parent, previous=previous, alerts=alerts)
+        relay.cut_off = cut_off
+        return relay
+
+    def cut_off(reason, delay):
+        """The emergency off button. Waits a moment so the reply gets back through the tunnel first."""
+        timer = threading.Timer(delay, lambda: app.breaker.cut(reason))
+        timer.daemon = True
+        timer.start()
 
     def stamp():
         return tuple(Path(f).stat().st_mtime_ns if f and Path(f).exists() else None

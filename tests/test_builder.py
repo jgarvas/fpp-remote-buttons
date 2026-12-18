@@ -584,3 +584,58 @@ def test_owner_key_file_is_private_and_new_each_start(fpp, tmp_path):
     assert key.read_text() == first.owner_key and (key.stat().st_mode & 0o777) == 0o600
     second = create_app(tmp_path / "settings.json", data_dir=tmp_path, safety=False)
     assert key.read_text() == second.owner_key != first.owner_key
+
+
+# Emergency off
+
+def with_offline(cfg, profile="family"):
+    cfg["buttons"].append({"id": "off", "label": "Emergency off", "action": {"type": "offline"}})
+    next(p for p in cfg["profiles"] if p["id"] == profile)["buttons"].append("off")
+
+
+def breaker_state(app):
+    path = app.relay.data / "breaker.json"
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def test_emergency_off_needs_the_pin_then_takes_the_page_off(build, fpp, monkeypatch):
+    from remote_buttons import actions
+    monkeypatch.setattr(actions.Offline, "DELAY", 0)
+    app = build(with_offline)
+    c = app.test_client()
+    r = press(c, "off", FAMILY)
+    assert r.status_code == 403 and r.json["pin_required"]
+    assert not breaker_state(app)
+    assert c.post(f"/{FAMILY}/api/pin", json={"pin": "4321"}).json["ok"]
+    r = press(c, "off", FAMILY)
+    assert r.json["ok"] and "off the internet" in r.json["message"]
+    assert wait_for(lambda: breaker_state(app).get("tripped"))
+    state = breaker_state(app)
+    assert state["manual"] and state["until"] is None and "Kim pressed Emergency off" in state["reason"]
+    assert fpp.commands == []                            # the show itself is left alone
+    assert audit(app)[-1]["alert"] == "high"              # always alerts
+
+
+def test_emergency_off_stays_off(build, monkeypatch):
+    from remote_buttons import actions
+    monkeypatch.setattr(actions.Offline, "DELAY", 0)
+    app = build(with_offline)
+    c = app.test_client()
+    c.post(f"/{FAMILY}/api/pin", json={"pin": "4321"})
+    press(c, "off", FAMILY)
+    assert wait_for(lambda: breaker_state(app).get("tripped"))
+    monkeypatch.setattr(app.breaker, "clock", lambda: time.time() + 7 * 24 * 3600)
+    assert app.breaker.sample() is None and breaker_state(app)["tripped"]
+
+
+def test_emergency_off_waits_for_the_reply_first(build):
+    app = build(with_offline)
+    c = app.test_client()
+    c.post(f"/{FAMILY}/api/pin", json={"pin": "4321"})
+    assert press(c, "off", FAMILY).json["ok"]
+    assert not breaker_state(app).get("tripped")         # not yet: the reply must get back through the tunnel
+
+
+def test_emergency_off_only_in_a_profile_with_a_pin(build):
+    with pytest.raises(ValueError, match="needs a PIN"):
+        build(lambda cfg: with_offline(cfg, "neighbor"))
