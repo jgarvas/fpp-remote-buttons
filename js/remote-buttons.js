@@ -167,23 +167,24 @@
     }
     var r = remote;
     if (r) {
-      var safe = r.safety || {}, mode = accessMode(r);
+      var safe = r.safety || {}, mode = accessMode(r), RA = '<b>Remote access:</b> ';
       var how = {cloudflare: 'your Cloudflare tunnel', portforward: 'port forwarding'}[mode] || 'Tailscale Funnel';
       var wantOn = {cloudflare: r.want.cloudflare, portforward: r.want.portforward}[mode];
       if (mode === 'tailscale') { wantOn = r.want.funnel; }
       if (mode === 'home' && !wantsInternet) {
-        add('info', 'Links work on your home network only. To let people use them from anywhere, set up remote access.', 'remote', 'Remote access');
+        add('info', RA + 'not set up <span class="rb-muted">(links only work on your home network)</span>', 'remote', 'Remote access');
       } else if (safe.tripped && wantOn) {
-        add('warn', 'Taken off the internet by the safety switch. ' + esc(safe.reason || ''), 'remote', 'Remote access');
+        add('warn', RA + 'turned off by the safety switch <span class="rb-muted">(links only work on your home network)</span>. ' +
+            esc(safe.reason || ''), 'remote', 'Remote access');
       } else if (publicUrl(r) && state.enabled) {
-        add('done', 'Links work from anywhere, through ' + how + '.', 'remote', 'Remote access');
+        add('done', RA + 'connected through ' + how + ' <span class="rb-muted">(links work from the internet)</span>', 'remote', 'Remote access');
         if (mode === 'cloudflare' && (r.cloudflare.others || []).length) {
           add('warn', 'Your Cloudflare tunnel also publishes something other than the button page.', 'remote', 'Remote access');
         }
       } else if (!state.enabled) {
-        add('info', 'Remote access is set up, but nothing is reachable while Remote Buttons is off.', 'remote', 'Remote access');
+        add('info', RA + 'set up through ' + how + ', inactive while Remote Buttons is off <span class="rb-muted">(links don\'t work anywhere)</span>', 'remote', 'Remote access');
       } else {
-        add('todo', 'Finish setting up ' + MODE_NAME[mode] + ', so links work from anywhere.', 'remote', 'Remote access');
+        add('todo', RA + 'not connected. Finish setting up ' + MODE_NAME[mode] + ' <span class="rb-muted">(until then, links only work on your home network)</span>', 'remote', 'Remote access');
       }
     }
     if (state.pushover) { add('done', 'Phone alerts are on.', 'alerts', 'Alerts'); }
@@ -193,7 +194,9 @@
     $('#rb-checklist').html(items.map(function (it) {
       return '<li class="list-group-item rb-check"><span class="rb-check-icon">' + icon[it.kind] + '</span>' +
         '<span class="rb-check-text">' + it.text + '</span>' +
-        (it.tab ? '<button type="button" class="btn btn-sm btn-outline-secondary text-nowrap rb-goto" data-tab="' + it.tab + '">' + it.tabName + '</button>' : '') +
+        // Something to do: a filled button. Otherwise an outlined one, to look or change things.
+        (it.tab ? '<button type="button" class="btn btn-sm ' + (it.kind === 'todo' || it.kind === 'warn' ? 'btn-primary' : 'btn-outline-primary') +
+                  ' text-nowrap rb-goto" data-tab="' + it.tab + '"><span>' + it.tabName + '</span><i class="fas fa-arrow-right" aria-hidden="true"></i></button>' : '') +
         '</li>';
     }).join(''));
   }

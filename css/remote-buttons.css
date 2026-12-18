@@ -62,9 +62,11 @@
 /* The public base address: shown as text, not a link, since on its own it only ever says "Not found". */
 #rb .rb-base-url { word-break: break-all; }
 
-/* Status checklist: the text takes the row; on a phone the tab button drops below it instead of squeezing it. */
+/* Status checklist: only as wide as its longest line, so each tab button sits close to its text, the
+   buttons lined up in one column. On a phone the button drops below the text instead of squeezing it. */
+#rb #rb-checklist { width: fit-content; max-width: min(100%, 60rem); }
 #rb .rb-check { display: grid; grid-template-columns: 1rem 1fr auto; align-items: center; column-gap: 0.9rem; row-gap: 0.3rem; }
-#rb .rb-check .rb-goto { grid-column: 3; }
+#rb .rb-check .rb-goto { grid-column: 3; min-width: 10.5rem; justify-content: space-between; display: inline-flex; align-items: center; gap: 0.5rem; }
 @media (max-width: 575.98px) {
   #rb .rb-check { grid-template-columns: 1rem 1fr; align-items: start; }
   #rb .rb-check .rb-goto { grid-column: 2; justify-self: start; }
@@ -157,3 +159,6 @@
 /* Trigger on the Buttons tab: Bootstrap's plain warning yellow is hard to read on white, so use the
    theme's warning text colour (dark amber in light, yellow in dark). */
 #rb .rb-trigger:not(:hover):not(:active) { color: var(--bs-warning-text-emphasis); border-color: var(--bs-warning-text-emphasis); }
+#rb .rb-check { padding-top: 0.35rem; padding-bottom: 0.35rem; }
+/* The bracketed note after "Remote access:". Opacity, not a grey colour, so it is dimmer in FPP's dark theme too. */
+#rb .rb-muted { opacity: 0.7; }
