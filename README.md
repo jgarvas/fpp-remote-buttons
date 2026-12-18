@@ -8,7 +8,9 @@ Buttons can:
 
 - **play an announcement over the show** ("Please turn your radio down", "Please don't block
   driveways"), fading the show music down while it plays and back up afterwards;
-- **pause** the show for some minutes, and **resume** it;
+- **pause** the show for some minutes when viewers' behavior calls for it (cars blocking the
+  road, people on the lawn, a rowdy crowd), which usually encourages people to move on, and
+  **resume** it;
 - **play a playlist**, then carry on with the show;
 - **stop** the show, after the current song or right away;
 - **run an FPP show command** (effects, overlays, volume, outputs, playlists);
@@ -30,7 +32,7 @@ buttons on their link.
     and Verizon home internet).
 
   The plugin installs and sets up Tailscale or Cloudflare's `cloudflared` for you, or keeps the
-  name and HTTPS certificate current for port forwarding. Without any of them, links work on
+  name and free Let's Encrypt HTTPS certificate current for port forwarding. Without any of them, links work on
   your home network.
 
 ## Install
@@ -65,7 +67,7 @@ Manager's search box.) Then open **Content Setup > Remote Buttons**.
      publishes anything else.
    - **Port forwarding**: enter a DuckDNS subdomain and token (or a name on your Cloudflare
      domain and an API token made from the "Edit zone DNS" template). The plugin keeps the name
-     pointed at your home and gets a Let's Encrypt certificate by itself. Click **Open the
+     pointed at your home and gets a free HTTPS certificate from Let's Encrypt by itself. Click **Open the
      port**, add the rule it shows to your router (outside port 8443 to this player, port 8443,
      TCP), and open the test address on your phone with Wi-Fi off. The address is
      `https://<name>.duckdns.org:8443/`.
@@ -81,7 +83,8 @@ with its private code, opens their buttons.
 - **Links are keys.** Anyone who has a link can press its buttons. Give each person their own
   link, and revoke one at any time on the People & links tab.
 - **Profiles** decide who sees which buttons. A profile can have a 4-digit **PIN** for its
-  "caution" buttons (stop, playlists, commands). After 5 wrong tries those buttons lock for 15
+  "caution" buttons (stop, playlists, commands): a second layer of authorization, so having the
+  link alone isn't enough to press them. After 5 wrong tries those buttons lock for 15
   minutes, and the other buttons keep working.
 - **Limits** on each button (time between presses) and each profile (presses per hour, per
   person), plus optional **hours** for announcements and pause.
