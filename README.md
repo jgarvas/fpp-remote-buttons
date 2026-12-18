@@ -9,7 +9,10 @@ only the buttons you choose for them.
        alt="The button page on a phone: the show's name, the song now playing, and four buttons: Please turn your radio down, Please don't block driveways, Pause show for 10 minutes, and Stop show after this song">
 </p>
 
-Buttons can:
+You build the buttons yourself, and every one can be customized: its label, its color, an
+optional "Are you sure?" question, how long before it can be pressed again, whether it works
+only during your show hours, and whether pressing it sends you a phone alert. The buttons above
+are only examples. Each button can:
 
 - **play an announcement over the show** ("Please turn your radio down", "Please don't block
   driveways"), fading the show music down while it plays and back up afterwards;
