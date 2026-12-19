@@ -74,6 +74,9 @@
 #rb .rb-hour-box { width: 6rem; flex: none; }
 #rb .rb-l-profile { min-width: 8rem; }
 #rb .rb-activity-who { min-width: 9rem; max-width: 14rem; }
+/* Button editor: an announcement's volume slider and its number. */
+.rb-vol-range { flex: 1 1 12rem; min-width: 10rem; }
+.rb-vol-num { min-width: 3.5rem; }
 /* People & links: each address on its own line, plain text with small Copy / QR links, spaced apart. */
 #rb .rb-link-lines { min-width: 0; flex: 1 1 auto; }
 #rb .rb-link-line { font-size: 0.875rem; line-height: 1.5; }

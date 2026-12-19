@@ -101,9 +101,10 @@ class Announcement(Action):
         _need(self.spec, "file", str, bool, "an audio file in FPP's music folder")
         self.duck = self.spec.get("duck", 25)
         self.restore = self.spec.get("restore")      # None: FPP's saved mixer level for the show
+        self.volume = self.spec.get("volume", 100)   # the clip's own level; 100 plays it as recorded
 
         self.busy = self.spec.get("busy", "ignore")
-        for name, value in (("duck", self.duck), ("restore", self.restore)):
+        for name, value in (("duck", self.duck), ("restore", self.restore), ("volume", self.volume)):
             if name == "restore" and value is None:
                 continue
             if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= 100:
@@ -117,7 +118,8 @@ class Announcement(Action):
         file = Path(self.spec["file"])
         return (file if file.is_absolute() else self.relay.media_dir / "music" / file).is_file()
 
-    def run(self, link):
+    def run(self, link, volume=None):
+        """volume: the owner's test from the button editor, at the slider's level before it is saved."""
         with self.relay.announce_lock:
             playing = self.fpp.announcement_slots()
             if playing and self.busy == "ignore":
@@ -127,6 +129,9 @@ class Announcement(Action):
             slot = 2
             generation = self.relay.ducker.duck(self.duck, self.restore)
             try:
+                # Always set, 100 included: FPP starts an idle slot's next stream at the last level
+                # it was given, so this clip never inherits another's (or a live test's) level.
+                self.fpp.command("Set Slot Volume", str(slot), str(self.volume if volume is None else volume))
                 self.fpp.command("Play Media", self.spec["file"], "1", "0", str(slot))
                 for _ in range(32):
                     time.sleep(0.25)

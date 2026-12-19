@@ -1,5 +1,6 @@
 """The owner's API (api.php), run under PHP with FPP's helpers stubbed (tests/php/harness.php)."""
 import json
+import time
 import shutil
 import stat
 import subprocess
@@ -496,6 +497,9 @@ def test_trigger_reaches_the_running_service(media):
         r = call(media, "fppremotebuttonsTrigger", {"id": "soft"})
         assert r["ok"], r
         assert ("Stop Gracefully", []) in fake.commands
+        # From the button editor: an announcement at the slider's level, before it is saved.
+        assert call(media, "fppremotebuttonsTrigger", {"id": "radio", "volume": 60})["ok"]
+        assert ("Set Slot Volume", ["2", "60"]) in fake.commands
         assert not call(media, "fppremotebuttonsTrigger", {"id": "missing"})["ok"]
         (d / "owner.key").write_text("wrong")
         assert not call(media, "fppremotebuttonsTrigger", {"id": "soft"})["ok"]
@@ -504,6 +508,26 @@ def test_trigger_reaches_the_running_service(media):
         fake.server.shutdown()
     log = (media / "logs/plugin-fpp-remote-buttons.log").read_text()
     assert app.owner_key not in log
+
+
+def test_clip_volume_changes_a_playing_announcement_only(media, monkeypatch):
+    """The editor's slider while its test plays: slot 2's level changes at once. With nothing
+    playing there, nothing is sent: FPP would keep the level for that slot's next stream."""
+    from fake_fpp import FakeFPP
+    fake = FakeFPP(announcement_seconds=5)
+    monkeypatch.setenv("TEST_FPP_URL", fake.url)
+    try:
+        r = call(media, "fppremotebuttonsClipVolume", {"volume": 40})
+        assert r["ok"] and r["live"] is False and not fake.commands
+        fake.run("Play Media", ["RemoteButtons/radio-down.mp3", "1", "0", "2"])
+        time.sleep(0.5)
+        r = call(media, "fppremotebuttonsClipVolume", {"volume": 40})
+        assert r["ok"] and r["live"] is True
+        assert fake.commands[-1] == ("Set Slot Volume", ["2", "40"])
+        for bad in (-1, 101, "50", True, None):
+            assert not call(media, "fppremotebuttonsClipVolume", {"volume": bad})["ok"], bad
+    finally:
+        fake.server.shutdown()
 
 
 # Cross-site request forgery

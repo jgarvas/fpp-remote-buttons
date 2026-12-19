@@ -200,6 +200,36 @@ def test_announcement_ducks_and_restores(app, fpp):
     assert not (app.relay.data / "ducked.json").exists()
 
 
+def test_announcement_plays_at_its_own_volume(build, fpp):
+    """The clip's slot is always set before it plays (100 = as recorded), so it never starts at a
+    level FPP kept from another clip or a live test."""
+    app = build()
+    assert press(app.test_client(), "radio").json["ok"]
+    at = fpp.commands.index(("Play Media", ["Show/radio.mp3", "1", "0", "2"]))
+    assert fpp.commands[at - 1] == ("Set Slot Volume", ["2", "100"])
+    app = build(lambda c: c["buttons"][0]["action"].update(volume=55))
+    fpp.commands.clear()
+    fpp.media.clear()                                   # the first clip is done
+    assert press(app.test_client(), "radio", NEIGHBOR).json["ok"]
+    assert ("Set Slot Volume", ["2", "55"]) in fpp.commands
+
+
+@pytest.mark.parametrize("volume", [-1, 101, "70", True])
+def test_announcement_volume_must_be_0_to_100(build, volume):
+    with pytest.raises(ValueError, match="volume"):
+        build(lambda c: c["buttons"][0]["action"].update(volume=volume))
+
+
+def test_owner_test_press_can_try_a_volume_before_it_is_saved(app, fpp):
+    r = owner_press(app, "radio", json={"volume": 30})
+    assert r.json["ok"], r.json
+    assert ("Set Slot Volume", ["2", "30"]) in fpp.commands
+    fpp.commands.clear()
+    fpp.media.clear()                                   # the first clip is done
+    assert owner_press(app, "radio", json={"volume": 999}).json["ok"]      # out of range: the saved level
+    assert ("Set Slot Volume", ["2", "100"]) in fpp.commands
+
+
 def test_announcement_waits_its_turn(app, fpp):
     c = app.test_client()
     assert press(c, "radio").json["ok"]

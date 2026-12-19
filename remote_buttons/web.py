@@ -369,8 +369,12 @@ def create_app(config_path=None, secrets_path=None, data_dir=None, alerts=None,
             return jsonify(ok=False, message="That button isn't saved yet. Save, then try again."), 404
         button = relay.buttons[button_id]
         link = relay.owner_link()
+        body = request.get_json(silent=True) or {}
+        volume = body.get("volume") if isinstance(body, dict) else None
+        if not (isinstance(volume, int) and not isinstance(volume, bool) and 0 <= volume <= 100):
+            volume = None
         try:
-            result, message = relay.test_press(button_id)
+            result, message = relay.test_press(button_id, volume)
         except FPPError as e:
             message = "Couldn't confirm that with the show."
             relay.audit(link["name"], button_id, "error", "this player", detail=str(e),

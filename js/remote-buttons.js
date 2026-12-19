@@ -405,6 +405,7 @@
             options(types, a.type, types.map(function (k) { return TYPES[k].name; })) + '</select>', esc(t.help), 6,
             'The action this button performs. Actions marked "caution" can change or end the show, so give them only to people you trust.');
     if (a.type === 'announce') {
+      var vol = a.volume === undefined ? 100 : a.volume;
       html += field('rb-e-file', 'Audio file', '<div class="input-group">' + pick('rb-e-file', lists.music, a.file) +
                     '<button type="button" class="btn btn-outline-success rb-listen" data-from="#rb-e-file" aria-pressed="false" title="Play the chosen clip here, in your browser (not through the show)"><i class="fas fa-play me-1"></i>Listen</button></div>',
                     missingFile(b) ? '<span class="text-danger">This file isn\'t in FPP\'s music folder, so people don\'t see this button yet. Upload it in Content Setup &gt; File Manager, or choose another.</span>'
@@ -412,6 +413,17 @@
                     'The recording to play. Upload it in FPP under Content Setup > File Manager > Audio. Short clips work best: 3 to 10 seconds.') +
         field('rb-e-duck', 'Show volume during it (%)', '<input type="number" class="form-control" id="rb-e-duck" min="0" max="100" value="' + esc(a.duck === undefined ? 25 : a.duck) + '">', '', 3,
               'How loud the show music plays while the announcement talks. 0 silences it; 100 leaves it as it is. Afterwards the music fades back up to the level set on FPP\'s mixer.') +
+        field('rb-e-volume', 'Announcement volume',
+              '<div class="d-flex flex-wrap align-items-center gap-3">' +
+              '<input type="range" class="form-range rb-vol-range" id="rb-e-volume" min="0" max="100" step="1" value="' + esc(vol) + '">' +
+              '<span class="fw-semibold rb-vol-num" id="rb-e-volume-num">' + esc(vol) + '%</span>' +
+              '<button type="button" class="btn btn-sm btn-outline-primary text-nowrap" id="rb-e-volume-test">' +
+              '<i class="fas fa-volume-up me-1"></i>Play on the speakers</button></div>',
+              '100% plays the clip as recorded; slide left to make it quieter. <b>You can adjust it while it plays:</b> click ' +
+              '<b>Play on the speakers</b>, move the slider and listen, then click <b>Done</b> and <b>Save changes</b> to keep the level.', 12,
+              'How loud this announcement plays, separate from the show\'s volume. FPP can\'t play a clip louder than it was recorded, ' +
+              'so 100% is the most. Play on the speakers plays it through the show at the slider\'s level, even before you save; ' +
+              'moving the slider while it plays changes it right away.') +
         field('rb-e-busy', 'If one is already playing', '<select class="form-select" id="rb-e-busy">' +
               options(['ignore', 'interrupt'], a.busy || 'ignore', ['Ask to try later', 'Replace it']) + '</select>', '', 3,
               'What happens if this is pressed while another announcement is still playing: tell the person to try again shortly, or stop the other one and play this one.');
@@ -478,7 +490,7 @@
     var val = function (id) { var el = $(id); return same && el.length ? el.val() : undefined; };
     var num = function (id) { var n = parseInt(val(id), 10); return isNaN(n) ? undefined : n; };
     if (type === 'announce') {
-      a.file = val('#rb-e-file'); a.duck = num('#rb-e-duck'); a.busy = val('#rb-e-busy');
+      a.file = val('#rb-e-file'); a.duck = num('#rb-e-duck'); a.busy = val('#rb-e-busy'); a.volume = num('#rb-e-volume');
       if (a.duck === undefined) { a.duck = 25; }
     } else if (type === 'aa') {
       a.slot = num('#rb-e-slot');
@@ -502,6 +514,7 @@
     b.action = same ? $.extend({}, b.action, a) : a;
     if (type === 'pause' ? !a.then : (type !== 'stop' || a.mode !== 'now')) { delete b.action.then; }
     if (type === 'stop' && !a.playlist) { delete b.action.playlist; }
+    if (type === 'announce' && (a.volume === undefined || a.volume === 100)) { delete b.action.volume; }   // 100 = as recorded
     b.label = $('#rb-e-label').val().trim();
     if ($('#rb-e-color-auto').prop('checked')) { delete b.color; } else { b.color = $('#rb-e-color').val(); }
     var cooldown = parseInt($('#rb-e-cooldown').val(), 10);
@@ -1386,6 +1399,36 @@
         function (msg) { box.prop('hidden', false); toast('Could not save that: ' + msg, true); });
     });
     $('#rb-editor-done').on('click', function () { stopListening(); closeEditor(true); });
+    // Announcement volume: the number follows the slider; while the editor's own test plays,
+    // moving it changes the clip's level on the speakers right away.
+    var clipLive = false, clipTimer = null;
+    $(document).on('input', '#rb-e-volume', function () {
+      var v = parseInt(this.value, 10);
+      $('#rb-e-volume-num').text(v + '%');
+      if (!clipLive) { return; }
+      clearTimeout(clipTimer);
+      clipTimer = setTimeout(function () {
+        call('POST', 'clip-volume', {volume: v}).then(function (r) { if (!r.live) { clipLive = false; } });
+      }, 120);
+    });
+    $(document).on('click', '#rb-e-volume-test', function () {
+      var btn = this, b = editing.button;
+      readEditor();
+      var saved = editing.index === null ? null : (state.settings.buttons || []).filter(function (x) { return x.id === b.id; })[0];
+      var bare = function (x) { var c = JSON.parse(JSON.stringify(x)); delete c.action.volume; return JSON.stringify(c); };
+      if (!saved || bare(saved) !== bare(b)) {
+        return toast('Save this button first (Done, then Save changes). After that the slider works without saving again.', true);
+      }
+      var idle = $(btn).html();
+      $(btn).prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>Playing');
+      call('POST', 'trigger', {id: b.id, volume: parseInt($('#rb-e-volume').val(), 10)})
+        .then(function (r) {
+          clipLive = true;
+          toast(r.message + ' Move the slider to change its volume while it plays.');
+        }, function (msg) { toast(msg, true); })
+        .always(function () { $(btn).prop('disabled', false).html(idle); });
+    });
+    $('#rb-editor').on('hidden.bs.modal', function () { clipLive = false; });
     // Cancel, or the dialog's ×. Clicking outside it or pressing Esc doesn't close it, so edits aren't lost by accident.
     $('.rb-editor-close').on('click', function () { stopListening(); closeEditor(false); });
 

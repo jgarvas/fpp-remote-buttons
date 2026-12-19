@@ -16,6 +16,7 @@ function getEndpointsfppremotebuttons() {
         array('POST', 'pushover', 'fppremotebuttonsSetPushover'),
         array('POST', 'pushover-test', 'fppremotebuttonsTestPushover'),
         array('POST', 'trigger', 'fppremotebuttonsTrigger'),
+        array('POST', 'clip-volume', 'fppremotebuttonsClipVolume'),
         array('POST', 'service', 'fppremotebuttonsSetService'),
         array('GET', 'activity', 'fppremotebuttonsActivity'),
         array('POST', 'activity-clear', 'fppremotebuttonsClearActivity'),
@@ -48,6 +49,7 @@ function fppremotebuttonsPost() {
         'save' => 'fppremotebuttonsSaveSettings', 'link-reset' => 'fppremotebuttonsResetLink',
         'pin' => 'fppremotebuttonsSetPin', 'pushover' => 'fppremotebuttonsSetPushover',
         'pushover-test' => 'fppremotebuttonsTestPushover', 'trigger' => 'fppremotebuttonsTrigger',
+        'clip-volume' => 'fppremotebuttonsClipVolume',
         'service' => 'fppremotebuttonsSetService', 'activity-clear' => 'fppremotebuttonsClearActivity',
         'qr' => 'fppremotebuttonsQr', 'dismiss' => 'fppremotebuttonsDismiss',
         'export' => 'fppremotebuttonsExport', 'import' => 'fppremotebuttonsImport',
@@ -589,9 +591,15 @@ function fppremotebuttonsTrigger() {
         return fppremotebuttonsReply($off);
     }
     $port = intval(fppremotebuttonsSetting('RemoteButtonsPort', '8098'));
+    // From the button editor: an announcement at the volume slider's level, before it is saved.
+    $send = '{}';
+    if (isset($body['volume']) && is_int($body['volume']) && $body['volume'] >= 0 && $body['volume'] <= 100) {
+        $send = json_encode(array('volume' => $body['volume']));
+    }
     $ctx = stream_context_create(array('http' => array(
-        'method' => 'POST', 'timeout' => 60, 'ignore_errors' => true,
-        'header' => "X-Remote-Buttons-Owner: " . trim($key) . "\r\nContent-Length: 0\r\n")));
+        'method' => 'POST', 'timeout' => 60, 'ignore_errors' => true, 'content' => $send,
+        'header' => "X-Remote-Buttons-Owner: " . trim($key) . "\r\nContent-Type: application/json\r\n" .
+                    "Content-Length: " . strlen($send) . "\r\n")));
     $reply = @file_get_contents('http://127.0.0.1:' . $port . '/rb-owner/trigger/' . rawurlencode($id), false, $ctx);
     $result = $reply === false ? null : json_decode($reply, true);
     if (!is_array($result) || !isset($result['message'])) {
@@ -600,6 +608,34 @@ function fppremotebuttonsTrigger() {
     fppremotebuttonsLog('owner tested button ' . $id . ': ' . (isset($result['result']) ? $result['result'] : 'error'));
     return fppremotebuttonsReply(array('ok' => !empty($result['ok']), 'message' => $result['message'],
                                        'error' => empty($result['ok']) ? $result['message'] : null));
+}
+
+// POST clip-volume {volume}: the button editor's volume slider, moved while its test plays. Changes
+// the playing announcement's level (slot 2, where the plugin plays them) at once. Only while slot 2
+// is playing: FPP would otherwise keep the level for that slot's next stream.
+define('FPPREMOTEBUTTONS_CLIP_SLOT', 2);
+function fppremotebuttonsClipVolume() {
+    $body = fppremotebuttonsBody();
+    $volume = isset($body['volume']) ? $body['volume'] : null;
+    if (!is_int($volume) || $volume < 0 || $volume > 100) {
+        return fppremotebuttonsReply(array('ok' => false, 'error' => 'The volume is a number from 0 to 100.'));
+    }
+    list($code, $status) = fppremotebuttonsFpp('GET', '/api/fppd/status');
+    $playing = false;
+    if ($code === 200 && is_array($status) && isset($status['streamSlots']) && is_array($status['streamSlots'])) {
+        foreach ($status['streamSlots'] as $slot) {
+            if (is_array($slot) && isset($slot['slot'], $slot['status']) && intval($slot['slot']) === FPPREMOTEBUTTONS_CLIP_SLOT
+                    && $slot['status'] === 'playing') {
+                $playing = true;
+            }
+        }
+    }
+    if (!$playing) {
+        return fppremotebuttonsReply(array('ok' => true, 'live' => false));
+    }
+    list($code) = fppremotebuttonsFpp('POST', '/api/command', array('command' => 'Set Slot Volume',
+        'args' => array((string)FPPREMOTEBUTTONS_CLIP_SLOT, (string)$volume)));
+    return fppremotebuttonsReply(array('ok' => $code === 200, 'live' => $code === 200));
 }
 
 // POST service {enabled, port}: turns the button page on or off. A watcher applies it as root.

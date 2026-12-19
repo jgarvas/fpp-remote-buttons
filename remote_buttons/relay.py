@@ -243,12 +243,15 @@ class Relay:
                 self.recent[link["id"]].append(now)
         return result, message
 
-    def test_press(self, button_id):
+    def test_press(self, button_id, volume=None):
         """The owner's test from the Buttons tab: runs the button as a press would, but ignores its
-        hours, its wait and hourly caps, and doesn't start its wait for guests."""
+        hours, its wait and hourly caps, and doesn't start its wait for guests. volume: an
+        announcement's level from the editor's slider, not yet saved."""
         action = self.actions[button_id]
         if not action.ready():
             return "missing file", "Its audio file isn't in FPP's music folder."
+        if volume is not None and action.type == "announce":
+            return action.run(self.owner_link(), volume=volume)
         return action.run(self.owner_link())
 
     def audit(self, who, action, result, ip=None, detail=None, button=None, message=None,

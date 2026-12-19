@@ -20,7 +20,8 @@ only during your show hours, and whether pressing it sends you a phone alert. Th
 are only examples. Each button can:
 
 - **play an announcement over the show** ("Please turn your radio down", "Please don't block
-  driveways"), fading the show music down while it plays and back up afterwards;
+  driveways"), fading the show music down while it plays and back up afterwards. Each one has
+  its own volume slider, which you can move while a test plays through the show to hear the change;
 - **pause** the show for some minutes when viewers' behavior calls for it (cars blocking the
   road, people on the lawn, a rowdy crowd), which usually encourages people to move on, and
   **resume** it;
