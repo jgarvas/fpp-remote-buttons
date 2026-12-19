@@ -73,6 +73,13 @@
 }
 #rb .rb-hour-box { width: 6rem; flex: none; }
 #rb .rb-l-profile { min-width: 8rem; }
+/* People & links: each address on its own line, plain text with small Copy / QR links, spaced apart. */
+#rb .rb-link-lines { min-width: 0; flex: 1 1 auto; }
+#rb .rb-link-line { font-size: 0.875rem; line-height: 1.5; }
+#rb .rb-link-line + .rb-link-line { margin-top: 0.6rem; }
+#rb .rb-link-line code { font-size: 0.8rem; }
+#rb .rb-link-actions { display: inline-flex; gap: 0.75rem; margin-left: 0.6rem; vertical-align: baseline; }
+#rb .rb-link-actions .btn { font-size: 0.8rem; vertical-align: baseline; }
 
 /* People table on a phone: one block per person instead of a table that scrolls sideways. */
 @media (max-width: 575.98px) {
@@ -82,6 +89,7 @@
   #rb .rb-people td[data-label]::before { content: attr(data-label); min-width: 4.5rem; color: var(--bs-secondary-color); }
   #rb .rb-people td.rb-l-name { font-weight: 600; }
   #rb .rb-people .rb-link-cell { min-width: 0; flex-wrap: wrap; }
+  #rb .rb-people td.rb-l-actions > div { justify-content: flex-start !important; }
 }
 
 /* Buttons tab: a phone showing the button page. Colors match remote_buttons/templates/index.html. */

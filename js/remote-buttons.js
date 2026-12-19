@@ -705,22 +705,29 @@
     if (!draft.links.length) { body.append('<tr><td colspan="5" class="text-body-secondary">No one yet. Add a person below.</td></tr>'); }
     draft.links.forEach(function (l, i) {
       var saved = state.links.filter(function (s) { return s.id === l.id; })[0];
+      var two = !!publicUrl(remote);
+      // One line per address, as plain text with small actions; with a public address, the home one goes second.
+      function line(label, url, home) {
+        return '<div class="rb-link-line">' + (label ? '<span class="text-body-secondary">' + label + '</span> ' : '') +
+          '<code class="user-select-all text-break">' + esc(url) + '</code>' +
+          '<span class="rb-link-actions"><button type="button" class="btn btn-link btn-sm p-0 rb-copy" data-i="' + i + '"' +
+          (home ? ' data-home="1"' : '') + '>Copy</button>' +
+          (home ? '' : '<button type="button" class="btn btn-link btn-sm p-0 rb-qr" data-i="' + i + '">QR</button>') + '</span></div>';
+      }
       var link = saved && saved.token ?
-        '<div class="input-group input-group-sm"><input class="form-control rb-url" readonly value="' + esc(guestUrl(saved.token)) + '" aria-label="Link">' +
-        '<button type="button" class="btn btn-outline-secondary rb-copy" data-i="' + i + '">Copy</button>' +
-        '<button type="button" class="btn btn-outline-secondary rb-qr" data-i="' + i + '">QR</button>' +
-        '<button type="button" class="btn btn-outline-warning rb-reset" data-i="' + i + '" title="Make a new link; the old one stops working">New link</button></div>' +
-        (publicUrl(remote) ? '<div class="small text-body-secondary mt-1 text-break">On the home network: <code class="user-select-all">' +
-          esc(homeUrl(saved.token)) + '</code> <button type="button" class="btn btn-link btn-sm p-0 align-baseline rb-copy" data-i="' + i +
-          '" data-home="1">Copy</button></div>' : '') +
-        '<div class="rb-qr-box bg-white mt-2" id="rb-qr-' + i + '" hidden></div>' :
+        '<div class="rb-link-lines">' + line(two ? 'From anywhere:' : '', guestUrl(saved.token), false) +
+        (two ? line('On the home network:', homeUrl(saved.token), true) : '') +
+        '<div class="rb-qr-box bg-white mt-2" id="rb-qr-' + i + '" hidden></div></div>' :
         '<span class="text-body-secondary">Save to make the link</span>';
       body.append('<tr><td class="rb-l-name">' + esc(l.name) + '</td>' +
         '<td data-label="Profile"><select class="form-select form-select-sm rb-l-profile" data-i="' + i + '" aria-label="Profile">' +
         options(draft.profiles.map(function (p) { return p.id; }), l.profile, draft.profiles.map(function (p) { return p.name; })) + '</select></td>' +
         '<td data-label="Quiet"><input class="form-check-input rb-l-quiet" type="checkbox" data-i="' + i + '"' + (l.quiet ? ' checked' : '') + ' aria-label="Quiet"></td>' +
         '<td class="rb-link-cell" data-label="Link">' + link + '</td>' +
-        '<td><button type="button" class="btn btn-sm btn-outline-danger rb-l-del" data-i="' + i + '">Remove</button></td></tr>');
+        '<td class="rb-l-actions"><div class="d-flex gap-2 justify-content-end">' +
+        (saved && saved.token ? '<button type="button" class="btn btn-sm btn-outline-warning text-nowrap rb-reset" data-i="' + i +
+          '" title="Make a new link; the old one stops working">New link</button>' : '') +
+        '<button type="button" class="btn btn-sm btn-outline-danger rb-l-del" data-i="' + i + '">Remove</button></div></td></tr>');
     });
   }
   function linkToken(i) {
