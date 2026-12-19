@@ -337,6 +337,22 @@ def test_apply_opens_the_port_and_restarts_the_button_page(pf):
     assert "port forwarding on: HTTPS on port 9443" in pf.log()
 
 
+def test_apply_never_writes_through_a_planted_link(pf, tmp_path):
+    """The data folder and the log are fpp's, and the button page (fpp) can write there. A link
+    planted there must not lead apply.sh (root) to another file: it replaces the link instead."""
+    victim = tmp_path / "system-file"
+    victim.write_text("keep me\n")
+    (pf.pf_dir / "listen").symlink_to(victim)
+    log = pf.media / "logs/plugin-fpp-remote-buttons.log"
+    log.unlink(missing_ok=True)
+    log.symlink_to(victim)
+    pf.conf(RemoteButtonsEnabled="1", RemoteButtonsAccess="portforward", RemoteButtonsPF="1", RemoteButtonsPFPort="9443")
+    assert pf.run("apply.sh").returncode == 0
+    assert victim.read_text() == "keep me\n"
+    assert not (pf.pf_dir / "listen").is_symlink() and (pf.pf_dir / "listen").read_text().strip() == "9443"
+    assert not log.is_symlink() and "port forwarding on" in log.read_text()
+
+
 @pytest.mark.parametrize("port", ["80", "8098", "junk", "70000"])
 def test_apply_refuses_odd_ports(pf, port):
     pf.conf(RemoteButtonsEnabled="1", RemoteButtonsAccess="portforward", RemoteButtonsPF="1", RemoteButtonsPFPort=port)

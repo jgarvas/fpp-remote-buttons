@@ -13,7 +13,9 @@ DATA="${MEDIADIR}/plugindata/${REPO}"
 PLUGIN_LOG="${LOGDIR}/plugin-${REPO}.log"
 log() { echo "$*"; echo "$(date '+%Y-%m-%d %H:%M:%S') install: $*" >> "$PLUGIN_LOG"; }
 # The log is shared with the button page, which runs as fpp: keep it owned by fpp, like FPP's own logs.
-touch "$PLUGIN_LOG" && chown fpp:fpp "$PLUGIN_LOG" && chmod 0664 "$PLUGIN_LOG"
+# Never through a link someone planted there (the folder is fpp's): remove one, and change owners with -h.
+if [ -L "$PLUGIN_LOG" ]; then rm -f "$PLUGIN_LOG"; fi
+touch "$PLUGIN_LOG" && chown -h fpp:fpp "$PLUGIN_LOG" && chmod 0664 "$PLUGIN_LOG"
 
 # FPP 10 installs the packages declared in pluginInfo.json before running this. Only check.
 if ! python3 -c 'import flask, waitress, requests, qrcode' 2>/dev/null; then
@@ -25,12 +27,14 @@ fi
 # Settings, secrets and the press log live outside the plugin folder, private to fpp.
 install -d -m 0700 -o fpp -g fpp "$DATA"
 if [ ! -f "$DATA/settings.json" ]; then
+    rm -f "$DATA/settings.json"         # a link left there, never followed
     install -m 0600 -o fpp -g fpp "$HERE/sample-settings.json" "$DATA/settings.json"
     log "Created sample settings."
 fi
 if [ ! -f "$DATA/secrets.json" ]; then
-    printf '{}\n' > "$DATA/secrets.json"
-    chown fpp:fpp "$DATA/secrets.json"
+    rm -f "$DATA/secrets.json"
+    (set -C; printf '{}\n' > "$DATA/secrets.json")
+    chown -h fpp:fpp "$DATA/secrets.json"
     chmod 0600 "$DATA/secrets.json"
 fi
 

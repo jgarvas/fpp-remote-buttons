@@ -30,9 +30,21 @@ CF_DIR="${DATA}/cloudflare"
 CF_UNIT=fpp-remote-buttons-cloudflared.service
 PF_DIR="${DATA}/portforward"
 PLUGIN_LOG="${LOGDIR}/plugin-${REPO}.log"
-log() { echo "$(date '+%Y-%m-%d %H:%M:%S') apply: $*" >> "$PLUGIN_LOG"; }
+# The data folder and the log belong to fpp, and the button page (also fpp) can write there. A link
+# planted there must never lead this script, running as root, to the system's own files: so it
+# writes them as fpp, and never follows a link when it changes an owner.
+as_fpp() {    # run as fpp (no PAM session, so nothing extra in the system log); tests run as a normal user
+    if [ "$(id -u)" = 0 ]; then setpriv --reuid=fpp --regid=fpp --init-groups -- "$@"; else "$@"; fi
+}
+put() {       # put <file> <text>: replace a file in one of fpp's folders with one line, as fpp
+    as_fpp /bin/sh -c 'mkdir -p -m 0700 "${1%/*}" && rm -f "$1" && umask 077 && printf "%s\n" "$2" > "$1"' put "$1" "$2"
+}
+fpp_dir() { as_fpp mkdir -p -m 0700 "$1"; }
+log() { as_fpp /bin/sh -c 'printf "%s\n" "$2" >> "$1"' log "$PLUGIN_LOG" "$(date '+%Y-%m-%d %H:%M:%S') apply: $*"; }
 # The log is shared with the button page, which runs as fpp: keep it owned by fpp, like FPP's own logs.
-touch "$PLUGIN_LOG" && chown fpp:fpp "$PLUGIN_LOG" && chmod 0664 "$PLUGIN_LOG"
+if [ -L "$PLUGIN_LOG" ]; then rm -f "$PLUGIN_LOG"; fi
+if [ -e "$PLUGIN_LOG" ]; then chown -h fpp:fpp "$PLUGIN_LOG"; fi
+as_fpp touch "$PLUGIN_LOG" && as_fpp chmod 0664 "$PLUGIN_LOG"
 
 setting() {   # the value of one `key = "value"` line, quotes optional
     [ -f "$CONF" ] && sed -n "s/^$1[[:space:]]*=[[:space:]]*\"\{0,1\}\([^\"]*\)\"\{0,1\}[[:space:]]*\$/\1/p" "$CONF" | tail -n 1
@@ -66,8 +78,7 @@ if [ "$(setting RemoteButtonsAccess)" = "portforward" ] && [ "$(setting RemoteBu
 fi
 if [ -n "$pf_port" ] && [ "$(enabled)" = "1" ]; then
     if [ "$(cat "$PF_DIR/listen" 2>/dev/null)" != "$pf_port" ]; then
-        install -d -m 0700 -o fpp -g fpp "$PF_DIR"
-        echo "$pf_port" > "$PF_DIR/listen"; chown fpp:fpp "$PF_DIR/listen"
+        put "$PF_DIR/listen" "$pf_port"
         log "port forwarding on: HTTPS on port $pf_port"
     fi
 elif [ -f "$PF_DIR/listen" ]; then
@@ -86,7 +97,7 @@ if [ "$(enabled)" = "1" ]; then
         else
             log "button page failed to start; see this log and: journalctl -u $SERVICE"
         fi
-        [ -d "$DATA" ] && echo "$want" > "$applied"
+        [ -d "$DATA" ] && put "$applied" "$want"
     fi
 else
     if systemctl is-enabled --quiet "$SERVICE" 2>/dev/null || systemctl is-active --quiet "$SERVICE"; then
@@ -98,8 +109,8 @@ fi
 
 # --- Shared by Tailscale and Cloudflare --------------------------------------------------------
 out_file() {  # an output file in <dir> the settings page (user fpp) can read
-    install -d -m 0700 -o fpp -g fpp "$1"
-    : > "$1/$2"; chown fpp:fpp "$1/$2"; chmod 0600 "$1/$2"
+    fpp_dir "$1"
+    as_fpp /bin/sh -c 'rm -f "$1" && umask 077 && : > "$1"' out_file "$1/$2"
 }
 ts_file() { out_file "$TS_DIR" "$1"; }
 job() {       # run a long step as its own job, so it outlives this script; output to a file in <dir>
@@ -125,8 +136,7 @@ if [ -z "$paused" ] && [ "$(setting RemoteButtonsTailscaleInstall)" = "1" ] && !
         log "installing Tailscale from pkgs.tailscale.com"
         job fpp-remote-buttons-ts-install "$TS_DIR" install.out /bin/bash "$HERE/scripts/tailscale-install.sh" "$VERSION_CODENAME" "$TS_DIR"
     else
-        ts_file install.out
-        echo "This player runs ${PRETTY_NAME:-an unknown system}. The plugin can install Tailscale on Debian 12 or 13 only; install it yourself from tailscale.com, then come back." > "$TS_DIR/install.out"
+        put "$TS_DIR/install.out" "This player runs ${PRETTY_NAME:-an unknown system}. The plugin can install Tailscale on Debian 12 or 13 only; install it yourself from tailscale.com, then come back."
     fi
 fi
 
@@ -141,9 +151,16 @@ if command -v tailscale >/dev/null && [ -f "$TS_DIR/installed-by-plugin" ]; then
     # Keep a copy of this player's Tailscale identity (root-only), so a Reinstall or an FPP OS upgrade,
     # which removes /var/lib/tailscale, can bring the same device and address back.
     state_file="${TS_STATE_DIR:-/var/lib/tailscale}/tailscaled.state"
+    # Its folder is root's, inside fpp's: refuse links, and start from no file, so the copy lands only there.
     if [ -s "$state_file" ] && ! cmp -s "$state_file" "$TS_DIR/identity/tailscaled.state"; then
-        install -d -m 0700 -o root -g root "$TS_DIR/identity"
-        install -m 0600 -o root -g root "$state_file" "$TS_DIR/identity/tailscaled.state"
+        if [ -L "$TS_DIR" ] || [ -L "$TS_DIR/identity" ]; then
+            log "Tailscale: not keeping a copy of this player's identity: its folder is a link"
+        else
+            fpp_dir "$TS_DIR"
+            install -d -m 0700 -o root -g root "$TS_DIR/identity"
+            rm -f "$TS_DIR/identity/tailscaled.state"
+            install -m 0600 -o root -g root "$state_file" "$TS_DIR/identity/tailscaled.state"
+        fi
     fi
 fi
 
@@ -152,8 +169,7 @@ if command -v tailscale >/dev/null; then
     want_connect="$(setting RemoteButtonsTailscaleConnect)"
     case "$want_connect" in *[!0-9]*) want_connect="" ;; esac
     if [ -n "$want_connect" ] && [ "$want_connect" != "$(cat "$TS_DIR/connect.done" 2>/dev/null)" ]; then
-        install -d -m 0700 -o fpp -g fpp "$TS_DIR"
-        echo "$want_connect" > "$TS_DIR/connect.done"
+        put "$TS_DIR/connect.done" "$want_connect"
         case "$(ts_state)" in
             NeedsLogin|NoState|Stopped|"")
                 systemctl stop fpp-remote-buttons-ts-up.service 2>/dev/null
@@ -191,15 +207,13 @@ if command -v tailscale >/dev/null; then
             for old in $(cat "$TS_DIR/funnel.port" 2>/dev/null); do t 20 tailscale funnel --https="$old" off >/dev/null 2>&1; done
             https="$(py funnel-port "$PORT")"
             if [ -n "$https" ]; then
-                install -d -m 0700 -o fpp -g fpp "$TS_DIR"
-                echo "$https" > "$TS_DIR/funnel.port"
+                put "$TS_DIR/funnel.port" "$https"
                 log "turning on Tailscale Funnel (https port $https)"
                 # Waits, up to 15 minutes, if Funnel must first be allowed on the tailnet.
                 job fpp-remote-buttons-ts-funnel "$TS_DIR" funnel.out /usr/bin/timeout 900 \
                     tailscale funnel --bg --https="$https" "http://127.0.0.1:$PORT"
             else
-                ts_file funnel.out
-                echo "Funnel's ports (443, 8443, 10000) are all in use by other things on this player." > "$TS_DIR/funnel.out"
+                put "$TS_DIR/funnel.out" "Funnel's ports (443, 8443, 10000) are all in use by other things on this player."
             fi
         fi
     elif [ "$want_funnel" = "0" ]; then
@@ -220,8 +234,7 @@ if [ -z "$paused" ] && [ "$(setting RemoteButtonsCloudflareInstall)" = "1" ] && 
         log "installing cloudflared from pkg.cloudflare.com"
         job fpp-remote-buttons-cf-install "$CF_DIR" install.out /bin/bash "$HERE/scripts/cloudflared-install.sh" "$CF_DIR"
     else
-        out_file "$CF_DIR" install.out
-        echo "This player runs ${PRETTY_NAME:-an unknown system}. The plugin can install cloudflared on Debian 12 or 13 only; install it yourself from Cloudflare's instructions, then come back." > "$CF_DIR/install.out"
+        put "$CF_DIR/install.out" "This player runs ${PRETTY_NAME:-an unknown system}. The plugin can install cloudflared on Debian 12 or 13 only; install it yourself from Cloudflare's instructions, then come back."
     fi
 fi
 
@@ -242,7 +255,7 @@ if [ "$want_cf" = "1" ] && command -v cloudflared >/dev/null && [ -s "$CF_DIR/to
         else
             log "Cloudflare tunnel failed to start; see the Remote access tab and: journalctl -u $CF_UNIT"
         fi
-        echo "$sum" > "$cf_applied"
+        put "$cf_applied" "$sum"
     fi
 elif systemctl is-enabled --quiet "$CF_UNIT" 2>/dev/null || systemctl is-active --quiet "$CF_UNIT"; then
     systemctl disable --now "$CF_UNIT" 2>/dev/null
@@ -260,7 +273,7 @@ if [ "$(setting RemoteButtonsAccess)" = "portforward" ] && [ -s "$PF_DIR/dns.jso
     setup="$(setting RemoteButtonsPFSetup)"
     case "$setup" in *[!0-9]*) setup="" ;; esac
     if [ -n "$setup" ] && [ "$setup" != "$(cat "$PF_DIR/setup.done" 2>/dev/null)" ]; then
-        echo "$setup" > "$PF_DIR/setup.done"
+        put "$PF_DIR/setup.done" "$setup"
         systemctl start --no-block fpp-remote-buttons-pf.service
     fi
 elif systemctl is-enabled --quiet "$PF_TIMER" 2>/dev/null || systemctl is-active --quiet "$PF_TIMER"; then

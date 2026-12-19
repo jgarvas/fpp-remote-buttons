@@ -45,8 +45,10 @@ if [ -f "${TS_DIR}/installed-by-plugin" ]; then
     if [ "$REINSTALL" = "1" ]; then
         # Keep this player's identity (root-only, in the data folder) so the same device and address
         # come back when the owner clicks "Turn back on"; no logout.
-        if [ -s "${STATE_DIR}/tailscaled.state" ]; then
+        # Its folder is root's inside fpp's: never through a link.
+        if [ -s "${STATE_DIR}/tailscaled.state" ] && [ ! -L "$TS_DIR" ] && [ ! -L "${TS_DIR}/identity" ]; then
             install -d -m 0700 -o root -g root "${TS_DIR}/identity"
+            rm -f "${TS_DIR}/identity/tailscaled.state"
             install -m 0600 -o root -g root "${STATE_DIR}/tailscaled.state" "${TS_DIR}/identity/tailscaled.state"
         fi
     elif command -v tailscale >/dev/null; then
@@ -72,7 +74,7 @@ fi
 
 if [ "$REINSTALL" = "1" ]; then
     if [ -d "$DATA" ]; then
-        touch "$DATA/restore-pending" && chown fpp:fpp "$DATA/restore-pending"
+        rm -f "$DATA/restore-pending" && touch "$DATA/restore-pending" && chown -h fpp:fpp "$DATA/restore-pending"
     fi
 else
     # The sample clips install copied into the music folder: only those still exactly as copied.

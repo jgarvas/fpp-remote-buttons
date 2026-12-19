@@ -31,7 +31,7 @@ echo "Installing cloudflared…"
 # - fpp_uninstall.sh purges it and the source, but only if this script installed it.
 # The package sets up no service of its own; the plugin runs it as fpp-remote-buttons-cloudflared.service.
 if DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends cloudflared; then
-    touch "${CF_DIR}/installed-by-plugin"
+    rm -f "${CF_DIR}/installed-by-plugin"; (set -C; : > "${CF_DIR}/installed-by-plugin")
     echo "$(cloudflared --version | head -n 1) is installed."
     # Carry on with the owner's settings (e.g. start the tunnel again after a restore).
     systemctl start --no-block fpp-remote-buttons-apply.service 2>/dev/null || true

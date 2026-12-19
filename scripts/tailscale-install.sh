@@ -34,7 +34,7 @@ echo "Installing tailscale…"
 # and, after a Reinstall or an FPP OS upgrade, before this player's saved identity is put back.
 systemctl mask tailscaled >/dev/null 2>&1 || true
 if DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends tailscale; then
-    touch "${TS_DIR}/installed-by-plugin"
+    rm -f "${TS_DIR}/installed-by-plugin"; (set -C; : > "${TS_DIR}/installed-by-plugin")
     # No log upload to Tailscale (privacy block). apply.sh puts the flag back if an update drops it.
     if [ -f /etc/default/tailscaled ] && grep -q '^FLAGS=' /etc/default/tailscaled; then
         sed -i 's/^FLAGS=.*/FLAGS="--no-logs-no-support"/' /etc/default/tailscaled
@@ -42,7 +42,11 @@ if DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends
         echo 'FLAGS="--no-logs-no-support"' >> /etc/default/tailscaled
     fi
     STATE_DIR="${TS_STATE_DIR:-/var/lib/tailscale}"
-    if [ -s "${TS_DIR}/identity/tailscaled.state" ] && [ ! -s "${STATE_DIR}/tailscaled.state" ]; then
+    # Only a copy the plugin made: in a folder of root's (-O), not a link. The data folder is fpp's, so
+    # anything else there could be someone else's identity, joining this player to their tailnet.
+    ID_DIR="${TS_DIR}/identity"
+    if [ -s "${ID_DIR}/tailscaled.state" ] && [ ! -s "${STATE_DIR}/tailscaled.state" ] \
+            && [ ! -L "$ID_DIR" ] && [ -O "$ID_DIR" ] && [ ! -L "${ID_DIR}/tailscaled.state" ]; then
         install -d -m 0700 "$STATE_DIR"
         install -m 0600 "${TS_DIR}/identity/tailscaled.state" "${STATE_DIR}/tailscaled.state"
         echo "Restored this player's Tailscale identity, so its address stays the same."

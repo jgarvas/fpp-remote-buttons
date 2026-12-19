@@ -11,7 +11,7 @@ UNITDIR="${REMOTE_BUTTONS_UNITDIR:-/etc/systemd/system}"   # tests point this el
 DATA="${MEDIADIR}/plugindata/${REPO}"
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 if [ -d "$DATA" ] && [ ! -f "${UNITDIR}/fpp-remote-buttons-apply.path" ]; then
-    touch "$DATA/restore-pending" && chown fpp:fpp "$DATA/restore-pending"
+    rm -f "$DATA/restore-pending" && touch "$DATA/restore-pending" && chown -h fpp:fpp "$DATA/restore-pending"
     nohup /bin/bash "$HERE/scripts/fpp_install.sh" >> "${LOGDIR}/plugin-${REPO}.log" 2>&1 &
 fi
 exit 0

@@ -149,7 +149,7 @@ def test_log_belongs_to_fpp(fpp):
     for script in ("fpp_install.sh", "apply.sh"):
         fpp.calls.unlink(missing_ok=True)
         assert fpp.run(script).returncode == 0
-        assert f"chown fpp:fpp {log}" in fpp.systemctl(), script
+        assert f"chown -h fpp:fpp {log}" in fpp.systemctl(), script
 
 
 def clips(fpp):
