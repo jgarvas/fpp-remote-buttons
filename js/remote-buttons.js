@@ -834,10 +834,12 @@
     var signin;
     if (connected) {
       // Which tailnet and account: so the owner can tell it joined their own, not someone else's.
+      // A personal tailnet is named after its account: say it once.
       signin = 'Signed in' + (r.tailnet ? ' to <b>' + esc(r.tailnet) + '</b>' : '') +
-        (r.account ? ' by <b>' + esc(r.account) + '</b>' : '') + ' as <code>' + esc(r.dns_name) + '</code>' +
-        ((r.tags || []).length ? ', tagged <code>' + esc(r.tags.join(', ')) + '</code>' : '') +
-        '. Not your account? Sign it out with <code>tailscale logout</code>, or remove it on Tailscale\'s Machines page.';
+        (r.account && r.account !== r.tailnet ? ' by <b>' + esc(r.account) + '</b>' : '') + ' as <code>' + esc(r.dns_name) + '</code>' +
+        ((r.tags || []).length ? ', tagged <code>' + esc(r.tags.join(', ')) + '</code>' : '') + '.' +
+        '<span class="d-block fst-italic text-body-secondary mt-1">(Not your account? Sign it out with <code>tailscale logout</code>, ' +
+        'or remove it on Tailscale\'s Machines page.)</span>';
     } else if (r.auth_url) {
       signin = '<p><b>Approve this player in your Tailscale account:</b> open the link, or scan the code with your phone, and sign in.</p>' +
         '<p>' + link(r.auth_url) + '</p><div class="rb-qr-box bg-white" id="rb-ts-qr"></div>' +
