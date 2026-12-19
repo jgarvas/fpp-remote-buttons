@@ -331,9 +331,8 @@ def test_announcement_fades_down_and_back_up(app, fpp):
     assert len(up) > 3 and up == sorted(up) and up[-1] == 100
 
 
-def test_volume_goes_back_to_fpps_saved_mixer_level(build, fpp, tmp_path):
-    (tmp_path / "config").mkdir()
-    (tmp_path / "config" / "pipewire-stream-slots.json").write_text('{"slots": {"1": 70, "2": 90}}')
+def test_volume_goes_back_to_fpps_saved_mixer_level(build, fpp):
+    fpp.saved_levels = {"1": 70, "2": 90}
     app = build()
     assert press(app.test_client(), "radio").json["ok"]
     assert wait_for(lambda: not (app.relay.data / "ducked.json").exists())
@@ -644,22 +643,24 @@ def test_emergency_off_only_in_a_profile_with_a_pin(build):
 
 # Time zone
 
-def test_time_zone_comes_from_fpps_setting(tmp_path):
-    from remote_buttons.relay import local_zone
-    (tmp_path / "settings").write_text('fppMode = "player"\nTimeZone = "America/Los_Angeles"\n')
-    assert str(local_zone(tmp_path)) == "America/Los_Angeles"
+def test_time_zone_comes_from_fpps_setting(build, fpp):
+    fpp.settings["TimeZone"] = "America/Los_Angeles"
+    app = build(lambda cfg: cfg.pop("timezone"))
+    assert str(app.relay.tz) == "America/Los_Angeles"
+    assert "-08:00" in app.relay.now().isoformat() or "-07:00" in app.relay.now().isoformat()
 
 
-def test_time_zone_skips_a_bad_setting(tmp_path, monkeypatch):
+def test_time_zone_skips_a_bad_setting(fpp, monkeypatch):
     from remote_buttons import relay
-    (tmp_path / "settings").write_text('TimeZone = "Not/AZone"\n')
-    monkeypatch.setattr(relay, "Path", lambda p: tmp_path / "none" if str(p).startswith("/etc") else Path(p))
-    assert relay.local_zone(tmp_path) is None          # nothing usable: the system's local time
+    from remote_buttons.fpp import FPP
+    fpp.settings["TimeZone"] = "Not/AZone"
+    monkeypatch.setattr(relay, "Path", lambda p: Path("/nonexistent") / str(p).lstrip("/"))
+    assert relay.local_zone(FPP(fpp.url)) is None       # nothing usable: the system's local time
 
 
 def test_no_time_zone_uses_local_time_not_utc(build, monkeypatch):
     from remote_buttons import relay
-    monkeypatch.setattr(relay, "local_zone", lambda media_dir=None: None)
+    monkeypatch.setattr(relay, "local_zone", lambda fpp=None: None)
     app = build(lambda cfg: cfg.pop("timezone"))
     assert app.relay.tz is None
     assert app.relay.now().utcoffset() == datetime.now().astimezone().utcoffset()

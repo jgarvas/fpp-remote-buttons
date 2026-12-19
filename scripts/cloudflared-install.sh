@@ -33,6 +33,8 @@ echo "Installing cloudflared…"
 if DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends cloudflared; then
     touch "${CF_DIR}/installed-by-plugin"
     echo "$(cloudflared --version | head -n 1) is installed."
+    # Carry on with the owner's settings (e.g. start the tunnel again after a restore).
+    systemctl start --no-block fpp-remote-buttons-apply.service 2>/dev/null || true
 else
     echo "cloudflared could not be installed. Removing its package source again."
     rm -f "$KEYRING" "$LIST" "$PIN"

@@ -72,8 +72,9 @@ done
 systemctl daemon-reload
 systemctl enable --now fpp-remote-buttons-apply.path
 
-# Starts the button page again only if the owner had already turned it on (an update or a
-# Reinstall), so it runs the new code. On a fresh install the setting is off and nothing starts.
+# Starts the button page again only if the owner had already turned it on (an update), so it runs
+# the new code. On a fresh install the setting is off and nothing starts; after a Reinstall or an FPP
+# OS upgrade (plugindata/.../restore-pending) it waits for the owner's "Turn back on" (apply.sh).
 rm -f "$DATA/.applied"     # so apply.sh restarts a running button page with the new code
 systemctl start fpp-remote-buttons-apply.service || log "Could not apply the on/off setting; see the log."
 log "Installed."

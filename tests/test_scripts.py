@@ -100,16 +100,19 @@ def test_apply_follows_the_setting(fpp):
 
 
 def test_uninstall_removes_everything_and_can_run_twice(fpp):
+    sys.path.insert(0, str(Path(__file__).parent))
+    from fake_fpp import FakeFPP
+    player = FakeFPP()
+    player.saved_playlists.update({"RemoteButtons_Pause_10": {}, "Show": {}})
+    player.playlists = list(player.saved_playlists)
     fpp.run("fpp_install.sh")
     (fpp.media / "config/plugin.fpp-remote-buttons").write_text('RemoteButtonsEnabled = "1"\n')
-    (fpp.media / "playlists").mkdir()
-    (fpp.media / "playlists/RemoteButtons_Pause_10.json").write_text("{}")
-    (fpp.media / "playlists/Show.json").write_text("{}")
     for _ in range(2):
-        assert fpp.run("fpp_uninstall.sh").returncode == 0
+        assert fpp.run("fpp_uninstall.sh", REMOTE_BUTTONS_FPP_URL=player.url).returncode == 0
     assert not any((fpp.units / u).exists() for u in UNITS)
     assert not fpp.data.exists() and not (fpp.media / "config/plugin.fpp-remote-buttons").exists()
-    assert [p.name for p in (fpp.media / "playlists").iterdir()] == ["Show.json"]
+    assert list(player.saved_playlists) == ["Show"]     # only ours, through FPP's playlist API
+    player.server.shutdown()
 
 
 def test_reinstall_keeps_buttons_and_links(fpp):
@@ -117,6 +120,19 @@ def test_reinstall_keeps_buttons_and_links(fpp):
     assert fpp.run("fpp_uninstall.sh", FPP_PLUGIN_REINSTALL="1").returncode == 0
     assert (fpp.data / "settings.json").exists()
     assert not any((fpp.units / u).exists() for u in UNITS)
+    assert (fpp.data / "restore-pending").exists()
+
+
+def test_after_a_reinstall_nothing_faces_the_network_until_turned_back_on(fpp):
+    fpp.run("fpp_install.sh")
+    (fpp.media / "config/plugin.fpp-remote-buttons").write_text('RemoteButtonsEnabled = "1"\n')
+    fpp.run("fpp_uninstall.sh", FPP_PLUGIN_REINSTALL="1")
+    fpp.calls.unlink()
+    assert fpp.run("fpp_install.sh").returncode == 0           # the second half of the Reinstall
+    assert "systemctl restart fpp-remote-buttons.service" not in fpp.systemctl()
+    (fpp.data / "restore-pending").unlink()                     # "Turn back on"
+    fpp.run("apply.sh")
+    assert "systemctl restart fpp-remote-buttons.service" in fpp.systemctl()
 
 
 def test_scripts_follow_fpp_rules():
@@ -190,3 +206,32 @@ def test_reinstall_keeps_the_clips(fpp):
     assert fpp.run("fpp_install.sh").returncode == 0
     assert fpp.run("fpp_uninstall.sh", FPP_PLUGIN_REINSTALL="1").returncode == 0
     assert len(clips(fpp)) == 3
+
+
+def test_after_an_os_upgrade_the_hook_puts_the_units_back_and_waits(fpp):
+    fpp.run("fpp_install.sh")
+    (fpp.media / "config/plugin.fpp-remote-buttons").write_text('RemoteButtonsEnabled = "1"\n')
+    assert fpp.run("postStart.sh").returncode == 0               # units there: nothing to do
+    assert not (fpp.data / "restore-pending").exists()
+    for u in UNITS:
+        (fpp.units / u).unlink()                                # the OS upgrade replaced /etc
+    fpp.calls.unlink()
+    assert fpp.run("postStart.sh").returncode == 0
+    assert (fpp.data / "restore-pending").exists()
+    import time
+    for _ in range(50):
+        if all((fpp.units / u).exists() for u in UNITS):
+            break
+        time.sleep(0.2)
+    assert all((fpp.units / u).exists() for u in UNITS)
+    time.sleep(1)
+    assert "systemctl restart fpp-remote-buttons.service" not in fpp.systemctl()
+
+
+def test_plugin_info_privacy_texts_fit_fpps_limits():
+    """PLUGININFO_FORMAT.md: the listing check warns over these lengths."""
+    p = json.loads((ROOT / "pluginInfo.json").read_text())["privacy"]
+    assert len(p["summary"]) <= 200
+    assert all(len(s["what"]) <= 100 and len(s["why"]) <= 100 for s in p["sends"])
+    assert all(len(c["what"]) <= 100 for c in p["collects"])
+    assert all(len(c["what"]) <= 150 for c in p["systemChanges"])

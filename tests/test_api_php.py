@@ -31,10 +31,10 @@ def media(tmp_path):
     return tmp_path
 
 
-def call(media, callback, body=None):
+def call(media, callback, body=None, server=None):
     out = subprocess.run(
         ["php", str(ROOT / "tests/php/harness.php"), str(media), str(ROOT), sys.executable,
-         callback, json.dumps(body) if body is not None else ""],
+         callback, json.dumps(body) if body is not None else "", json.dumps(server or {})],
         capture_output=True, text=True, timeout=60)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)
@@ -153,18 +153,23 @@ def test_log_has_no_secrets(media):
     assert token not in log and "1234" not in log and "u" * 30 not in log and "Lee" not in log
 
 
-def test_pause_playlists_are_made_when_missing(media):
+def test_pause_playlists_are_made_through_fpps_api_when_missing(media, monkeypatch):
+    from fake_fpp import FakeFPP
+    fpp = FakeFPP()
+    monkeypatch.setenv("TEST_FPP_URL", fpp.url)
+    fpp.saved_playlists["RemoteButtons_Pause_10"] = {"name": "kept"}
     settings = call(media, "fppremotebuttonsState")["settings"]
     settings["buttons"].append({"id": "pause5", "label": "Pause 5", "action": {
         "type": "pause", "minutes": 5, "playlist": "RemoteButtons_Pause_5"}})
     settings["buttons"].append({"id": "mine", "label": "Mine", "action": {
         "type": "pause", "minutes": 3, "playlist": "My_Own_Dark"}})
-    (media / "playlists/RemoteButtons_Pause_10.json").write_text('{"name": "kept"}')
     assert call(media, "fppremotebuttonsSaveSettings", {"settings": settings})["ok"]
-    made = json.loads((media / "playlists/RemoteButtons_Pause_5.json").read_text())
+    made = fpp.saved_playlists["RemoteButtons_Pause_5"]
     assert made["mainPlaylist"][0] == {"type": "pause", "enabled": 1, "playOnce": 0, "duration": 300}
-    assert json.loads((media / "playlists/RemoteButtons_Pause_10.json").read_text()) == {"name": "kept"}
-    assert not (media / "playlists/My_Own_Dark.json").exists()
+    assert fpp.saved_playlists["RemoteButtons_Pause_10"] == {"name": "kept"}
+    assert "My_Own_Dark" not in fpp.saved_playlists
+    assert not list((media / "playlists").iterdir())    # never written as files
+    fpp.server.shutdown()
 
 
 # FPP's own /api/plugin/:RepoName/... routes are matched before a plugin's (www/api/index.php).
@@ -499,3 +504,36 @@ def test_trigger_reaches_the_running_service(media):
         fake.server.shutdown()
     log = (media / "logs/plugin-fpp-remote-buttons.log").read_text()
     assert app.owner_key not in log
+
+
+# Cross-site request forgery
+
+def test_changes_need_the_pages_header(media):
+    uri = {"REQUEST_URI": "/api/plugin/fpp-remote-buttons/dismiss"}
+    r = call(media, "fppremotebuttonsPost", {"id": "x"}, uri)
+    assert r["ok"] is False and "Refused" in r["error"]
+    r = call(media, "fppremotebuttonsPost", {"id": "x"}, {**uri, "HTTP_X_REMOTE_BUTTONS": "0"})
+    assert r["ok"] is False and "Refused" in r["error"]
+
+
+def test_the_page_header_lets_changes_through(media):
+    r = call(media, "fppremotebuttonsPost", {"id": "welcome"},
+             {"REQUEST_URI": "/api/plugin/fpp-remote-buttons/dismiss?x=1", "HTTP_X_REMOTE_BUTTONS": "1"})
+    assert "Refused" not in str(r.get("error"))
+
+
+def test_every_post_endpoint_is_guarded():
+    import re
+    php = (ROOT / "api.php").read_text()
+    posts = re.findall(r"array\('POST', '([\w-]+)', '(\w+)'\)", php)
+    assert posts and "'callback' => $callback" in php
+    for name, fn in posts:                            # each is reachable only through the guard's table
+        assert f"'{name}' => '{fn}'" in php, name
+
+
+def test_turn_back_on_after_a_reinstall(media):
+    (media / "plugindata/fpp-remote-buttons/restore-pending").touch()
+    assert call(media, "fppremotebuttonsState")["restore_pending"] is True
+    r = call(media, "fppremotebuttonsRestore")
+    assert r["restore_pending"] is False
+    assert "RemoteButtonsRestore" in (media / "config/plugin.fpp-remote-buttons").read_text()

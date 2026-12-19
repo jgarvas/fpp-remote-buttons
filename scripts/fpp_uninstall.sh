@@ -17,42 +17,64 @@ for job in fpp-remote-buttons-ts-install fpp-remote-buttons-ts-up fpp-remote-but
     systemctl stop "${job}.service" 2>/dev/null || true
 done
 
-# A Reinstall (FPP 10.4+) keeps the buttons, links, log and public address; every other
-# uninstall removes them, and Tailscale too if (and only if) this plugin installed it.
-if [ "${FPP_PLUGIN_REINSTALL:-0}" != "1" ]; then
-    HERE="$(cd "$(dirname "$0")/.." && pwd)"
-    TS_DIR="${MEDIADIR}/plugindata/${REPO}/tailscale"
-    PORT="$(sed -n 's/^RemoteButtonsPort[[:space:]]*=[[:space:]]*"\{0,1\}\([0-9]*\)"\{0,1\}.*/\1/p' "${MEDIADIR}/config/plugin.${REPO}" 2>/dev/null | tail -n 1)"
-    if command -v tailscale >/dev/null; then
-        # Only the plugin's own Funnel entry: the one that forwards to the button page.
-        ours="$( (cd "$HERE" && python3 -m remote_buttons.tsctl ours "${PORT:-8098}") 2>/dev/null) $(cat "${TS_DIR}/funnel.port" 2>/dev/null)"
-        for https in $(echo $ours | tr ' ' '\n' | sort -u); do
-            tailscale funnel --https="$https" off >/dev/null 2>&1 || true
-        done
-        if [ -f "${TS_DIR}/installed-by-plugin" ]; then
-            tailscale logout >/dev/null 2>&1 || true
+# What a Reinstall (FPP 10.4+, FPP_PLUGIN_REINSTALL=1; FPP plugin guidelines 2.12) keeps: only the
+# plugin's settings (config/plugin.fpp-remote-buttons) and data folder (plugindata/fpp-remote-buttons:
+# buttons, links, log, tokens, and a copy of the Tailscale identity). Everything else is removed either
+# way, Tailscale and cloudflared included if (and only if) this plugin installed them. After a
+# Reinstall nothing that faces the network starts until the owner clicks "Turn back on" (apply.sh).
+REINSTALL=0
+if [ "${FPP_PLUGIN_REINSTALL:-0}" = "1" ]; then REINSTALL=1; fi
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
+DATA="${MEDIADIR}/plugindata/${REPO}"
+TS_DIR="${DATA}/tailscale"
+t() { if command -v timeout >/dev/null; then timeout "$@"; else shift; "$@"; fi; }   # bounded: a hung daemon can't hang the uninstall
+PORT="$(sed -n 's/^RemoteButtonsPort[[:space:]]*=[[:space:]]*"\{0,1\}\([0-9]*\)"\{0,1\}.*/\1/p' "${MEDIADIR}/config/plugin.${REPO}" 2>/dev/null | tail -n 1)"
+if command -v tailscale >/dev/null; then
+    # Only the plugin's own Funnel entry: the one that forwards to the button page.
+    ours="$( (cd "$HERE" && t 20 python3 -m remote_buttons.tsctl ours "${PORT:-8098}") 2>/dev/null) $(cat "${TS_DIR}/funnel.port" 2>/dev/null)"
+    for https in $(echo $ours | tr ' ' '\n' | sort -u); do
+        t 20 tailscale funnel --https="$https" off >/dev/null 2>&1 || true
+    done
+fi
+if [ -f "${TS_DIR}/installed-by-plugin" ]; then
+    # The plugin installed Tailscale, so leave nothing of it behind: purge (package and its
+    # configuration) rather than remove, and delete its saved state, which holds this player's
+    # machine key. A Tailscale the owner installed is never touched (no marker: a second run of this
+    # script, after the data folder is gone, leaves Tailscale alone too).
+    STATE_DIR="${TS_STATE_DIR:-/var/lib/tailscale}"
+    if [ "$REINSTALL" = "1" ]; then
+        # Keep this player's identity (root-only, in the data folder) so the same device and address
+        # come back when the owner clicks "Turn back on"; no logout.
+        if [ -s "${STATE_DIR}/tailscaled.state" ]; then
+            install -d -m 0700 -o root -g root "${TS_DIR}/identity"
+            install -m 0600 -o root -g root "${STATE_DIR}/tailscaled.state" "${TS_DIR}/identity/tailscaled.state"
         fi
+    elif command -v tailscale >/dev/null; then
+        t 20 tailscale logout >/dev/null 2>&1 || true
     fi
-    if [ -f "${TS_DIR}/installed-by-plugin" ]; then
-        # The plugin installed Tailscale, so leave nothing of it behind: purge (package and its
-        # configuration) rather than remove, and delete its saved state, which holds this player's
-        # machine key. A Tailscale the owner installed is never touched.
-        DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq tailscale >/dev/null 2>&1 || true
-        rm -rf "${TS_STATE_DIR:-/var/lib/tailscale}"
-        rm -f /etc/apt/keyrings/fpp-remote-buttons-tailscale.gpg \
-              /etc/apt/sources.list.d/fpp-remote-buttons-tailscale.list \
-              /etc/apt/preferences.d/fpp-remote-buttons-tailscale
+    systemctl disable --now tailscaled 2>/dev/null || true
+    DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq tailscale >/dev/null 2>&1 || true
+    rm -rf "$STATE_DIR"
+    rm -f /etc/apt/keyrings/fpp-remote-buttons-tailscale.gpg \
+          /etc/apt/sources.list.d/fpp-remote-buttons-tailscale.list \
+          /etc/apt/preferences.d/fpp-remote-buttons-tailscale
+fi
+# cloudflared, the same way: purged with its source only if the plugin installed it. The tunnel
+# itself lives in the owner's Cloudflare account and stays there; its token, in the plugin's data
+# folder, is kept by a Reinstall and deleted below by any other uninstall.
+CF_DIR="${DATA}/cloudflare"
+if [ -f "${CF_DIR}/installed-by-plugin" ]; then
+    DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq cloudflared >/dev/null 2>&1 || true
+    rm -f /etc/apt/keyrings/fpp-remote-buttons-cloudflare.gpg \
+          /etc/apt/sources.list.d/fpp-remote-buttons-cloudflare.list \
+          /etc/apt/preferences.d/fpp-remote-buttons-cloudflare
+fi
+
+if [ "$REINSTALL" = "1" ]; then
+    if [ -d "$DATA" ]; then
+        touch "$DATA/restore-pending" && chown fpp:fpp "$DATA/restore-pending"
     fi
-    # cloudflared, the same way: purged with its source only if the plugin installed it. The tunnel
-    # itself lives in the owner's Cloudflare account and stays there; its token, in the plugin's data
-    # folder, is deleted below with the rest.
-    CF_DIR="${MEDIADIR}/plugindata/${REPO}/cloudflare"
-    if [ -f "${CF_DIR}/installed-by-plugin" ]; then
-        DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq cloudflared >/dev/null 2>&1 || true
-        rm -f /etc/apt/keyrings/fpp-remote-buttons-cloudflare.gpg \
-              /etc/apt/sources.list.d/fpp-remote-buttons-cloudflare.list \
-              /etc/apt/preferences.d/fpp-remote-buttons-cloudflare
-    fi
+else
     # The sample clips install copied into the music folder: only those still exactly as copied.
     MUSIC="${MEDIADIR}/music/RemoteButtons"
     RECORD="${MEDIADIR}/plugindata/${REPO}/sample-audio.cksum"
@@ -67,7 +89,18 @@ if [ "${FPP_PLUGIN_REINSTALL:-0}" != "1" ]; then
     fi
     rm -rf "${MEDIADIR}/plugindata/${REPO}"
     rm -f "${MEDIADIR}/config/plugin.${REPO}"
-    # The dark playlists the plugin made for its pause buttons.
-    rm -f "${MEDIADIR}"/playlists/RemoteButtons_Pause_*.json
+    # The dark playlists the plugin made for its pause buttons, through FPP's playlist API (FPP
+    # plugin guidelines 3.4). If FPP's web server doesn't answer, they stay: delete them in FPP.
+    FPP_URL="${REMOTE_BUTTONS_FPP_URL:-http://127.0.0.1}"        # tests point this elsewhere
+    for name in $(t 10 curl -s "$FPP_URL/api/playlists" 2>/dev/null | python3 -c '
+import json, re, sys
+try:
+    names = json.load(sys.stdin)
+except ValueError:
+    names = []
+print(" ".join(n for n in names if isinstance(n, str) and re.fullmatch(r"RemoteButtons_Pause_[0-9]+", n)))
+' 2>/dev/null); do
+        t 10 curl -s -X DELETE "$FPP_URL/api/playlist/$name" >/dev/null 2>&1 || true
+    done
 fi
 exit 0

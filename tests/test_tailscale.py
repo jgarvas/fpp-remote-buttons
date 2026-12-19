@@ -253,13 +253,46 @@ def test_uninstall_leaves_the_owners_tailscale_state_alone(ts):
     assert (state / "tailscaled.state").exists() and ts.calls_of("apt-get") == []
 
 
-def test_reinstall_keeps_tailscale_and_the_public_address(ts):
+def test_reinstall_removes_tailscale_but_keeps_its_identity(ts):
+    """FPP plugin guidelines 2.12: a Reinstall keeps only the plugin's settings and data folder."""
     ts.state(RUNNING, OURS_443)
     ts.ts_dir.mkdir(parents=True)
     (ts.ts_dir / "installed-by-plugin").touch()
-    assert ts.run("fpp_uninstall.sh", FPP_PLUGIN_REINSTALL="1").returncode == 0
-    assert not [c for c in ts.calls_of("tailscale") if c.endswith(" off") or c == "tailscale logout"]
-    assert ts.calls_of("apt-get") == []
+    state = ts.ts_dir.parent.parent / "var-lib-tailscale"
+    state.mkdir(parents=True)
+    (state / "tailscaled.state").write_text('{"key": "machine"}')
+    assert ts.run("fpp_uninstall.sh", FPP_PLUGIN_REINSTALL="1", TS_STATE_DIR=str(state)).returncode == 0
+    assert "tailscale logout" not in ts.calls_of("tailscale")            # same device afterwards
+    assert ts.calls_of("apt-get") == ["apt-get purge -y -qq tailscale"] and not state.exists()
+    assert (ts.ts_dir / "identity/tailscaled.state").read_text() == '{"key": "machine"}'
+    assert (ts.ts_dir / "installed-by-plugin").exists() and (ts.data / "restore-pending").exists()
+
+
+def test_after_a_reinstall_tailscale_waits_for_turn_back_on(ts):
+    ts.ts_dir.mkdir(parents=True)
+    (ts.ts_dir / "installed-by-plugin").touch()
+    (ts.data / "restore-pending").touch()
+    ts.conf(RemoteButtonsEnabled="1", RemoteButtonsTailscaleInstall="1", RemoteButtonsFunnel="1")
+    env = {"REMOTE_BUTTONS_TAILSCALE": "/nonexistent"}
+    path = ts.env["PATH"]
+    (Path(path.split(":")[0]) / "tailscale").unlink()           # removed by the Reinstall
+    ts.run("apply.sh", **env)
+    assert not ts.calls_of("systemd-run")                       # nothing installed yet
+    (ts.data / "restore-pending").unlink()
+    ts.run("apply.sh", **env)
+    assert any("fpp-remote-buttons-ts-install" in c for c in ts.calls_of("systemd-run"))
+
+
+def test_backs_up_the_identity_of_a_tailscale_it_installed(ts):
+    ts.state(RUNNING, OURS_443)
+    ts.ts_dir.mkdir(parents=True)
+    (ts.ts_dir / "installed-by-plugin").touch()
+    state = ts.ts_dir.parent.parent / "var-lib-tailscale"
+    state.mkdir(parents=True)
+    (state / "tailscaled.state").write_text("id")
+    ts.conf(RemoteButtonsEnabled="1")
+    ts.run("apply.sh", TS_STATE_DIR=str(state))
+    assert (ts.ts_dir / "identity/tailscaled.state").read_text() == "id"
 
 
 def test_safety_switch_takes_funnel_off_and_back(ts):

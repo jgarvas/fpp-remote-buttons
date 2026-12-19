@@ -42,7 +42,9 @@
     if ($.jGrowl) { $.jGrowl(msg, {themeState: bad ? 'danger' : 'success'}); } else if (bad) { alert(msg); }
   }
   function call(method, endpoint, body) {
+    // X-Remote-Buttons: the API refuses changes without it, so other web sites can't make them (api.php).
     return $.ajax({url: API + endpoint, method: method, contentType: 'application/json', dataType: 'json',
+                   headers: {'X-Remote-Buttons': '1'},
                    data: body === undefined ? undefined : JSON.stringify(body)})
       .then(function (r) {
         if (r && r.ok === false) { return $.Deferred().reject(r.error || 'Something went wrong.'); }
@@ -120,6 +122,8 @@
       badge.text('Stopped').attr('class', 'badge text-bg-secondary');
     }
     $('#rb-onoff').text(state.enabled ? 'on' : 'off');
+    $('#rb-restore').prop('hidden', !state.restore_pending);
+    if (state.restore_pending) { badge.text('Waiting: Turn back on').attr('class', 'badge text-bg-warning'); }
     $('#rb-enabled').prop('checked', state.enabled);
     renderChecklist();
     $('#rb-port').val(state.port);
@@ -138,7 +142,9 @@
       items.push({kind: kind, text: text, tab: tab, tabName: tabName});
     };
     if (unsaved) { add('todo', 'You have unsaved changes. Click <b>Save changes</b> at the top.'); }
-    if (!state.enabled) {
+    if (state.restore_pending) {
+      add('todo', 'Waiting for you to click <b>Turn back on</b> (above), after a Reinstall or an FPP upgrade.');
+    } else if (!state.enabled) {
       add('todo', 'Remote Buttons is off. Turn it on with the switch above.');
     } else if (!state.running) {
       add('warn', 'Remote Buttons is starting, or failed to start. If this stays, see the plugin log (Help &gt; Logs).');
@@ -802,6 +808,13 @@
     var hhmm = function (t) { return new Date(t * 1000).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}); };
     var connected = r.installed && r.state === 'Running';
     var steps = [], current = -1;
+    if (state.restore_pending) {
+      badge.text('Waiting').attr('class', 'badge text-bg-warning');
+      $('#rb-ts-steps').html('<li class="list-group-item">Waiting for <b>Turn back on</b> on the Status tab, after a Reinstall or an FPP ' +
+        'upgrade. Your Tailscale settings are kept' + (r.installed_by_plugin ? ', and Tailscale is reinstalled with the same address.' : '.') + '</li>');
+      $('#rb-ts-extra').html('');
+      return;
+    }
 
     steps.push({title: 'A Tailscale account', done: connected,
       body: '<p class="mb-0">Make a free account at ' + link('https://login.tailscale.com/start') +
@@ -820,7 +833,11 @@
 
     var signin;
     if (connected) {
-      signin = 'Signed in' + (r.tailnet ? ' to <b>' + esc(r.tailnet) + '</b>' : '') + ' as <code>' + esc(r.dns_name) + '</code>.';
+      // Which tailnet and account: so the owner can tell it joined their own, not someone else's.
+      signin = 'Signed in' + (r.tailnet ? ' to <b>' + esc(r.tailnet) + '</b>' : '') +
+        (r.account ? ' by <b>' + esc(r.account) + '</b>' : '') + ' as <code>' + esc(r.dns_name) + '</code>' +
+        ((r.tags || []).length ? ', tagged <code>' + esc(r.tags.join(', ')) + '</code>' : '') +
+        '. Not your account? Sign it out with <code>tailscale logout</code>, or remove it on Tailscale\'s Machines page.';
     } else if (r.auth_url) {
       signin = '<p><b>Approve this player in your Tailscale account:</b> open the link, or scan the code with your phone, and sign in.</p>' +
         '<p>' + link(r.auth_url) + '</p><div class="rb-qr-box bg-white" id="rb-ts-qr"></div>' +
@@ -876,11 +893,36 @@
     }).join('');
     $('#rb-ts-steps').html(html);
     if (r.installed && !connected && r.auth_url) { qrInto($('#rb-ts-qr'), r.auth_url); }
+
+    // What being on a tailnet means, and the optional lockdown (content.php, #rb-ts-lock).
+    var extra = '';
+    if (connected) {
+      var locked = (r.tags || []).indexOf('tag:remote-buttons') >= 0;
+      extra = locked ?
+        '<div class="alert alert-success mt-3 mb-0"><b>Locked down.</b> This player is tagged <code>tag:remote-buttons</code>. If your ' +
+          'access policy follows the guide, nothing on your tailnet can reach it, and Funnel still publishes the button page. ' +
+          '<button type="button" class="btn btn-link p-0 align-baseline" data-bs-toggle="modal" data-bs-target="#rb-ts-lock">See the steps</button></div>' :
+        '<div class="alert alert-secondary mt-3 mb-0"><p class="mb-2"><b>Your tailnet can reach this whole player.</b> Funnel publishes only ' +
+          'the button page to the internet, but every device on your tailnet, and anyone you share this player with, can open FPP\'s own ' +
+          'pages here without a password, as someone on your home network can.</p>' +
+          '<button type="button" class="buttons btn-outline-primary" data-bs-toggle="modal" data-bs-target="#rb-ts-lock">' +
+          'Lock this player down on your tailnet</button></div>';
+      extra += '<p class="small text-body-secondary mt-2 mb-0">' + (r.installed_by_plugin ?
+        (r.logs_off ? 'Log upload to Tailscale is turned off on this player.' : 'Turning off log upload to Tailscale…') :
+        'You installed Tailscale yourself, so its settings, including log upload to Tailscale, stay as you set them.') + '</p>';
+    }
+    $('#rb-ts-extra').html(extra);
   }
 
   // Cloudflare Tunnel as four steps, like Tailscale's: account, install, the tunnel's token, publish.
   function renderCloudflare(r) {
     var cf = r.cloudflare || {}, badge = $('#rb-cf-badge'), safe = r.safety || {}, want = r.want || {};
+    if (state.restore_pending) {
+      badge.text('Waiting').attr('class', 'badge text-bg-warning');
+      $('#rb-cf-steps').html('<li class="list-group-item">Waiting for <b>Turn back on</b> on the Status tab, after a Reinstall or an FPP ' +
+        'upgrade. Your tunnel token is kept' + (cf.installed_by_plugin ? ', and cloudflared is reinstalled.' : '.') + '</li>');
+      return;
+    }
     var button = function (action, label, cls) {
       return '<button type="button" class="buttons ' + (cls || 'btn-primary') + ' rb-cf-do" data-action="' + action + '">' + label + '</button>';
     };
@@ -920,8 +962,9 @@
         '<li>On the next page, choose <b>Debian</b> and <b>arm64</b> to show the commands. Copy the one under <b>Install as a service</b> ' +
         '(it starts with <code>sudo cloudflared service install</code>) and paste it below. <b>Don\'t run it anywhere</b>: this player ' +
         'already has cloudflared, and only the token inside the command is used.</li></ol>' +
-      '<textarea class="form-control font-monospace small mb-2" id="rb-cf-token" rows="3" spellcheck="false" autocomplete="off" ' +
-        'placeholder="Paste the command or token from Cloudflare (it contains a long code starting with eyJ)" aria-label="Tunnel token"></textarea>' +
+      // A password field, so the token isn't left readable on screen (the whole one-line command pastes fine).
+      '<input type="password" class="form-control font-monospace small mb-2" id="rb-cf-token" spellcheck="false" autocomplete="off" ' +
+        'placeholder="Paste the command or token from Cloudflare (it contains a long code starting with eyJ)" aria-label="Tunnel token">' +
       button('cf-token', 'Save token') +
       '<p class="small text-body-secondary mt-2 mb-0">The token stays on this player and is never shown again. Treat it like a password: ' +
         'with it, anyone could run your tunnel.</p>';
@@ -1012,6 +1055,12 @@
   function renderPortForward(r) {
     var pf = r.portforward || {}, badge = $('#rb-pf-badge'), safe = r.safety || {}, want = r.want || {};
     var dns = pf.dns || {}, cert = pf.cert || {};
+    if (state.restore_pending) {
+      badge.text('Waiting').attr('class', 'badge text-bg-warning');
+      $('#rb-pf-steps').html('<li class="list-group-item">Waiting for <b>Turn back on</b> on the Status tab, after a Reinstall or an FPP ' +
+        'upgrade. Your name, token and certificate are kept.</li>');
+      return;
+    }
     var button = function (action, label, cls) {
       return '<button type="button" class="buttons ' + (cls || 'btn-primary') + ' rb-pf-do" data-action="' + action + '">' + label + '</button>';
     };
@@ -1038,7 +1087,7 @@
             '<li>Copy your <b>token</b>, shown near the top of the page, and enter both below.</li></ol>' +
             '<div class="row g-2 mb-2"><div class="col-md-5"><div class="input-group input-group-sm"><input class="form-control" id="rb-pf-name" ' +
               'placeholder="myshow" aria-label="DuckDNS subdomain" autocomplete="off" spellcheck="false"><span class="input-group-text">.duckdns.org</span></div></div>' +
-            '<div class="col-md-7"><input class="form-control form-control-sm font-monospace" id="rb-pf-token" placeholder="Token, e.g. a7c4d0ad-…" ' +
+            '<div class="col-md-7"><input type="password" class="form-control form-control-sm font-monospace" id="rb-pf-token" placeholder="Token, e.g. a7c4d0ad-…" ' +
               'aria-label="DuckDNS token" autocomplete="off" spellcheck="false"></div></div>' :
           '<p class="mb-2">Your domain must already be in your Cloudflare account. This player creates one address record (an <b>A record</b>) for the name you choose, ' +
             'and keeps it pointed at your home.</p>' +
@@ -1049,7 +1098,7 @@
               'Pick a name that isn\'t used yet (not one used by a Cloudflare tunnel).</li></ol>' +
             '<div class="row g-2 mb-2"><div class="col-md-5"><input class="form-control form-control-sm" id="rb-pf-name" placeholder="lights.example.com" ' +
               'aria-label="Name for the button page" autocomplete="off" spellcheck="false"></div>' +
-            '<div class="col-md-7"><input class="form-control form-control-sm font-monospace" id="rb-pf-token" placeholder="API token" ' +
+            '<div class="col-md-7"><input type="password" class="form-control form-control-sm font-monospace" id="rb-pf-token" placeholder="API token" ' +
               'aria-label="Cloudflare API token" autocomplete="off" spellcheck="false"></div></div>') +
         button('pf-dns', 'Save') +
         '<p class="small text-body-secondary mt-2 mb-0">The token stays on this player and is never shown again.</p>';
@@ -1248,6 +1297,22 @@
       $('<div class="form-text rb-tip mt-0 mb-2"></div>').text($(this).data('tip')).insertAfter(host);
     });
     $('#rb').on('change', '#rb-preview-profile', renderPreview);
+    $('#rb').on('click', '#rb-restore-btn', function () {
+      var btn = $(this).prop('disabled', true);
+      call('POST', 'restore').then(function (r) { load(r); toast('Turning back on…'); },
+        function (msg) { toast(msg, true); }).always(function () { btn.prop('disabled', false); });
+    });
+    // Copy buttons next to the policy snippets in the tailnet lockdown guide.
+    $('#rb').on('click', '.rb-snippet', function () {
+      var from = $($(this).data('from'))[0], text = from.textContent;
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(function () { toast('Copied.'); });
+      } else {
+        var range = document.createRange(); range.selectNodeContents(from);
+        var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+        document.execCommand('copy'); toast('Copied.');
+      }
+    });
     $('#rb').on('click', '.rb-pv-btn', function () { openEditor(parseInt($(this).attr('data-i'), 10)); });
     $('#rb').on('click', '.rb-goto', function () {
       bootstrap.Tab.getOrCreateInstance(document.querySelector('[data-bs-target="#rb-tab-' + $(this).data('tab') + '"]')).show();

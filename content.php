@@ -31,6 +31,12 @@ function rbInfo($id, $text) {
   <div class="tab-content border border-top-0 rounded-bottom p-3 mb-3">
 
     <div class="tab-pane fade show active" id="rb-tab-page" role="tabpanel">
+      <div id="rb-restore" class="alert alert-warning d-flex flex-wrap align-items-center gap-3" hidden>
+        <div class="flex-grow-1"><b>Remote Buttons was reinstalled, or FPP was upgraded.</b> Your buttons, people, links and
+          settings are all kept. The button page and remote access stay off until you turn them back on. This reinstalls Tailscale or
+          cloudflared if the plugin had installed it, with the same address, so everyone's links keep working.</div>
+        <button type="button" id="rb-restore-btn" class="buttons btn-primary">Turn back on</button>
+      </div>
       <div class="card mb-4"><div class="card-body">
         <div class="d-flex flex-wrap align-items-center gap-3 mb-2">
           <div class="form-check form-switch fs-5 mb-0">
@@ -206,13 +212,19 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
         <div id="rb-ts" class="card mb-3"><div class="card-body">
           <h5 class="card-title">Tailscale Funnel <span id="rb-ts-badge" class="badge text-bg-secondary">…</span></h5>
           <ol id="rb-ts-steps" class="list-group list-group-numbered mb-0"></ol>
+          <div id="rb-ts-extra"></div>
         </div></div>
         <details class="border rounded p-3">
           <summary class="fw-semibold">What does this change on my player?</summary>
           <ul class="mt-2 mb-0">
             <li>If Tailscale isn't installed, <b>Install Tailscale</b> adds Tailscale's package source (pkgs.tailscale.com), limited to the
-              <code>tailscale</code> package only, and installs it. Uninstalling this plugin removes it again, but only if the plugin installed it.</li>
-            <li><b>Sign in</b> joins this player to your Tailscale account (your "tailnet"). You approve it from a link or QR code.</li>
+              <code>tailscale</code> package only, and installs it, with log upload to Tailscale turned off. Its service, <code>tailscaled</code>,
+              then starts at every boot and keeps running while FPP is stopped, until you uninstall the plugin, which removes it again (only if
+              the plugin installed it). A Tailscale you installed yourself is used as it is, and left in place.</li>
+            <li><b>Sign in</b> joins this player to your Tailscale account (your "tailnet"). You approve it from a link or QR code. Every device on
+              your tailnet can then reach this player, FPP's own pages included; <b>Lock this player down</b> (after signing in) explains how to stop that.</li>
+            <li>The plugin keeps a copy of this player's Tailscale identity in its data folder, readable only by root, so a Reinstall or an FPP OS
+              upgrade brings back the same device and address. Uninstalling deletes it.</li>
             <li><b>Make public</b> adds one Funnel entry that forwards https://<i>your-player</i>.ts.net to the button page and nothing else.
               Anything else you set up in Tailscale is left alone.</li>
             <li>Choosing <b>Home network only</b> later turns that Funnel entry off. Tailscale stays installed and signed in.</li>
@@ -234,7 +246,10 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
               <code>cloudflared</code> package only, and installs it. Uninstalling this plugin removes it again, but only if the plugin installed it.</li>
             <li>The tunnel itself is yours: you create it in your Cloudflare account and paste its token here. The token stays on this player,
               readable only by FPP's user, and is deleted when you uninstall the plugin. The tunnel stays in your Cloudflare account until you delete it there.</li>
-            <li><b>Connect the tunnel</b> runs it as its own locked-down service. It connects out to Cloudflare; nothing is opened on your router.</li>
+            <li><b>Connect the tunnel</b> runs it as its own locked-down service. It connects out to Cloudflare; nothing is opened on your router.
+              While it's on, it starts at every boot and keeps running while FPP is stopped.</li>
+            <li>After a Reinstall or an FPP OS upgrade, <b>Turn back on</b> (Status tab) reinstalls cloudflared, if the plugin had installed it,
+              and reconnects with the token you saved.</li>
             <li>Which address leads where is set in Cloudflare (the tunnel's public hostname). This page shows those routes and warns you if the
               tunnel publishes anything other than the button page, such as FPP's own pages.</li>
             <li>Choosing <b>Home network only</b> or Tailscale later stops the tunnel. cloudflared stays installed and the token is kept.</li>
@@ -403,6 +418,66 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
       <div class="modal-footer justify-content-start">
         <button type="button" id="rb-editor-done" class="buttons btn-primary">Done</button>
         <button type="button" id="rb-editor-cancel" class="buttons btn-outline-secondary rb-editor-close">Cancel</button>
+      </div>
+    </div></div>
+  </div>
+
+  <div class="modal fade" id="rb-ts-lock" tabindex="-1" aria-labelledby="rb-ts-lock-title" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="rb-ts-lock-title">Lock this player down on your tailnet</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <p>Funnel publishes only the button page to the internet. Your <b>tailnet</b> is different: every device on it, and anyone you
+          share this player with, can open FPP's own pages here (and anything else this player offers) without a password. These steps
+          close that: afterwards nothing on your tailnet can reach this player, and this player can't reach your other devices. Funnel
+          keeps working, because Tailscale hands Funnel visitors to the button page inside this player: no port needs to be open to your
+          tailnet for it.</p>
+        <div class="alert alert-warning">
+          <p class="mb-2"><b>Read this first if you use Tailscale for anything else.</b> These steps change your tailnet's access policy,
+            which applies to <b>every</b> device on it, not just this player.</p>
+          <ul class="mb-0">
+            <li>Step 4 replaces an "everything can reach everything" rule. Your own devices keep reaching each other, but other
+              <b>tagged</b> devices you already have (servers, subnet routers, exit nodes, other players) lose access unless you add rules
+              for them.</li>
+            <li>If you, or someone else, has customized your policy, have whoever knows it make these changes.</li>
+            <li>You'll manage FPP from your home network afterwards, not over Tailscale, unless you add the optional rule in step 4.</li>
+          </ul>
+        </div>
+        <ol>
+          <li class="mb-3">Open your access policy at <a href="https://login.tailscale.com/admin/acls/file" target="_blank" rel="noopener noreferrer">login.tailscale.com/admin/acls/file</a>.
+            <b>Copy everything in it and save it somewhere</b>, so you can paste it back if anything goes wrong.</li>
+          <li class="mb-3">Create the tag: in the <code>"tagOwners"</code> section (add the section if there isn't one), add:
+            <pre class="border rounded p-2 mt-2 mb-1 rb-pre" id="rb-lock-1">"tag:remote-buttons": ["autogroup:admin"]</pre>
+            <button type="button" class="btn btn-sm btn-outline-secondary rb-snippet" data-from="#rb-lock-1">Copy</button></li>
+          <li class="mb-3">Let the tag use Funnel: in <code>"nodeAttrs"</code>, add the tag to the entry with <code>"attr": ["funnel"]</code>, so it reads:
+            <pre class="border rounded p-2 mt-2 mb-1 rb-pre" id="rb-lock-2">{"target": ["autogroup:member", "tag:remote-buttons"], "attr": ["funnel"]}</pre>
+            <button type="button" class="btn btn-sm btn-outline-secondary rb-snippet" data-from="#rb-lock-2">Copy</button></li>
+          <li class="mb-3">Make sure no rule lets everything reach everything. A new tailnet's policy has one: in <code>"grants"</code>,
+            <code>{"src": ["*"], "dst": ["*"], "ip": ["*"]}</code>, or in <code>"acls"</code>,
+            <code>{"action": "accept", "src": ["*"], "dst": ["*:*"]}</code>. Replace it with the matching line below, which lets your own
+            devices reach each other but leaves tagged devices out:
+            <pre class="border rounded p-2 mt-2 mb-1 rb-pre" id="rb-lock-3">{"src": ["autogroup:member"], "dst": ["autogroup:member"], "ip": ["*"]}</pre>
+            <button type="button" class="btn btn-sm btn-outline-secondary rb-snippet" data-from="#rb-lock-3">Copy (grants)</button>
+            <pre class="border rounded p-2 mt-2 mb-1 rb-pre" id="rb-lock-4">{"action": "accept", "src": ["autogroup:member"], "dst": ["autogroup:member:*"]}</pre>
+            <button type="button" class="btn btn-sm btn-outline-secondary rb-snippet" data-from="#rb-lock-4">Copy (acls)</button>
+            <p class="mt-2 mb-1"><b>Optional:</b> to still open FPP's pages here over Tailscale from your own devices (admins only, web
+              port 80 only), also add this to <code>"grants"</code>:</p>
+            <pre class="border rounded p-2 mb-1 rb-pre" id="rb-lock-5">{"src": ["autogroup:admin"], "dst": ["tag:remote-buttons"], "ip": ["tcp:80"]}</pre>
+            <button type="button" class="btn btn-sm btn-outline-secondary rb-snippet" data-from="#rb-lock-5">Copy</button>
+            Click <b>Save</b>. Tailscale checks the policy and won't save one with a mistake in it.</li>
+          <li class="mb-3">Tag this player: open <a href="https://login.tailscale.com/admin/machines" target="_blank" rel="noopener noreferrer">Machines</a>,
+            click <b>⋯</b> next to this player, choose <b>Edit tags</b>, add <code>tag:remote-buttons</code>, and save. The player then belongs
+            to your tailnet rather than your account, and its key no longer expires (so Funnel won't stop when it would have). Its name and
+            address, and so everyone's links, stay the same. This page shows <b>Locked down</b> once it sees the tag.</li>
+          <li>Check it: on your phone, with Wi-Fi off, open someone's link: it should still work. From a computer on your tailnet,
+            <code>http://</code><i>this player's Tailscale address</i> should no longer open FPP. If a link stops working, paste your saved
+            policy back and click Save.</li>
+        </ol>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="buttons btn-outline-secondary" data-bs-dismiss="modal">Close</button>
       </div>
     </div></div>
   </div>

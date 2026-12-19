@@ -117,6 +117,20 @@ outside. FPP's own pages, SSH and the rest of your home network are never publis
 Nothing is opened on your router, and it works with any internet provider, including ones that
 share one address among many homes. You need a free Tailscale account, but no domain.
 
+When the plugin installs Tailscale, it turns off Tailscale's log upload. Tailscale's service,
+`tailscaled`, then starts at every boot and keeps running while FPP is stopped, until you
+uninstall the plugin.
+
+**Your tailnet is not the internet.** Funnel publishes only the button page to the internet. But
+every device on your tailnet, and anyone you share this player with, can reach the whole player,
+FPP's own pages included, without a password, as someone on your home network can. Once the
+player is signed in, **Lock this player down on your tailnet** on the Remote access tab walks you
+through tagging it in Tailscale's access policy so that nothing on your tailnet can reach it, and
+it can't reach your other devices. Funnel keeps working: Tailscale hands Funnel visitors to the
+button page inside the player, so no port has to be open to your tailnet. If you use Tailscale for
+anything else, read the guide's warning first: the access policy applies to every device on your
+tailnet.
+
 ### Cloudflare Tunnel
 
 <p align="center">
@@ -174,6 +188,9 @@ Verizon home internet). If you can, prefer Tailscale Funnel or Cloudflare Tunnel
   Tunnel or port forwarding) a few seconds later, and always sends a high-priority phone alert. The
   show keeps running, and links still work on your home network. Remote access stays off until
   you click **Make public** (or **Open the port**) on the Remote access tab.
+- **Only the plugin's own page can change its settings.** Its settings endpoints refuse requests
+  that don't carry the plugin page's own header, so another web site you visit can't change them
+  from your browser.
 - **Phone alerts** (optional) through [Pushover](https://pushover.net): for chosen buttons or
   people, whenever the safety switch trips, and whenever the emergency off button is pressed.
 - Turning **Remote Buttons** off on the Status tab stops the button page everywhere, including
@@ -188,6 +205,10 @@ Verizon home internet). If you can, prefer Tailscale Funnel or Cloudflare Tunnel
   your phone.
 - **Tailscale** or **Cloudflare** (only the one you turn on): visitors' requests reach this
   player through that company's servers. A Cloudflare tunnel token you paste stays on the player.
+  If the plugin installs Tailscale, it turns off Tailscale's log upload, and keeps a root-only copy
+  of the player's Tailscale identity in its data folder so a Reinstall brings back the same address.
+  Installing either one downloads it from that company's package server (pkgs.tailscale.com or
+  pkg.cloudflare.com).
 - **Port forwarding** (only if you choose it): every 5 minutes, your home's public IP address goes
   to DuckDNS or Cloudflare's DNS, so the name you chose points at it; that makes the address public.
   The name goes to Let's Encrypt for the certificate (no email address). Visitors connect straight
@@ -206,10 +227,17 @@ Cloudflare account until you delete it there. For port forwarding, it deletes th
 certificate; remove the rule from your router, and the name at DuckDNS or Cloudflare if you no
 longer want it.
 
-Plugin Manager's **Reinstall** keeps everything on FPP 10.4 and later. **On FPP 10.0 to 10.3,
-Reinstall erases your buttons, people and links** (everyone needs a new link), because those
-versions don't tell a plugin that an uninstall is part of a Reinstall. Updates keep everything
-on every version.
+Plugin Manager's **Reinstall** keeps your buttons, people, links, settings and log on FPP 10.4
+and later, and removes everything else, as FPP's plugin rules ask: Tailscale and cloudflared are
+removed too if the plugin installed them. Afterwards the Status tab shows **Turn back on**. Until
+you click it, the button page and remote access stay off. Clicking it reinstalls Tailscale or
+cloudflared if needed, with the same Tailscale identity and address, so everyone's links keep
+working. **On FPP 10.0 to 10.3, Reinstall erases your buttons, people and links** (everyone needs a
+new link), because those versions don't tell a plugin that an uninstall is part of a Reinstall.
+
+**After an FPP OS upgrade**, which replaces the system the plugin's services live on, the plugin
+puts its services back by itself when FPP starts, and waits for **Turn back on** the same way.
+Updates keep everything running on every version.
 
 ## Coming from Big Buttons
 

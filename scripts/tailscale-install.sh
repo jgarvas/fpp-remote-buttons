@@ -30,11 +30,30 @@ echo "Installing tailscale…"
 # - it must never install with the plugin: only when the owner clicks "Install Tailscale" on the Remote
 #   access tab (installers may not set up tunnels);
 # - fpp_uninstall.sh purges it, its state and the source, but only if this script installed it.
+# Masked while installing, so the package can't start tailscaled before log upload is turned off
+# and, after a Reinstall or an FPP OS upgrade, before this player's saved identity is put back.
+systemctl mask tailscaled >/dev/null 2>&1 || true
 if DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends tailscale; then
     touch "${TS_DIR}/installed-by-plugin"
+    # No log upload to Tailscale (privacy block). apply.sh puts the flag back if an update drops it.
+    if [ -f /etc/default/tailscaled ] && grep -q '^FLAGS=' /etc/default/tailscaled; then
+        sed -i 's/^FLAGS=.*/FLAGS="--no-logs-no-support"/' /etc/default/tailscaled
+    else
+        echo 'FLAGS="--no-logs-no-support"' >> /etc/default/tailscaled
+    fi
+    STATE_DIR="${TS_STATE_DIR:-/var/lib/tailscale}"
+    if [ -s "${TS_DIR}/identity/tailscaled.state" ] && [ ! -s "${STATE_DIR}/tailscaled.state" ]; then
+        install -d -m 0700 "$STATE_DIR"
+        install -m 0600 "${TS_DIR}/identity/tailscaled.state" "${STATE_DIR}/tailscaled.state"
+        echo "Restored this player's Tailscale identity, so its address stays the same."
+    fi
+    systemctl unmask tailscaled >/dev/null 2>&1 || true
     systemctl enable --now tailscaled
     echo "Tailscale $(tailscale version | head -n 1) is installed."
+    # Carry on with the owner's settings (e.g. put Funnel back after a restore).
+    systemctl start --no-block fpp-remote-buttons-apply.service 2>/dev/null || true
 else
+    systemctl unmask tailscaled >/dev/null 2>&1 || true
     echo "Tailscale could not be installed. Removing its package source again."
     rm -f "$KEYRING" "$LIST" "$PIN"
     exit 1

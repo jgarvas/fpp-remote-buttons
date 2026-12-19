@@ -13,7 +13,10 @@
 #   RemoteButtonsCloudflareToken = <number>    a new tunnel token was saved: restart the tunnel with it
 #   RemoteButtonsPF = 1 / 0, RemoteButtonsPFPort   port forwarding: the button page serves HTTPS on that port
 #   RemoteButtonsPFSetup = <number>            new port forwarding settings: check the address and certificate now
+#   RemoteButtonsRestore = <number>            "Turn back on" after a Reinstall or FPP OS upgrade
 #   (and plugindata/.../breaker.json)          the safety switch: off while "tripped" is true
+#   (and plugindata/.../restore-pending)       after a Reinstall or OS upgrade: everything that faces the
+#                                              network stays off until the owner clicks "Turn back on"
 : "${FPPDIR:=/opt/fpp}"
 . "${FPPDIR}/scripts/common"
 
@@ -37,6 +40,14 @@ setting() {   # the value of one `key = "value"` line, quotes optional
 PORT="$(setting RemoteButtonsPort)"
 case "$PORT" in ''|*[!0-9]*) PORT=8098 ;; esac
 
+# After a Reinstall (fpp_uninstall.sh) or an FPP OS upgrade (scripts/postStart.sh), nothing that faces
+# the network starts by itself: not the button page, a tunnel, a forwarded port or a tunnel install.
+# The owner's settings are kept; clicking "Turn back on" on the Status tab removes the marker.
+paused=""
+if [ -f "$DATA/restore-pending" ]; then paused=1; fi
+enabled() { if [ -z "$paused" ] && [ "$(setting RemoteButtonsEnabled)" = "1" ]; then echo 1; else echo 0; fi; }
+t() { if command -v timeout >/dev/null; then timeout "$@"; else shift; "$@"; fi; }   # bounded: a hung daemon can't hang this script
+
 # The safety switch (remote_buttons/breaker.py) takes the public address off while tripped, without
 # changing the owner's setting; it comes back when the trip clears.
 tripped="$(python3 -c 'import json,sys; print(1 if json.load(open(sys.argv[1])).get("tripped") else 0)' "$DATA/breaker.json" 2>/dev/null)"
@@ -53,7 +64,7 @@ if [ "$(setting RemoteButtonsAccess)" = "portforward" ] && [ "$(setting RemoteBu
         if [ "$pf_port" -le 1024 ] || [ "$pf_port" -gt 65535 ] || [ "$pf_port" = "$PORT" ]; then pf_port=8443; fi
     fi
 fi
-if [ -n "$pf_port" ] && [ "$(setting RemoteButtonsEnabled)" = "1" ]; then
+if [ -n "$pf_port" ] && [ "$(enabled)" = "1" ]; then
     if [ "$(cat "$PF_DIR/listen" 2>/dev/null)" != "$pf_port" ]; then
         install -d -m 0700 -o fpp -g fpp "$PF_DIR"
         echo "$pf_port" > "$PF_DIR/listen"; chown fpp:fpp "$PF_DIR/listen"
@@ -66,7 +77,7 @@ fi
 
 # --- The button page ---------------------------------------------------------------------
 applied="${DATA}/.applied"          # what was last applied; fpp_install.sh removes it to force a restart
-if [ "$(setting RemoteButtonsEnabled)" = "1" ]; then
+if [ "$(enabled)" = "1" ]; then
     want="on $PORT${pf_port:+ https $pf_port}"
     if [ "$(cat "$applied" 2>/dev/null)" != "$want" ] || ! systemctl is-active --quiet "$SERVICE"; then
         systemctl enable "$SERVICE" 2>/dev/null
@@ -105,10 +116,10 @@ supported_debian() {   # the releases the plugin installs Tailscale or cloudflar
 
 # --- Tailscale ------------------------------------------------------------------------------
 py() { (cd "$HERE" && python3 -m remote_buttons.tsctl "$@"); }
-ts_state() { tailscale status --json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("BackendState",""))' 2>/dev/null; }
+ts_state() { t 20 tailscale status --json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("BackendState",""))' 2>/dev/null; }
 
 # Install, only when asked and only if missing. Never part of fpp_install.sh (guidelines 4.4, 14.14).
-if [ "$(setting RemoteButtonsTailscaleInstall)" = "1" ] && ! command -v tailscale >/dev/null \
+if [ -z "$paused" ] && [ "$(setting RemoteButtonsTailscaleInstall)" = "1" ] && ! command -v tailscale >/dev/null \
         && ! systemctl is-active --quiet fpp-remote-buttons-ts-install.service; then
     if supported_debian; then
         log "installing Tailscale from pkgs.tailscale.com"
@@ -116,6 +127,23 @@ if [ "$(setting RemoteButtonsTailscaleInstall)" = "1" ] && ! command -v tailscal
     else
         ts_file install.out
         echo "This player runs ${PRETTY_NAME:-an unknown system}. The plugin can install Tailscale on Debian 12 or 13 only; install it yourself from tailscale.com, then come back." > "$TS_DIR/install.out"
+    fi
+fi
+
+if command -v tailscale >/dev/null && [ -f "$TS_DIR/installed-by-plugin" ]; then
+    # A Tailscale the plugin installed runs with log upload to Tailscale turned off. A package update
+    # can replace /etc/default/tailscaled; put the flag back if so. (One the owner installed is theirs.)
+    if [ -f /etc/default/tailscaled ] && ! grep -q -- '--no-logs-no-support' /etc/default/tailscaled; then
+        sed -i 's/^FLAGS=.*/FLAGS="--no-logs-no-support"/' /etc/default/tailscaled
+        grep -q '^FLAGS=' /etc/default/tailscaled || echo 'FLAGS="--no-logs-no-support"' >> /etc/default/tailscaled
+        systemctl try-restart tailscaled && log "Tailscale: log upload to Tailscale turned off"
+    fi
+    # Keep a copy of this player's Tailscale identity (root-only), so a Reinstall or an FPP OS upgrade,
+    # which removes /var/lib/tailscale, can bring the same device and address back.
+    state_file="${TS_STATE_DIR:-/var/lib/tailscale}/tailscaled.state"
+    if [ -s "$state_file" ] && ! cmp -s "$state_file" "$TS_DIR/identity/tailscaled.state"; then
+        install -d -m 0700 -o root -g root "$TS_DIR/identity"
+        install -m 0600 -o root -g root "$state_file" "$TS_DIR/identity/tailscaled.state"
     fi
 fi
 
@@ -131,7 +159,15 @@ if command -v tailscale >/dev/null; then
                 systemctl stop fpp-remote-buttons-ts-up.service 2>/dev/null
                 log "starting a Tailscale login"
                 # No flags: a bare "up" keeps every setting the owner may have chosen before.
-                job fpp-remote-buttons-ts-up "$TS_DIR" up.out /usr/bin/timeout 900 tailscale up
+                # A Tailscale the plugin installed but a Reinstall left stopped: start it first.
+                if [ -f "$TS_DIR/installed-by-plugin" ] && ! systemctl is-active --quiet tailscaled; then
+                    systemctl enable --now tailscaled 2>/dev/null; sleep 2
+                fi
+                if [ "$(ts_state)" = "Running" ]; then
+                    log "Tailscale already signed in"
+                else
+                    job fpp-remote-buttons-ts-up "$TS_DIR" up.out /usr/bin/timeout 900 tailscale up
+                fi
                 ;;
         esac
     fi
@@ -144,7 +180,7 @@ if command -v tailscale >/dev/null; then
     fi
     # Remote Buttons turned off: nothing to publish. The owner's "public" choice is kept, so turning
     # Remote Buttons back on also puts it back on the internet.
-    if [ "$want_funnel" = "1" ] && [ "$(setting RemoteButtonsEnabled)" != "1" ]; then
+    if [ "$want_funnel" = "1" ] && [ "$(enabled)" != "1" ]; then
         want_funnel=0
         safety=" because Remote Buttons is off"
     fi
@@ -152,7 +188,7 @@ if command -v tailscale >/dev/null; then
         mine="$(py ours "$PORT")"
         if [ -z "$mine" ] && ! systemctl is-active --quiet fpp-remote-buttons-ts-funnel.service; then
             # A changed button page port leaves an old entry behind: remove it first.
-            for old in $(cat "$TS_DIR/funnel.port" 2>/dev/null); do tailscale funnel --https="$old" off >/dev/null 2>&1; done
+            for old in $(cat "$TS_DIR/funnel.port" 2>/dev/null); do t 20 tailscale funnel --https="$old" off >/dev/null 2>&1; done
             https="$(py funnel-port "$PORT")"
             if [ -n "$https" ]; then
                 install -d -m 0700 -o fpp -g fpp "$TS_DIR"
@@ -170,7 +206,7 @@ if command -v tailscale >/dev/null; then
         systemctl stop fpp-remote-buttons-ts-funnel.service 2>/dev/null
         mine="$(py ours "$PORT") $(cat "$TS_DIR/funnel.port" 2>/dev/null)"
         for https in $(echo $mine | tr ' ' '\n' | sort -u); do
-            tailscale funnel --https="$https" off >/dev/null 2>&1 && log "Tailscale Funnel off${safety:-} (https port $https)"
+            t 20 tailscale funnel --https="$https" off >/dev/null 2>&1 && log "Tailscale Funnel off${safety:-} (https port $https)"
         done
         rm -f "$TS_DIR/funnel.port"
     fi
@@ -178,7 +214,7 @@ fi
 
 # --- Cloudflare Tunnel ----------------------------------------------------------------------
 # Install, only when asked and only if missing. Never part of fpp_install.sh (guidelines 4.4, 14.14).
-if [ "$(setting RemoteButtonsCloudflareInstall)" = "1" ] && ! command -v cloudflared >/dev/null \
+if [ -z "$paused" ] && [ "$(setting RemoteButtonsCloudflareInstall)" = "1" ] && ! command -v cloudflared >/dev/null \
         && ! systemctl is-active --quiet fpp-remote-buttons-cf-install.service; then
     if supported_debian; then
         log "installing cloudflared from pkg.cloudflare.com"
@@ -194,7 +230,7 @@ fi
 want_cf="$(setting RemoteButtonsCloudflare)"
 cf_why=""
 if [ "$want_cf" = "1" ] && [ "$tripped" = "1" ]; then want_cf=0; cf_why=" by the safety switch"; fi
-if [ "$want_cf" = "1" ] && [ "$(setting RemoteButtonsEnabled)" != "1" ]; then want_cf=0; cf_why=" because Remote Buttons is off"; fi
+if [ "$want_cf" = "1" ] && [ "$(enabled)" != "1" ]; then want_cf=0; cf_why=" because Remote Buttons is off"; fi
 cf_applied="$CF_DIR/.applied"       # the token last started with (its checksum), so a new one restarts it
 if [ "$want_cf" = "1" ] && command -v cloudflared >/dev/null && [ -s "$CF_DIR/token.env" ]; then
     sum="$(cksum < "$CF_DIR/token.env")"

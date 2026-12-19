@@ -3,7 +3,9 @@
 // usage: php harness.php <media dir> <plugin dir> <python> <endpoint callback> [json body]
 [$_, $media, $pluginDir, $python, $callback] = $argv;
 $GLOBALS['TEST_BODY'] = $argv[5] ?? '';
+foreach (json_decode($argv[6] ?? '{}', true) ?: array() as $k => $v) { $_SERVER[$k] = $v; }   // request headers, URI
 define('FPPREMOTEBUTTONS_PYTHON', $python);
+if (getenv('TEST_FPP_URL')) { define('FPPREMOTEBUTTONS_FPP_URL', getenv('TEST_FPP_URL')); }
 $settings = array('mediaDirectory' => $media, 'pluginDirectory' => dirname($pluginDir),
                   'logDirectory' => "$media/logs", 'configDirectory' => "$media/config");
 

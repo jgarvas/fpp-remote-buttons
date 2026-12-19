@@ -25,12 +25,44 @@ function getEndpointsfppremotebuttons() {
         array('POST', 'import', 'fppremotebuttonsImport'),
         array('GET', 'remote', 'fppremotebuttonsRemote'),
         array('POST', 'remote', 'fppremotebuttonsRemoteAction'),
+        array('POST', 'restore', 'fppremotebuttonsRestore'),
     );
     $result = array();
     foreach ($eps as $ep) {
-        array_push($result, array('method' => $ep[0], 'endpoint' => $ep[1], 'callback' => $ep[2]));
+        // Every change goes through fppremotebuttonsPost, which checks the request came from the
+        // plugin's own page before calling the endpoint's function.
+        $callback = $ep[0] === 'GET' ? $ep[2] : 'fppremotebuttonsPost';
+        array_push($result, array('method' => $ep[0], 'endpoint' => $ep[1], 'callback' => $callback));
     }
     return $result;
+}
+
+// Blocks cross-site request forgery: a web page elsewhere, opened by someone on the home network,
+// can make their browser send a plain POST here, but it can't add a custom header without the
+// browser first asking FPP (a CORS preflight), which FPP never allows. The plugin's page sends it.
+define('FPPREMOTEBUTTONS_HEADER', 'X-Remote-Buttons');
+
+function fppremotebuttonsPost() {
+    $name = basename((string)parse_url(isset($_SERVER['REQUEST_URI']) ? $_SERVER['REQUEST_URI'] : '', PHP_URL_PATH));
+    $eps = array(
+        'save' => 'fppremotebuttonsSaveSettings', 'link-reset' => 'fppremotebuttonsResetLink',
+        'pin' => 'fppremotebuttonsSetPin', 'pushover' => 'fppremotebuttonsSetPushover',
+        'pushover-test' => 'fppremotebuttonsTestPushover', 'trigger' => 'fppremotebuttonsTrigger',
+        'service' => 'fppremotebuttonsSetService', 'activity-clear' => 'fppremotebuttonsClearActivity',
+        'qr' => 'fppremotebuttonsQr', 'dismiss' => 'fppremotebuttonsDismiss',
+        'export' => 'fppremotebuttonsExport', 'import' => 'fppremotebuttonsImport',
+        'remote' => 'fppremotebuttonsRemoteAction', 'restore' => 'fppremotebuttonsRestore',
+    );
+    if (!isset($eps[$name])) {
+        http_response_code(404);
+        return json(array('ok' => false, 'error' => 'Not found.'));
+    }
+    $key = 'HTTP_' . strtoupper(str_replace('-', '_', FPPREMOTEBUTTONS_HEADER));
+    if (!isset($_SERVER[$key]) || $_SERVER[$key] !== '1') {
+        http_response_code(403);
+        return json(array('ok' => false, 'error' => 'Refused: this request did not come from the Remote Buttons page.'));
+    }
+    return call_user_func($eps[$name]);
 }
 
 define('FPPREMOTEBUTTONS_REPO', 'fpp-remote-buttons');
@@ -166,11 +198,22 @@ function fppremotebuttonsStateData() {
         'port' => intval(fppremotebuttonsSetting('RemoteButtonsPort', '8098')),
         'running' => $active === 'active',
         'dismissed' => (object)fppremotebuttonsRead('ui.json', array()),
+        // After a Reinstall or an FPP OS upgrade: waiting for "Turn back on" (scripts/apply.sh).
+        'restore_pending' => file_exists(fppremotebuttonsPath('restore-pending')),
     );
 }
 
 // POST dismiss {what}: hides one of the settings page's info boxes for good. Kept in ui.json, a
 // file nothing watches, so it never wakes the apply service. Uninstall removes it with the rest.
+// POST restore: "Turn back on" after a Reinstall or an FPP OS upgrade. apply.sh (root) then starts
+// what the owner had on, reinstalling Tailscale (same identity) or cloudflared if the plugin had.
+function fppremotebuttonsRestore() {
+    @unlink(fppremotebuttonsPath('restore-pending'));
+    WriteSettingToFile('RemoteButtonsRestore', (string)time(), FPPREMOTEBUTTONS_REPO);
+    fppremotebuttonsLog('turned back on after a reinstall');
+    return fppremotebuttonsState();
+}
+
 function fppremotebuttonsDismiss() {
     $body = fppremotebuttonsBody();
     $what = isset($body['what']) ? $body['what'] : '';
@@ -388,11 +431,27 @@ function fppremotebuttonsImport() {
     return fppremotebuttonsReply($state);
 }
 
+// FPP's own HTTP API on this player (FPP plugin guidelines 3.4: FPP's data only through its API).
+// Returns array(HTTP status, decoded JSON or null); status 0 if FPP didn't answer.
+function fppremotebuttonsFpp($method, $path, $body = null) {
+    $base = defined('FPPREMOTEBUTTONS_FPP_URL') ? FPPREMOTEBUTTONS_FPP_URL : 'http://127.0.0.1';   // tests override
+    $http = array('method' => $method, 'timeout' => 10, 'ignore_errors' => true);
+    if ($body !== null) {
+        $http['header'] = "Content-Type: application/json\r\n";
+        $http['content'] = json_encode($body);
+    }
+    $reply = @file_get_contents($base . $path, false, stream_context_create(array('http' => $http)));
+    $status = 0;
+    foreach (isset($http_response_header) ? $http_response_header : array() as $h) {
+        if (preg_match('#^HTTP/\S+ (\d{3})#', $h, $m)) { $status = intval($m[1]); }
+    }
+    return array($status, $reply === false ? null : json_decode($reply, true));
+}
+
 // Pause buttons insert a dark playlist of N minutes. Make the ones this plugin names
-// (RemoteButtons_Pause_<minutes>) when missing; the owner's own playlists are never touched.
+// (RemoteButtons_Pause_<minutes>) when missing, through FPP's playlist API; the owner's own
+// playlists are never touched.
 function fppremotebuttonsPausePlaylists($new) {
-    global $settings;
-    $dir = $settings['mediaDirectory'] . '/playlists';
     foreach ((isset($new['buttons']) ? $new['buttons'] : array()) as $b) {
         $a = isset($b['action']) ? $b['action'] : array();
         if (!isset($a['type'], $a['playlist'], $a['minutes']) || $a['type'] !== 'pause') {
@@ -402,9 +461,10 @@ function fppremotebuttonsPausePlaylists($new) {
         if ($a['playlist'] !== 'RemoteButtons_Pause_' . $minutes || $minutes < 1 || $minutes > 720) {
             continue;
         }
-        $path = $dir . '/' . $a['playlist'] . '.json';
-        if (!is_dir($dir) || file_exists($path)) {
-            continue;
+        $name = rawurlencode($a['playlist']);
+        list($code) = fppremotebuttonsFpp('GET', '/api/playlist/' . $name);
+        if ($code !== 404) {
+            continue;           // there already, or FPP didn't answer (tried again on the next save)
         }
         $seconds = $minutes * 60;
         $playlist = array(
@@ -414,9 +474,8 @@ function fppremotebuttonsPausePlaylists($new) {
             'mainPlaylist' => array(array('type' => 'pause', 'enabled' => 1, 'playOnce' => 0, 'duration' => $seconds)),
             'playlistInfo' => array('total_duration' => $seconds, 'total_items' => 1),
         );
-        if (file_put_contents($path, json_encode($playlist, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n") !== false) {
-            fppremotebuttonsLog("created playlist {$a['playlist']}");
-        }
+        list($code) = fppremotebuttonsFpp('POST', '/api/playlist/' . $name, $playlist);
+        fppremotebuttonsLog($code === 200 ? "created playlist {$a['playlist']}" : "could not create playlist {$a['playlist']} (HTTP $code)");
     }
 }
 

@@ -34,6 +34,19 @@ class FPP:
             raise FPPError("unexpected status response")
         return s
 
+    def setting(self, name):
+        """One of FPP's settings, through its API (FPP plugin guidelines 3.4), or None."""
+        try:
+            value = self._json(f"/api/settings/{name}")
+        except FPPError:
+            return None
+        return value.get("value") if isinstance(value, dict) else None
+
+    def slot_volumes(self):
+        """The levels saved on FPP's mixer for each media slot, e.g. {"1": 80}; {} if none."""
+        slots = self._json("/api/pipewire/audio/stream/volumes").get("slots")
+        return slots if isinstance(slots, dict) else {}
+
     def command(self, name, *args):
         try:
             self._request("POST", "/api/command", json={"command": name, "args": list(args)})

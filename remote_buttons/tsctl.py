@@ -75,6 +75,14 @@ def job_active(name):
         return False
 
 
+def logs_off(defaults="/etc/default/tailscaled"):
+    """True when tailscaled runs with --no-logs-no-support (no log upload to Tailscale)."""
+    try:
+        return "--no-logs-no-support" in Path(defaults).read_text()
+    except OSError:
+        return False
+
+
 def status(data_dir, port):
     """Everything the Remote access tab shows. Never includes keys or tokens."""
     ts_dir = Path(data_dir) / "tailscale"
@@ -84,6 +92,7 @@ def status(data_dir, port):
         "installing": job_active("fpp-remote-buttons-ts-install.service"),
         "install_output": read(ts_dir / "install.out", 1500),
         "state": None, "auth_url": None, "dns_name": None, "tailnet": None, "version": None,
+        "account": None, "tags": [], "logs_off": logs_off(),
         "funnel": {"on": False, "https_port": None, "url": None, "pending": False,
                    "enable_url": None, "output": ""},
     }
@@ -98,7 +107,13 @@ def status(data_dir, port):
     me = st.get("Self") or {}
     result.update(state=st.get("BackendState"), auth_url=st.get("AuthURL") or None,
                   dns_name=(me.get("DNSName") or "").rstrip(".") or None,
-                  tailnet=(st.get("CurrentTailnet") or {}).get("Name"), version=st.get("Version"))
+                  tailnet=(st.get("CurrentTailnet") or {}).get("Name"), version=st.get("Version"),
+                  tags=[t for t in me.get("Tags") or [] if isinstance(t, str)])
+    # Who signed this player in, so the owner can tell it joined their own tailnet. A tagged
+    # player belongs to no one ("tagged-devices"), which the page shows as tagged instead.
+    if not result["tags"]:
+        user = (st.get("User") or {}).get(str(me.get("UserID"))) or {}
+        result["account"] = user.get("LoginName") or None
     if result["state"] != "Running":
         connecting = job_active("fpp-remote-buttons-ts-up.service")
         result["connecting"] = connecting

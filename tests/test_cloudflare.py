@@ -205,8 +205,18 @@ def test_uninstall_leaves_the_owners_cloudflared_alone(cf):
     assert cf.calls_of("apt-get") == [] and not cf.data.exists()
 
 
-def test_reinstall_keeps_the_token(cf):
+def test_reinstall_removes_cloudflared_but_keeps_the_token(cf):
+    """FPP plugin guidelines 2.12: a Reinstall keeps only the plugin's settings and data folder.
+    "Turn back on" reinstalls cloudflared and reconnects with the kept token."""
     cf.token()
     (cf.cf_dir / "installed-by-plugin").touch()
     assert cf.run("fpp_uninstall.sh", FPP_PLUGIN_REINSTALL="1").returncode == 0
-    assert (cf.cf_dir / "token.env").exists() and cf.calls_of("apt-get") == []
+    assert cf.calls_of("apt-get") == ["apt-get purge -y -qq cloudflared"]
+    assert (cf.cf_dir / "token.env").exists() and (cf.cf_dir / "installed-by-plugin").exists()
+    assert (cf.data / "restore-pending").exists()
+
+
+def test_reinstall_leaves_the_owners_cloudflared_alone(cf):
+    cf.token()
+    assert cf.run("fpp_uninstall.sh", FPP_PLUGIN_REINSTALL="1").returncode == 0
+    assert cf.calls_of("apt-get") == [] and (cf.cf_dir / "token.env").exists()

@@ -23,6 +23,9 @@ class FakeFPP:
         self.media_works = True
         self.broken = False
         self.commands = []
+        self.saved_levels = {}          # FPP's mixer levels, as /api/pipewire/audio/stream/volumes gives them
+        self.settings = {"TimeZone": "America/New_York"}
+        self.saved_playlists = {}       # FPP's playlist files, through /api/playlist/<name>
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -42,6 +45,15 @@ class FakeFPP:
                     return self.reply(fake.status())
                 if self.path == "/api/playlists":
                     return self.reply(fake.playlists)
+                if self.path == "/api/pipewire/audio/stream/volumes":
+                    return self.reply({"slots": fake.saved_levels or []})
+                if self.path.startswith("/api/playlist/"):
+                    name = self.path[14:]
+                    if name in fake.saved_playlists:
+                        return self.reply(fake.saved_playlists[name])
+                    return self.reply({"Status": "Error", "Message": "Playlist not found"}, 404)
+                if self.path.startswith("/api/settings/") and self.path[14:] in fake.settings:
+                    return self.reply({"name": self.path[14:], "value": fake.settings[self.path[14:]]})
                 self.reply("Not Found", 404)
 
             def do_POST(self):
@@ -55,10 +67,18 @@ class FakeFPP:
                         fake.audio = (now + 0.7, now + 0.7 + fake.announcement_seconds)
                     return self.reply({"status": "OK"})
                 body = json.loads(raw)
+                if not fake.broken and self.path.startswith("/api/playlist/"):
+                    fake.saved_playlists[self.path[14:]] = body
+                    return self.reply({"Status": "OK"})
                 if fake.broken or self.path != "/api/command":
                     return self.reply("broken", 500)
                 fake.run(body["command"], body["args"])
                 self.reply("ok")
+
+            def do_DELETE(self):
+                if self.path.startswith("/api/playlist/") and fake.saved_playlists.pop(self.path[14:], None):
+                    return self.reply({"Status": "OK"})
+                self.reply({"Status": "Error"}, 404)
 
             def log_message(self, *args):
                 pass

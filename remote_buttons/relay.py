@@ -23,18 +23,11 @@ ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")      # button ids appear in URLs 
 COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
-def local_zone(media_dir=None):
+def local_zone(fpp=None):
     """The player's timezone, e.g. ZoneInfo("America/New_York"), or None to use the system's local
-    time. FPP's own TimeZone setting comes first: on some players /etc/timezone is missing and
-    /etc/localtime is a copy rather than a link, so neither names the zone."""
-    names = []
-    try:
-        for line in (Path(media_dir or "/home/fpp/media") / "settings").read_text().splitlines():
-            key, _, value = line.partition("=")
-            if key.strip() == "TimeZone":
-                names.append(value.strip().strip('"'))
-    except OSError:
-        pass
+    time. FPP's own TimeZone setting comes first, read through FPP's API: on some players
+    /etc/timezone is missing and /etc/localtime is a copy rather than a link, so neither names it."""
+    names = [fpp.setting("TimeZone") if fpp else None]
     try:
         names.append(Path("/etc/timezone").read_text().strip())
     except OSError:
@@ -46,7 +39,7 @@ def local_zone(media_dir=None):
     except OSError:
         pass
     for name in names:
-        if not name:
+        if not isinstance(name, str) or not name:
             continue
         try:
             return ZoneInfo(name)
@@ -79,7 +72,12 @@ class Relay:
         if not media and self.data.parent.name == "plugindata":
             media = self.data.parent.parent
         self.media_dir = Path(media or "/home/fpp/media")
-        self.tz = ZoneInfo(cfg["timezone"]) if cfg.get("timezone") else local_zone(self.media_dir)
+        if cfg.get("timezone"):
+            self.tz = ZoneInfo(cfg["timezone"])
+        elif previous and previous.tz is not None:
+            self.tz = previous.tz               # found once; settings reloads don't ask FPP again
+        else:
+            self.tz = local_zone(self.fpp)
         if previous:
             self.show_lock, self.announce_lock, self.audit_lock = (
                 previous.show_lock, previous.announce_lock, previous.audit_lock)
@@ -420,12 +418,11 @@ class Ducker:
     def saved_level(self):
         """The show slot's level on FPP's mixer, or 100 (FPP's own default) if none is saved."""
         try:
-            slots = json.loads((self.relay.media_dir / "config" / "pipewire-stream-slots.json").read_text())["slots"]
-            level = slots[self.SHOW_SLOT]
-            if isinstance(level, int) and not isinstance(level, bool) and 0 <= level <= 100:
-                return level
-        except (OSError, ValueError, KeyError, TypeError):
-            pass
+            level = self.relay.fpp.slot_volumes().get(self.SHOW_SLOT)
+        except FPPError:
+            level = None
+        if isinstance(level, int) and not isinstance(level, bool) and 0 <= level <= 100:
+            return level
         return 100
 
     def _set(self, start, end, seconds):
