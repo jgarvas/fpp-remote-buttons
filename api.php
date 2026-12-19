@@ -57,6 +57,14 @@ function fppremotebuttonsPost() {
         http_response_code(404);
         return json(array('ok' => false, 'error' => 'Not found.'));
     }
+    // Fetch Metadata: browsers say where a request came from, and pages can't change it. Only our own
+    // page (same-origin) may change settings; "same-site" would include other ports on this host.
+    // Requests without it (curl, older browsers) still need the header below.
+    $from = isset($_SERVER['HTTP_SEC_FETCH_SITE']) ? $_SERVER['HTTP_SEC_FETCH_SITE'] : '';
+    if ($from !== '' && $from !== 'same-origin' && $from !== 'none') {
+        http_response_code(403);
+        return json(array('ok' => false, 'error' => 'Refused: this request came from another site.'));
+    }
     $key = 'HTTP_' . strtoupper(str_replace('-', '_', FPPREMOTEBUTTONS_HEADER));
     if (!isset($_SERVER[$key]) || $_SERVER[$key] !== '1') {
         http_response_code(403);

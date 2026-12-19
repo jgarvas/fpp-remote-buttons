@@ -522,6 +522,19 @@ def test_the_page_header_lets_changes_through(media):
     assert "Refused" not in str(r.get("error"))
 
 
+def test_browsers_cross_site_requests_are_refused_even_with_the_header(media):
+    uri = {"REQUEST_URI": "/api/plugin/fpp-remote-buttons/dismiss", "HTTP_X_REMOTE_BUTTONS": "1"}
+    for site in ("cross-site", "same-site"):           # same-site: another port on this host
+        r = call(media, "fppremotebuttonsPost", {"id": "welcome"}, {**uri, "HTTP_SEC_FETCH_SITE": site})
+        assert r["ok"] is False and "another site" in r["error"], site
+    for site in ("same-origin", "none"):               # our own page; typed or bookmarked
+        r = call(media, "fppremotebuttonsPost", {"id": "welcome"}, {**uri, "HTTP_SEC_FETCH_SITE": site})
+        assert "Refused" not in str(r.get("error")), site
+    r = call(media, "fppremotebuttonsPost", {"id": "welcome"},
+             {"REQUEST_URI": uri["REQUEST_URI"], "HTTP_SEC_FETCH_SITE": "same-origin"})
+    assert "Refused" in r["error"]                      # the header is still required
+
+
 def test_every_post_endpoint_is_guarded():
     import re
     php = (ROOT / "api.php").read_text()
