@@ -1244,17 +1244,42 @@
 
   // Activity and alerts
 
+  var activity = [];      // the last GET activity, filtered on the page by the Who menu
   function renderActivity() {
     call('GET', 'activity').then(function (r) {
-      var body = $('#rb-activity').empty();
+      activity = r.entries;
       $('#rb-activity-note').text('Kept for ' + (draft ? draft.log_days || 30 : 30) + ' days, then deleted automatically.');
-      if (!r.entries.length) { body.append('<tr><td colspan="5" class="text-body-secondary">Nothing yet.</td></tr>'); }
-      r.entries.forEach(function (e) {
-        var when = new Date(e.time);
-        body.append('<tr><td>' + esc(isNaN(when) ? e.time : when.toLocaleString()) + '</td><td>' + esc(e.who) + '</td><td>' +
-          esc(e.button || e.action || '') + '</td><td>' + esc(e.result || '') + '</td><td>' + esc(e.ip || '') + '</td></tr>');
-      });
+      whoMenu();
+      showActivity();
     }, fail);
+  }
+  // Everyone with a link (by name), then any other name in the log (the owner's tests, people since removed).
+  function whoMenu() {
+    var select = $('#rb-activity-who'), chosen = select.val() || '';
+    var people = (draft ? draft.links : []).map(function (l) { return l.name; });
+    var others = [];
+    activity.forEach(function (e) {
+      if (e.who && people.indexOf(e.who) < 0 && others.indexOf(e.who) < 0) { others.push(e.who); }
+    });
+    people = people.filter(function (n, k) { return people.indexOf(n) === k; }).sort();
+    others.sort();
+    function opts(names) { return names.map(function (n) { return '<option value="' + esc(n) + '">' + esc(n) + '</option>'; }).join(''); }
+    select.html('<option value="">Everyone</option>' +
+      (people.length ? '<optgroup label="People">' + opts(people) + '</optgroup>' : '') +
+      (others.length ? '<optgroup label="Others in the log">' + opts(others) + '</optgroup>' : ''));
+    select.val(people.concat(others).indexOf(chosen) >= 0 ? chosen : '');
+  }
+  function showActivity() {
+    var who = $('#rb-activity-who').val() || '', body = $('#rb-activity').empty();
+    var shown = activity.filter(function (e) { return !who || e.who === who; });
+    if (!shown.length) {
+      body.append('<tr><td colspan="5" class="text-body-secondary">' + (who ? 'Nothing from ' + esc(who) + ' yet.' : 'Nothing yet.') + '</td></tr>');
+    }
+    shown.forEach(function (e) {
+      var when = new Date(e.time);
+      body.append('<tr><td>' + esc(isNaN(when) ? e.time : when.toLocaleString()) + '</td><td>' + esc(e.who) + '</td><td>' +
+        esc(e.button || e.action || '') + '</td><td>' + esc(e.result || '') + '</td><td>' + esc(e.ip || '') + '</td></tr>');
+    });
   }
   function renderAlerts() {
     var po = state.pushover;
@@ -1571,6 +1596,7 @@
       remoteAction(action);
     });
     $('#rb-activity-refresh').on('click', renderActivity);
+    $('#rb-activity-who').on('change', showActivity);
     $('#rb-activity-clear').on('click', function () {
       if (!confirm('Delete the whole press log? This cannot be undone.')) { return; }
       call('POST', 'activity-clear', {}).then(function () { renderActivity(); toast('Press log deleted.'); }, fail);

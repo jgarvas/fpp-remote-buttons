@@ -299,7 +299,9 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
         <button type="button" id="rb-activity-clear" class="buttons btn-outline-danger">Delete all</button>
       </div>
       <div class="table-responsive"><table class="table table-sm">
-        <thead><tr><th>When</th><th>Who</th><th>Button</th><th>Result</th><th>From</th></tr></thead>
+        <thead><tr><th>When</th>
+          <th>Who<select id="rb-activity-who" class="form-select form-select-sm mt-1 fw-normal rb-activity-who" aria-label="Show presses by"></select></th>
+          <th>Button</th><th>Result</th><th>From</th></tr></thead>
         <tbody id="rb-activity"></tbody>
       </table></div>
     </div>
