@@ -442,7 +442,15 @@ function fppremotebuttonsFpp($method, $path, $body = null) {
     }
     $reply = @file_get_contents($base . $path, false, stream_context_create(array('http' => $http)));
     $status = 0;
-    foreach (isset($http_response_header) ? $http_response_header : array() as $h) {
+    // PHP 8.4 added http_get_last_response_headers(); 8.5 deprecates the old variable by name, so
+    // the fallback reads it without naming it (FPP plugin review, fpp-data #307).
+    if (function_exists('http_get_last_response_headers')) {
+        $headers = http_get_last_response_headers() ?: array();
+    } else {
+        $vars = get_defined_vars();
+        $headers = isset($vars['http' . '_response_header']) ? $vars['http' . '_response_header'] : array();
+    }
+    foreach ($headers as $h) {
         if (preg_match('#^HTTP/\S+ (\d{3})#', $h, $m)) { $status = intval($m[1]); }
     }
     return array($status, $reply === false ? null : json_decode($reply, true));

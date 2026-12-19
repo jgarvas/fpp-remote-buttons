@@ -45,13 +45,13 @@
 			{
 				"to": "pkgs.tailscale.com",
 				"what": "this player's IP address, when downloading the tailscale package",
-				"why": "on Install Tailscale, and on Turn back on after a Reinstall or FPP OS upgrade",
+				"why": "to install Tailscale when you click Install, or Turn back on after a Reinstall or OS upgrade",
 				"alwaysOn": false
 			},
 			{
 				"to": "pkg.cloudflare.com",
 				"what": "this player's IP address, when downloading the cloudflared package",
-				"why": "on Install cloudflared, and on Turn back on after a Reinstall or FPP OS upgrade",
+				"why": "to install cloudflared when you click Install, or Turn back on after a Reinstall or OS upgrade",
 				"alwaysOn": false
 			}
 		],
