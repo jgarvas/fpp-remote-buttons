@@ -31,12 +31,13 @@ function rbInfo($id, $text) {
   <div class="tab-content border border-top-0 rounded-bottom p-3 mb-3">
 
     <div class="tab-pane fade show active" id="rb-tab-page" role="tabpanel">
-      <div id="rb-restore" class="alert alert-warning d-flex flex-wrap align-items-center gap-3" hidden>
+      <!-- The flex layout is on an inner div: Bootstrap's d-flex (!important) would override "hidden". -->
+      <div id="rb-restore" class="alert alert-warning" hidden><div class="d-flex flex-wrap align-items-center gap-3">
         <div class="flex-grow-1"><b>Remote Buttons was reinstalled, or FPP was upgraded.</b> Your buttons, people, links and
           settings are all kept. The button page and remote access stay off until you turn them back on. This reinstalls Tailscale or
           cloudflared if the plugin had installed it, with the same address, so everyone's links keep working.</div>
         <button type="button" id="rb-restore-btn" class="buttons btn-primary">Turn back on</button>
-      </div>
+      </div></div>
       <div class="card mb-4"><div class="card-body">
         <div class="d-flex flex-wrap align-items-center gap-3 mb-2">
           <div class="form-check form-switch fs-5 mb-0">
