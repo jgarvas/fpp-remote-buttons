@@ -693,7 +693,11 @@
   }
   function guestUrl(token) {
     var base = publicUrl(remote);
-    if (base) { return base + token + '/'; }
+    return base ? base + token + '/' : homeUrl(token);
+  }
+  // The same link straight to this player: the button page always answers on the home network too,
+  // so it still works while the internet, the tunnel or remote access is down (safety switch, emergency off).
+  function homeUrl(token) {
     return location.protocol.replace('https', 'http') + '//' + location.hostname + ':' + state.port + '/' + token + '/';
   }
   function renderLinks() {
@@ -706,6 +710,9 @@
         '<button type="button" class="btn btn-outline-secondary rb-copy" data-i="' + i + '">Copy</button>' +
         '<button type="button" class="btn btn-outline-secondary rb-qr" data-i="' + i + '">QR</button>' +
         '<button type="button" class="btn btn-outline-warning rb-reset" data-i="' + i + '" title="Make a new link; the old one stops working">New link</button></div>' +
+        (publicUrl(remote) ? '<div class="small text-body-secondary mt-1 text-break">On the home network: <code class="user-select-all">' +
+          esc(homeUrl(saved.token)) + '</code> <button type="button" class="btn btn-link btn-sm p-0 align-baseline rb-copy" data-i="' + i +
+          '" data-home="1">Copy</button></div>' : '') +
         '<div class="rb-qr-box bg-white mt-2" id="rb-qr-' + i + '" hidden></div>' :
         '<span class="text-body-secondary">Save to make the link</span>';
       body.append('<tr><td class="rb-l-name">' + esc(l.name) + '</td>' +
@@ -1414,12 +1421,13 @@
         draft.links.splice($(this).data('i'), 1); dirty(true); renderLinks();
       })
       .on('click', '.rb-copy', function () {
-        var url = guestUrl(linkToken($(this).data('i')));
+        var home = !!$(this).data('home'), token = linkToken($(this).data('i'));
+        var url = home ? homeUrl(token) : guestUrl(token), done = home ? 'Home network link copied.' : 'Link copied.';
         if (navigator.clipboard && window.isSecureContext) {
-          navigator.clipboard.writeText(url).then(function () { toast('Link copied.'); });
+          navigator.clipboard.writeText(url).then(function () { toast(done); });
         } else {
-          $(this).closest('.input-group').find('.rb-url').trigger('select');
-          document.execCommand('copy'); toast('Link copied.');
+          var tmp = $('<textarea class="visually-hidden" readonly>').val(url).appendTo(this.parentNode);
+          tmp.trigger('select'); document.execCommand('copy'); tmp.remove(); toast(done);
         }
       })
       .on('click', '.rb-qr', function () {
