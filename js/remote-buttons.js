@@ -418,11 +418,12 @@
               '<input type="range" class="form-range rb-vol-range" id="rb-e-volume" min="0" max="100" step="1" value="' + esc(vol) + '">' +
               '<span class="fw-semibold rb-vol-num" id="rb-e-volume-num">' + esc(vol) + '%</span>' +
               '<button type="button" class="btn btn-sm btn-outline-primary text-nowrap" id="rb-e-volume-test">' +
-              '<i class="fas fa-volume-up me-1"></i>Play on the speakers</button></div>',
+              '<i class="fas fa-volume-up me-1"></i>Play through FPP</button></div>',
               '100% plays the clip as recorded; slide left to make it quieter. <b>You can adjust it while it plays:</b> click ' +
-              '<b>Play on the speakers</b>, move the slider and listen, then click <b>Done</b> and <b>Save changes</b> to keep the level.', 12,
+              '<b>Play through FPP</b>: it plays through FPP\'s audio output (your speakers or FM transmitter, as a real press would), ' +
+              'with the show dipped if it\'s playing. Move the slider and listen, then click <b>Done</b> and <b>Save changes</b> to keep the level.', 12,
               'How loud this announcement plays, separate from the show\'s volume. FPP can\'t play a clip louder than it was recorded, ' +
-              'so 100% is the most. Play on the speakers plays it through the show at the slider\'s level, even before you save; ' +
+              'so 100% is the most. Play through FPP plays it through the show\'s audio at the slider\'s level, even before you save; ' +
               'moving the slider while it plays changes it right away.') +
         field('rb-e-busy', 'If one is already playing', '<select class="form-select" id="rb-e-busy">' +
               options(['ignore', 'interrupt'], a.busy || 'ignore', ['Ask to try later', 'Replace it']) + '</select>', '', 3,
@@ -1400,7 +1401,7 @@
     });
     $('#rb-editor-done').on('click', function () { stopListening(); closeEditor(true); });
     // Announcement volume: the number follows the slider; while the editor's own test plays,
-    // moving it changes the clip's level on the speakers right away.
+    // moving it changes the clip's level on FPP's audio output right away.
     var clipLive = false, clipTimer = null;
     $(document).on('input', '#rb-e-volume', function () {
       var v = parseInt(this.value, 10);
