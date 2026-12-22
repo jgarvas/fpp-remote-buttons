@@ -156,6 +156,7 @@
 			"python3-waitress",
 			"python3-requests",
 			"python3-qrcode",
+			"python3-numpy",
 			"python3-cheroot",
 			"python3-certbot",
 			"iptables"

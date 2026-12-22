@@ -15,8 +15,10 @@ Restart=on-failure
 RestartSec=5
 # Low priority, so it never competes with the show.
 Nice=10
-# Never more than half of one CPU core, whatever arrives from the internet.
-CPUQuota=50%
+# Never more than one CPU core, whatever arrives from the internet. A whole core rather than half:
+# a tape stop renders its clip between the press and the slowdown, and on a Pi 3B+ half a core
+# made people wait several seconds. Nice=10 still puts the show first.
+CPUQuota=100%
 MemoryMax=128M
 
 # It runs as fpp only to share its files with FPP's own pages. NoNewPrivileges stops it from ever

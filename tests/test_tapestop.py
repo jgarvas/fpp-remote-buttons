@@ -48,7 +48,44 @@ def ramp(frames):
     return a
 
 
-def test_slowdown_starts_at_full_speed_and_uses_seconds_over_curve_plus_one(monkeypatch):
+RENDERERS = ["python"] + (["numpy"] if tapestop.numpy is not None else [])
+
+
+@pytest.fixture(params=RENDERERS)
+def renderer(request, monkeypatch):
+    """Each rendering test runs with plain Python, and with numpy when it is installed."""
+    if request.param == "python":
+        monkeypatch.setattr(tapestop, "numpy", None)
+    return request.param
+
+
+@pytest.mark.skipif(tapestop.numpy is None, reason="numpy isn't installed")
+@pytest.mark.parametrize("make, args", [
+    ("slowdown", (3.0, 1.0, 0.12)), ("slowdown", (2.0, 3.0, 0.0)), ("slowdown", (0.5, 0.25, 0.2)),
+    ("spinup", (1.5, 1.0, 0.12)), ("spinup", (3.0, 0.25, 0.0)), ("spinup", (0.5, 4.0, 0.2)),
+])
+@pytest.mark.parametrize("frames", [80000, 30000, 3000])     # enough of the song, and too little
+def test_numpy_renders_exactly_what_plain_python_does(make, args, frames, monkeypatch):
+    import random
+    rng = random.Random(frames)
+    a = array.array("h", (rng.randint(-32768, 32767) for _ in range(2 * frames)))
+    fast = getattr(tapestop, make)(a, *args)
+    monkeypatch.setattr(tapestop, "numpy", None)
+    assert fast == getattr(tapestop, make)(a, *args)
+
+
+def test_render_speed_is_learned_and_kept_across_restarts(app):
+    ts = app.relay.tapestop
+    assert ts.render_per_second == tapestop.TapeStop.RENDER_PER_SECOND     # a first guess
+    for value in (0.9, 0.2, 0.3):
+        ts._learn(value)
+    assert ts.render_per_second == 0.9                   # the slowest of the last three
+    ts._learn(0.1)
+    assert ts.render_per_second == 0.3                   # 0.9 has dropped out
+    assert tapestop.TapeStop(app.relay).render_per_second == 0.3     # after a restart too
+
+
+def test_slowdown_starts_at_full_speed_and_uses_seconds_over_curve_plus_one(monkeypatch, renderer):
     monkeypatch.setattr(tapestop, "RATE", 1000)
     out = tapestop.slowdown(ramp(3000), 2, 1, 0.1)
     assert len(out) // 2 == 100 + 2000                  # the overlap, then the slowdown
@@ -58,7 +95,7 @@ def test_slowdown_starts_at_full_speed_and_uses_seconds_over_curve_plus_one(monk
     assert out[-2] == 0                                  # faded out at the end
 
 
-def test_spinup_reaches_full_speed_at_the_paused_point(monkeypatch):
+def test_spinup_reaches_full_speed_at_the_paused_point(monkeypatch, renderer):
     monkeypatch.setattr(tapestop, "RATE", 1000)
     out = tapestop.spinup(ramp(3000), 2, 1, 0.1)
     assert len(out) // 2 == 2000 + 100

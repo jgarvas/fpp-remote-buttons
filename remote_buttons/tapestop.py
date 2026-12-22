@@ -17,6 +17,12 @@ and no jump in level, run after run; 0.04 s of overlap and a 0.3 s resume delay 
 about 60 ms when the show came back.
 
 The lights go dark while paused: FPP blanks them whenever a sequence pauses.
+
+Rendering speed: with numpy (python3-numpy, one of the plugin's packages) the speed change takes
+milliseconds even on a Pi 3B+, and reading the song with ffmpeg is most of the wait. Without it,
+plain Python takes about 1.3 s for the default clip on a Pi 4 at the service's CPU limit, and
+several seconds on a Pi 3B+. How long it took is measured on every press and kept in the data
+folder, so the next press, even after a restart, starts far enough ahead.
 """
 import array
 import json
@@ -27,6 +33,11 @@ import threading
 import time
 import wave
 from pathlib import Path
+
+try:
+    import numpy
+except ImportError:             # plain Python does the same, more slowly
+    numpy = None
 
 from .fpp import FPPError
 
@@ -89,11 +100,33 @@ def _clamp(v):
     return -32768 if v < -32768 else 32767 if v > 32767 else int(v)
 
 
+def _render_numpy(a, idx, gain):
+    """numpy's version of the loops below: out[k] = a at fractional frame idx[k], times gain[k].
+    Frames from the first one past the end of `a` stay silent, as in the loops."""
+    x = numpy.frombuffer(a, dtype=numpy.int16).reshape(-1, 2).astype(numpy.float64)
+    out = numpy.zeros((len(idx), 2), dtype=numpy.int16)
+    i = idx.astype(numpy.int64)
+    past = numpy.nonzero(i > len(x) - 2)[0]
+    keep = past[0] if len(past) else len(idx)
+    i, f, g = i[:keep], (idx[:keep] - i[:keep])[:, None], gain[:keep, None]
+    mixed = (x[i] * (1 - f) + x[i + 1] * f) * g
+    out[:keep] = numpy.clip(numpy.trunc(mixed), -32768, 32767)
+    return array.array("h", out.tobytes())
+
+
 def slowdown(a, seconds, curve, pre):
     """Samples `a` start `pre` seconds before the stopping point. The result plays those at full
     speed fading in, then slows from full speed to a stop over `seconds` (speed (1-u)^curve), using
     seconds / (curve + 1) of the song. The last fifth fades out, so it never ends on a click."""
     n_pre, n = int(pre * RATE), int(seconds * RATE)
+    p1, fade = curve + 1, int(n * 0.8)
+    if numpy is not None:
+        k = numpy.arange(n, dtype=numpy.float64)
+        idx = numpy.concatenate([numpy.arange(n_pre, dtype=numpy.float64),
+                                 n_pre + seconds * (1 - (1 - k / n) ** p1) / p1 * RATE])
+        gain = numpy.concatenate([numpy.arange(n_pre) / max(n_pre, 1),
+                                  numpy.where(k < fade, 1.0, (n - 1 - k) / max(n - 1 - fade, 1))])
+        return _render_numpy(a, idx, gain)
     out = array.array("h", bytes(4 * (n_pre + n)))
     for k in range(n_pre):
         s = _sample(a, k)
@@ -101,7 +134,6 @@ def slowdown(a, seconds, curve, pre):
             return out
         g = k / n_pre
         out[2 * k], out[2 * k + 1] = _clamp(s[0] * g), _clamp(s[1] * g)
-    p1, fade = curve + 1, int(n * 0.8)
     for k in range(n):
         u = k / n
         s = _sample(a, n_pre + seconds * (1 - (1 - u) ** p1) / p1 * RATE)
@@ -117,9 +149,14 @@ def spinup(a, seconds, curve, post):
     stop to full speed over `seconds` (speed u^curve), reaching the paused point at full speed, then
     plays `post` seconds past it fading out, over the show as it resumes."""
     n, n_post = int(seconds * RATE), int(post * RATE)
-    out = array.array("h", bytes(4 * (n + n_post)))
     p1, used = curve + 1, seconds / (curve + 1) * RATE
     fade = int(n * 0.2)
+    if numpy is not None:
+        k, j = numpy.arange(n, dtype=numpy.float64), numpy.arange(n_post, dtype=numpy.float64)
+        idx = numpy.concatenate([seconds * (k / n) ** p1 / p1 * RATE, used + j])
+        gain = numpy.concatenate([numpy.where(k >= fade, 1.0, k / max(fade, 1)), 1 - j / max(n_post, 1)])
+        return _render_numpy(a, idx, gain)
+    out = array.array("h", bytes(4 * (n + n_post)))
     for k in range(n):
         u = k / n
         s = _sample(a, seconds * u ** p1 / p1 * RATE)
@@ -154,7 +191,10 @@ class NotPossible(Exception):
 class TapeStop:
     """Runs one tape stop at a time, and keeps what a later Resume needs in a file, so a restart
     while the show is held still lets people resume it."""
-    RENDER_PER_SECOND = 0.6     # first guess at rendering time per second of clip; then measured
+    # First guess at rendering time per second of clip, until this player has measured its own.
+    RENDER_PER_SECOND = 0.35 if numpy is not None else 0.6
+    MARGIN = 1.25               # start this much further ahead than the slowest recent render
+    KEEP = 3                    # recent renders remembered
 
     def __init__(self, relay):
         self.relay = relay
@@ -162,11 +202,35 @@ class TapeStop:
         self.file = relay.data / "tapestop.json"
         self.running = False            # a tape stop is between its first step and its last
         self.lock = threading.Lock()
-        self.render_per_second = self.RENDER_PER_SECOND
+        self.speed_file = self.dir / "speed.json"
+        self.recent = self._load_speed()
 
     @property
     def fpp(self):
         return self.relay.fpp
+
+    # How long rendering takes here, kept across restarts
+
+    @property
+    def render_per_second(self):
+        """The slowest of the last few renders, so one quick one (the song already in memory)
+        doesn't make the next press start too late."""
+        return max(self.recent) if self.recent else self.RENDER_PER_SECOND
+
+    def _load_speed(self):
+        try:
+            recent = [float(v) for v in json.loads(self.speed_file.read_text())["recent"]]
+            return [v for v in recent if 0 < v < 10][-self.KEEP:]
+        except (OSError, ValueError, KeyError, TypeError):
+            return []
+
+    def _learn(self, per_second):
+        self.recent = (self.recent + [per_second])[-self.KEEP:]
+        try:
+            self.dir.mkdir(exist_ok=True)
+            self.speed_file.write_text(json.dumps({"recent": [round(v, 4) for v in self.recent]}))
+        except OSError:
+            pass
 
     # State
 
@@ -277,9 +341,11 @@ class TapeStop:
         used = dur / (curve + 1)
         clip = self.dir / "slowdown.wav"
         self.dir.mkdir(exist_ok=True)
+        pressed = time.monotonic()
         for attempt in range(2):
-            # Render the stretch a little ahead of the song, then swap at exactly that point.
-            lead = max(0.8, self.render_per_second * (dur + pre) + 0.4) * (attempt + 1)
+            # Render the stretch a little ahead of the song, then swap at exactly that point. A
+            # second try starts from what the first one measured, not from a guess.
+            lead = max(0.8, self.render_per_second * (dur + pre) * self.MARGIN + 0.4)
             song_at, t0, status = self._position()
             path = self._song(status)
             left = float(status.get("seconds_remaining") or 0)
@@ -291,8 +357,12 @@ class TapeStop:
                 samples = decode(path, target - pre, pre + used + 0.2)
             except (subprocess.SubprocessError, OSError) as e:
                 raise NotPossible(f"couldn't read the song: {e}") from None
+            r1 = time.monotonic()
             write_wav(clip, slowdown(samples, dur, curve, pre))
-            self.render_per_second = (time.monotonic() - r0) / (dur + pre)
+            r2 = time.monotonic()
+            self._learn((r2 - r0) / (dur + pre))
+            log.info("tape stop: read the song in %.2f s, rendered in %.2f s (%s), %.1f s after the press",
+                     r1 - r0, r2 - r1, "numpy" if numpy is not None else "python", r2 - pressed)
             swap = t0 + lead
             if time.monotonic() < swap - tune["start_delay"] - pre - 0.05:
                 break

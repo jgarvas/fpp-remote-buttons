@@ -29,6 +29,6 @@ COPYFILE_DISABLE=1 tar --no-xattrs -C "$HERE" --exclude '._*' --exclude .git --e
 
 # Plugin Manager installs pluginInfo.json's packages, then runs the installer as root.
 echo "Installing packages and running scripts/fpp_install.sh"
-ssh -t "$TARGET" "sudo apt-get install -y --no-install-recommends python3-flask python3-waitress python3-requests python3-qrcode &&
+ssh -t "$TARGET" "sudo apt-get install -y --no-install-recommends python3-flask python3-waitress python3-requests python3-qrcode python3-numpy &&
     sudo FPPDIR=/opt/fpp bash '$DEST/scripts/fpp_install.sh'"
 echo "Done. Open http://$REMOTE_HOST.local/plugin.php?plugin=fpp-remote-buttons&page=content.php"
