@@ -43,17 +43,19 @@ DEFAULTS = {"stop_time": 3.0, "stop_curve": 1.0, "spinup_time": 1.5, "spinup_cur
 LIMITS = {"stop_time": (0.5, 10), "stop_curve": (0.25, 4), "spinup_time": (0.5, 10), "spinup_curve": (0.25, 4),
           "overlap": (0, 0.2), "start_delay": (0, 0.5), "resume_delay": (0, 0.5), "gap": (0, 5)}
 AFTER = ("spinup", "pause", "stop")     # what happens once the announcement has played
+STOP_KEYS = ("stop_time", "stop_curve", "overlap", "start_delay")   # all a stop button's tape stop uses
 
 
-def check(spec):
-    """Raises ValueError unless an announcement's tape-stop settings are usable."""
-    if spec.get("after", "spinup") not in AFTER:
+def check(spec, keys=tuple(LIMITS)):
+    """Raises ValueError unless tape-stop settings are usable: an announcement's (with "after"), or
+    a stop button's (keys=STOP_KEYS)."""
+    if keys == tuple(LIMITS) and spec.get("after", "spinup") not in AFTER:
         raise ValueError("after is 'spinup', 'pause' or 'stop'")
     tune = spec.get("tapestop", {})
     if not isinstance(tune, dict):
         raise ValueError("tapestop is a set of fine-tuning values")
     for key, value in tune.items():
-        if key not in LIMITS:
+        if key not in keys:
             raise ValueError(f"tapestop: unknown setting {key!r}")
         lo, hi = LIMITS[key]
         if not isinstance(value, (int, float)) or isinstance(value, bool) or not lo <= value <= hi:
@@ -180,6 +182,11 @@ class TapeStop:
     def _clear(self):
         self.file.unlink(missing_ok=True)
 
+    def forget(self):
+        """The show was stopped on purpose: no Resume for a tape stop that paused it."""
+        if not self.running:
+            self._clear()
+
     def held(self, status):
         """Is the show paused by a tape stop? Forgets a stop FPP no longer shows (someone resumed
         or stopped the show from FPP itself)."""
@@ -249,7 +256,23 @@ class TapeStop:
             raise
         threading.Thread(target=self._rest, args=(action, tune, volume), daemon=True).start()
 
-    def _stop(self, action, tune):
+    def wind_down(self, action):
+        """A stop button's tape stop: slow the show to a stop and wait until the slowdown has played,
+        leaving the playlist paused for the caller to stop. Raises NotPossible (nothing was changed)
+        when it can't, so the caller stops the show the usual way."""
+        tune = settings(action.spec)
+        with self.lock:
+            if self.running:
+                raise NotPossible("a tape stop is already running")
+            self.running = True
+        try:
+            self._stop(action, tune, after="stop")
+            self._wait_slot(True, 2)
+            self._wait_slot(False, tune["stop_time"] + 3)
+        finally:
+            self.running = False
+
+    def _stop(self, action, tune, after=None):
         dur, curve, pre = tune["stop_time"], tune["stop_curve"], tune["overlap"]
         used = dur / (curve + 1)
         clip = self.dir / "slowdown.wav"
@@ -278,7 +301,7 @@ class TapeStop:
             raise NotPossible("rendering the slowdown took too long")
         self._show_level()
         song = status.get("current_song")
-        self._save(song=song, at=round(target, 3), button=self.relay.button_of(action), after=action.spec.get("after", "spinup"))
+        self._save(song=song, at=round(target, 3), button=self.relay.button_of(action), after=after or action.spec.get("after", "spinup"))
         self._sleep_until(swap - tune["start_delay"] - pre)
         play = threading.Thread(target=self.fpp.command, args=("Play Media", str(clip), "1", "0", str(SLOT)))
         play.start()

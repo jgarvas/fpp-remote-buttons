@@ -43,7 +43,7 @@ are only examples. Each button can:
   road, people on the lawn, a rowdy crowd), which usually encourages people to move on, and
   **resume** it;
 - **play a playlist**, then carry on with the show;
-- **stop** the show, after the current song or right away;
+- **stop** the show, after the current song or right away, optionally with a tape stop first;
 - **run an FPP show command** (effects, overlays, volume, outputs, playlists);
 - play an **Announcement Assistant** slot, if you use that plugin (it isn't required);
 - **take the buttons off the internet** in an emergency (see [Keeping the show safe](#keeping-the-show-safe)).
@@ -142,6 +142,10 @@ brake), instead of ducking it (turning the music down under it). In the button e
 - **Stop the show**: the show ends, as a Stop button would.
 
 The last two change the show, so they count as caution buttons and ask for the profile's PIN.
+
+A **Stop the show** button can use it too: set **When** to **Right away, with a tape stop**. The
+music winds down, then the show stops. Like a plain stop, it can then play a closing playlist
+and an announcement over the silence (**Announcement after it stops**).
 The lights go dark while the show is stopped: FPP blanks them whenever it pauses a sequence.
 It takes about two seconds from the press until the music starts slowing down, while the plugin
 prepares the slowdown.

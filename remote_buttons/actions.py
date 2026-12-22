@@ -250,20 +250,25 @@ class Playlist(Action):
 
 class Stop(Action):
     """Ends the show. "graceful" lets the current song finish. "now" stops at once, then runs an
-    optional closing playlist (a stop skips the show's own lead-out) and an optional announcement."""
+    optional closing playlist (a stop skips the show's own lead-out) and an optional announcement.
+    "tapestop" is "now" after the music winds down like a tape machine switched off."""
     type = "stop"
     risk = CAUTION
 
     def validate(self):
         self.mode = self.spec.get("mode", "now")
-        if self.mode not in ("now", "graceful"):
-            raise ValueError("mode is 'now' or 'graceful'")
+        if self.mode not in ("now", "graceful", "tapestop"):
+            raise ValueError("mode is 'now', 'graceful' or 'tapestop'")
+        if self.mode == "tapestop":
+            tapestop.check(self.spec, tapestop.STOP_KEYS)
+        elif "tapestop" in self.spec:
+            raise ValueError("'tapestop' settings only go with mode 'tapestop'")
         if "playlist" in self.spec:
             _need(self.spec, "playlist", str, bool)
         self.then = None
         if "then" in self.spec:
-            if self.mode != "now":
-                raise ValueError("'then' only works with mode 'now'")
+            if self.mode == "graceful":
+                raise ValueError("'then' only works with mode 'now' or 'tapestop'")
             self.then = build(self.spec["then"], self.relay)
             if self.then.type not in ("aa", "announce"):
                 raise ValueError("'then' must be an announcement")
@@ -276,11 +281,18 @@ class Stop(Action):
             if self.mode == "graceful":
                 self.fpp.command("Stop Gracefully")
                 return "ok", "The show will stop when the current song ends."
+            if self.mode == "tapestop":
+                try:
+                    r.tapestop.wind_down(self)
+                except tapestop.NotPossible as e:
+                    r.log.info("tape stop not possible (%s); stopping right away", e)
             outcome = r.end_show("Show stopped for tonight.", self.spec.get("playlist"))
+            r.tapestop.forget()
         if self.then:
-            # After the stop, not before: stopping the show also cuts off announcements.
+            # After the stop, not before: stopping the show also cuts off announcements. The stop
+            # stands even if the clip can't play (e.g. its file was deleted).
             try:
-                result, _ = self.then.run(link)
+                result = self.then.run(link)[0] if self.then.ready() else "missing file"
                 if result != "ok":
                     r.log.warning("show stopped, but its announcement did not play: %s", result)
             except FPPError as e:

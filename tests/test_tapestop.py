@@ -201,3 +201,57 @@ def test_a_held_show_can_still_be_resumed_after_a_restart(build, fpp):
     assert s["state"] == "paused" and s["held"]
     assert resume(app.test_client(), "radio", NEIGHBOR).json["ok"]
     assert fpp.paused_at is None
+
+
+# Stop buttons
+
+def tapestop_stop(**extra):
+    def change(cfg):
+        stop = next(b for b in cfg["buttons"] if b["id"] == "soft-stop")
+        stop["action"] = {"type": "stop", "mode": "tapestop", "tapestop": {"stop_time": 0.5, "start_delay": 0}, **extra}
+    return change
+
+
+def test_stop_button_can_wind_the_show_down_first(build, fpp):
+    app = build(tapestop_stop())
+    r = press(app.test_client(), "soft-stop").json
+    assert r["ok"] and r["message"] == "Show stopped for tonight.", r
+    cmds = names(fpp)
+    assert played(fpp, "tapestop/slowdown.wav")
+    assert cmds.index(("Pause Playlist", None)) < cmds.index(("Stop Now", None))
+    assert fpp.levels == 0 and ("Resume Playlist", None) not in cmds
+    assert not (app.relay.data / "tapestop.json").exists()
+    assert not app.relay.tapestop.running
+
+
+def test_stop_button_tape_stop_still_runs_its_closing_playlist(build, fpp):
+    app = build(tapestop_stop(playlist="Neighbor_Stop"))
+    assert press(app.test_client(), "soft-stop").json["ok"]
+    assert ("Insert Playlist Immediate", "Neighbor_Stop") in names(fpp)
+
+
+def test_stop_button_without_a_song_just_stops(build, fpp, monkeypatch):
+    app = build(tapestop_stop())
+    real = fpp.status
+    monkeypatch.setattr(fpp, "status", lambda: {**real(), "seconds_remaining": "1"})   # song ending
+    assert press(app.test_client(), "soft-stop").json["ok"]
+    assert ("Pause Playlist", None) not in names(fpp) and ("Stop Now", None) in names(fpp)
+
+
+@pytest.mark.parametrize("action, error", [
+    ({"type": "stop", "mode": "tapestop", "tapestop": {"spinup_time": 2}}, "unknown setting"),
+    ({"type": "stop", "mode": "now", "tapestop": {"stop_time": 2}}, "only go with mode 'tapestop'"),
+    ({"type": "stop", "mode": "halt"}, "mode is"),
+])
+def test_bad_stop_button_tape_stop_settings_are_refused(build, action, error):
+    def change(cfg):
+        next(b for b in cfg["buttons"] if b["id"] == "soft-stop")["action"] = action
+    with pytest.raises(ValueError, match=error):
+        build(change)
+
+
+def test_stop_button_tape_stop_then_plays_its_announcement(build, fpp):
+    app = build(tapestop_stop(then={"type": "announce", "file": "Show/radio.mp3", "duck": 25}))
+    assert press(app.test_client(), "soft-stop").json["ok"]
+    cmds = names(fpp)
+    assert cmds.index(("Stop Now", None)) < cmds.index(("Play Media", "Show/radio.mp3"))   # over the silence

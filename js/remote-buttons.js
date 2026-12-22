@@ -241,6 +241,7 @@
     {key: 'resume_delay', label: 'FPP resume delay (s)', def: 0.4, min: 0, max: 0.5, step: 0.01,
      tip: 'How early the show is resumed before the spin-up reaches full speed, so the music comes back on time. 0.4 measured best on a Raspberry Pi with FPP 10. Lower it if the music comes back early (an echo); raise it if there is a gap.'}
   ];
+  var TAPESTOP_STOP_KEYS = ['stop_time', 'stop_curve', 'overlap', 'start_delay'];   // all a stop button's tape stop uses
   var TAPESTOP_AFTER = ['spinup', 'pause', 'stop'];
   var TAPESTOP_AFTER_LABELS = ['Spin back up and carry on', 'Stay paused until someone resumes it', 'Stop the show'];
   function isTapeStop(a) { return a && a.type === 'announce' && a.mode === 'tapestop'; }
@@ -258,10 +259,12 @@
         return 'Tape-stops the show, plays ' + a.file + ', then ' +
           {spinup: 'spins the show back up', pause: 'keeps it paused until someone resumes it', stop: 'stops the show'}[a.after || 'spinup'];
       case 'aa': return 'Announcement Assistant slot ' + a.slot;
-      case 'pause': return 'Pauses for ' + a.minutes + ' minutes' + (pauseClip(a) ? ', then plays ' + pauseClip(a) : '');
+      case 'pause': return 'Pauses for ' + a.minutes + ' minutes' + (thenClip(a) ? ', then plays ' + thenClip(a) : '');
       case 'resume': return 'Ends a pause';
       case 'playlist': return 'Plays ' + a.playlist;
-      case 'stop': return a.mode === 'graceful' ? 'Stops after the current song' : 'Stops now' + (a.playlist ? ', then plays ' + a.playlist : '');
+      case 'stop': return a.mode === 'graceful' ? 'Stops after the current song' :
+        (a.mode === 'tapestop' ? 'Tape-stops the show, then stops it' : 'Stops now') + (a.playlist ? ', then plays ' + a.playlist : '') +
+        (thenClip(a) ? (a.playlist ? ' and ' : ', then plays ') + thenClip(a) : '');
       case 'command': return 'Runs ' + a.command;
       case 'offline': return 'Takes the buttons off the internet until you turn remote access back on';
     }
@@ -269,7 +272,8 @@
   }
   // An announcement whose audio file isn't in FPP's music folder (e.g. a sample button on a new install).
   // The button page hides it until there is one. Unknown until FPP's file list has loaded.
-  function pauseClip(a) { return a.then && a.then.type === 'announce' ? clipPath(a.then.file) : ''; }
+  // The announcement a pause or stop button plays after it (its "then"), or ''.
+  function thenClip(a) { return a.then && a.then.type === 'announce' ? clipPath(a.then.file) : ''; }
   function missingFile(b) {
     var a = b.action || {};
     if (a.type !== 'announce' || !lists.music) { return false; }
@@ -362,10 +366,11 @@
       if (missingFile(b)) {
         risk += ' <span class="badge text-bg-danger" title="People don\'t see this button until its audio file is in FPP\'s music folder">needs an audio file</span>';
       }
-      var clip = (b.action || {}).type === 'announce' ? b.action.file : pauseClip(b.action || {});
+      var clip = (b.action || {}).type === 'announce' ? b.action.file : thenClip(b.action || {});
       var clipThere = clip && lists.music.indexOf(clipPath(clip)) >= 0;
-      if ((b.action || {}).type === 'pause' && clip && !clipThere && lists.music.length) {
-        risk += ' <span class="badge text-bg-warning" title="The pause still works; it just plays no announcement until the file is back">announcement file missing</span>';
+      var kindNow = (b.action || {}).type;
+      if ((kindNow === 'pause' || kindNow === 'stop') && clip && !clipThere && lists.music.length) {
+        risk += ' <span class="badge text-bg-warning" title="The ' + kindNow + ' still works; it just plays no announcement until the file is back">announcement file missing</span>';
       }
       list.append(
         '<li class="list-group-item d-flex flex-wrap align-items-center gap-2">' +
@@ -415,9 +420,12 @@
   }
 
   // The closed "Fine-tune tape stop" section. Empty fields mean the default.
-  function tapestopTune(a) {
+  function tuneKeys(keys) {
+    return TAPESTOP_TUNE.filter(function (k) { return !keys || keys.indexOf(k.key) >= 0; });
+  }
+  function tapestopTune(a, keys) {
     var tune = a.tapestop || {};
-    var inputs = TAPESTOP_TUNE.map(function (k) {
+    var inputs = tuneKeys(keys).map(function (k) {
       var v = tune[k.key];
       return field('rb-e-tune-' + k.key, k.label, '<input type="number" class="form-control" id="rb-e-tune-' + k.key + '" min="' + k.min +
                    '" max="' + k.max + '" step="' + k.step + '" placeholder="' + k.def + '" value="' + (v === undefined ? '' : esc(v)) + '">', '', 3, k.tip);
@@ -426,9 +434,9 @@
       '<div class="form-text mb-2">The defaults suit most shows. Leave a field empty to use the default shown in it. ' +
       'Test with the button\'s Trigger on the Buttons tab after saving.</div><div class="row g-3">' + inputs + '</div></details></div>';
   }
-  function readTune(previous) {
+  function readTune(previous, keys) {
     var out = {}, any = false;
-    TAPESTOP_TUNE.forEach(function (k) {
+    tuneKeys(keys).forEach(function (k) {
       var el = $('#rb-e-tune-' + k.key);
       var raw = el.length ? el.val() : (previous && previous[k.key] !== undefined ? String(previous[k.key]) : '');
       var v = parseFloat(raw);
@@ -503,8 +511,8 @@
                     'The plugin creates a dark playlist for this.', 3,
                     'How long the show pauses. The lights and music stop for this long, then the show carries on where it left off. Resume ends a pause early.') +
         field('rb-e-pause-clip', 'Announcement when it pauses (optional)', '<div class="input-group"><select class="form-select" id="rb-e-pause-clip">' +
-                options([''].concat(lists.music.indexOf(pauseClip(a)) < 0 && pauseClip(a) ? [pauseClip(a)] : [], lists.music), pauseClip(a),
-                        ['(none)'].concat(lists.music.indexOf(pauseClip(a)) < 0 && pauseClip(a) ? [pauseClip(a)] : [], lists.music)) + '</select>' +
+                options([''].concat(lists.music.indexOf(thenClip(a)) < 0 && thenClip(a) ? [thenClip(a)] : [], lists.music), thenClip(a),
+                        ['(none)'].concat(lists.music.indexOf(thenClip(a)) < 0 && thenClip(a) ? [thenClip(a)] : [], lists.music)) + '</select>' +
                 '<button type="button" class="btn btn-outline-success rb-listen" data-from="#rb-e-pause-clip" aria-pressed="false" title="Play the chosen clip here, in your browser (not through the show)"><i class="fas fa-play me-1"></i>Listen</button></div>',
               'Plays once the show has gone dark, to explain the break.', 9,
               'An audio file from FPP\'s music folder, played right after the show pauses, for example "The show is taking a short break." It plays over the silence, so it never talks over the music.');
@@ -513,10 +521,20 @@
                     'The FPP playlist to play. The show is interrupted while it plays, then continues where it left off.');
     } else if (a.type === 'stop') {
       html += field('rb-e-mode', 'When', '<select class="form-select" id="rb-e-mode">' +
-                    options(['graceful', 'now'], a.mode || 'now', ['After the current song', 'Right away']) + '</select>', '', 6,
-                    'After the current song: the show finishes the song that is playing, then stops. Right away: it stops immediately.') +
-        field('rb-e-closing', 'Then play (optional, "right away" only)', pick('rb-e-closing', lists.playlists, a.playlist), 'e.g. a short goodnight playlist.', 6,
-              'Optional. A playlist to play after stopping right away, for example a short goodnight message.');
+                    options(['graceful', 'now', 'tapestop'], a.mode || 'now', ['After the current song', 'Right away', 'Right away, with a tape stop']) + '</select>',
+                    a.mode === 'tapestop' ? 'The music slows to a stop like a tape, then the show stops. If no song is playing, it stops right away.' : '', 6,
+                    'After the current song: the show finishes the song that is playing, then stops. Right away: it stops immediately. ' +
+                    'Right away, with a tape stop: the music first slows down and stops like a tape machine switched off, with the pitch dropping, then the show stops.') +
+        field('rb-e-closing', 'Then play (optional, not "after the current song")', pick('rb-e-closing', lists.playlists, a.playlist), 'e.g. a short goodnight playlist.', 6,
+              'Optional. A playlist to play after stopping right away (with or without a tape stop), for example a short goodnight message.') +
+        (a.mode === 'graceful' ? '' :
+          field('rb-e-stop-clip', 'Announcement after it stops (optional)', '<div class="input-group"><select class="form-select" id="rb-e-stop-clip">' +
+                options([''].concat(lists.music.indexOf(thenClip(a)) < 0 && thenClip(a) ? [thenClip(a)] : [], lists.music), thenClip(a),
+                        ['(none)'].concat(lists.music.indexOf(thenClip(a)) < 0 && thenClip(a) ? [thenClip(a)] : [], lists.music)) + '</select>' +
+                '<button type="button" class="btn btn-outline-success rb-listen" data-from="#rb-e-stop-clip" aria-pressed="false" title="Play the chosen clip here, in your browser (not through the show)"><i class="fas fa-play me-1"></i>Listen</button></div>',
+                'Plays once the show has stopped, to explain why.', 6,
+                'An audio file from FPP\'s music folder, played right after the show stops, for example "The show is over for tonight." It plays over the silence, so it never talks over the music.')) +
+        (a.mode === 'tapestop' ? tapestopTune(a, TAPESTOP_STOP_KEYS) : '');
     } else if (a.type === 'command') {
       html += field('rb-e-command', 'Command', pick('rb-e-command', lists.commands, a.command),
                     'Commands that reach beyond the show (reboot, scripts, settings, files…) are not offered.', 6,
@@ -575,7 +593,10 @@
       a.playlist = val('#rb-e-playlist');
     } else if (type === 'stop') {
       a.mode = val('#rb-e-mode') || 'graceful';
-      if (a.mode === 'now' && val('#rb-e-closing')) { a.playlist = val('#rb-e-closing'); }
+      if (a.mode !== 'graceful' && val('#rb-e-closing')) { a.playlist = val('#rb-e-closing'); }
+      if (a.mode === 'tapestop') { a.tapestop = readTune(b.action.mode === 'tapestop' ? b.action.tapestop : undefined, TAPESTOP_STOP_KEYS); }
+      var stopClip = $('#rb-e-stop-clip').length ? val('#rb-e-stop-clip') : thenClip(b.action || {});
+      if (a.mode !== 'graceful' && stopClip) { a.then = {type: 'announce', file: stopClip, duck: 25}; }
     } else if (type === 'command') {
       a.command = val('#rb-e-command');
       a.args = (val('#rb-e-args') || '').split('\n').map(function (x) { return x.trim(); }).filter(Boolean);
@@ -584,8 +605,9 @@
     // Keep the old fields only when the type is unchanged (a new type starts clean).
     // Same type: keep fields this editor doesn't show (e.g. a stop's closing announcement).
     b.action = same ? $.extend({}, b.action, a) : a;
-    if (type === 'pause' ? !a.then : (type !== 'stop' || a.mode !== 'now')) { delete b.action.then; }
+    if ((type === 'pause' || type === 'stop') ? !a.then : true) { delete b.action.then; }
     if (type === 'stop' && !a.playlist) { delete b.action.playlist; }
+    if (type === 'stop' && !a.tapestop) { delete b.action.tapestop; }
     if (type === 'announce' && (a.volume === undefined || a.volume === 100)) { delete b.action.volume; }   // 100 = as recorded
     if (type === 'announce' && a.mode !== 'tapestop' && $('#rb-e-room').length) {      // back to turning the show down
       delete b.action.mode; delete b.action.after; delete b.action.tapestop;
