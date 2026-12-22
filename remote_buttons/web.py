@@ -19,7 +19,7 @@ from .breaker import Breaker, is_public
 from .config import load
 from .fpp import FPPError
 from .pins import COOKIE
-from .relay import Relay, now_playing
+from .relay import Relay, now_playing, up_next
 
 log = logging.getLogger("remote-buttons")
 
@@ -280,7 +280,11 @@ def create_app(config_path=None, secrets_path=None, data_dir=None, alerts=None,
                            resume_with=relay.resume_button(link, s))
         if relay.is_off(s):
             return jsonify(state="stopped")
-        return jsonify(state="playing", now_playing=now_playing(s))
+        try:
+            left = max(0, int(float(s.get("seconds_remaining") or 0)))
+        except (TypeError, ValueError):
+            left = 0
+        return jsonify(state="playing", now_playing=now_playing(s), remaining=left, next=up_next(relay, s))
 
     def https():
         return request.is_secure or request.headers.get("X-Forwarded-Proto") == "https"

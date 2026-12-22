@@ -8,7 +8,8 @@ import pytest
 
 sys.path[:0] = [str(Path(__file__).parent), str(Path(__file__).parents[1])]
 from remote_buttons import create_app  # noqa: E402
-from remote_buttons.relay import now_playing  # noqa: E402
+from remote_buttons.fpp import FPPError  # noqa: E402
+from remote_buttons.relay import now_playing, up_next  # noqa: E402
 from fake_fpp import FakeFPP  # noqa: E402
 
 TOKEN, OTHER = "a" * 43, "b" * 43
@@ -124,7 +125,7 @@ def test_stop_order(app, fpp):
 
 
 def test_now_playing(app, fpp):
-    assert state(app) == {"state": "playing", "now_playing": "Jingle Bell Rock"}
+    assert state(app) == {"state": "playing", "now_playing": "Jingle Bell Rock", "remaining": 90, "next": ""}
     assert now_playing({"current_sequence": "", "current_song": "01 - Song.mp3"}) == "01 - Song"
     assert now_playing({}) == ""                   # between songs
 
@@ -234,3 +235,49 @@ def test_example_token_is_rejected(tmp_path):
         (Path(__file__).parent / "legacy-config.toml").read_text())
     with pytest.raises(ValueError):
         create_app(tmp_path / "config.toml")
+
+
+# What's next: read from the playlist file and FPP's place in it
+
+class Stub:
+    def __init__(self, plist):
+        self.plist, self.fetches, self.playlist_cache = plist, 0, {}
+        self.fpp = self
+
+    def playlist(self, name):
+        self.fetches += 1
+        if self.plist is None:
+            raise FPPError("down")
+        return self.plist
+
+
+SHOW = {"leadIn": [{"type": "both", "sequenceName": "Intro.fseq", "mediaName": "intro.mp3"}],
+        "mainPlaylist": [{"type": "both", "sequenceName": "Jingle_Bells.fseq"},
+                         {"type": "pause", "duration": 5},
+                         {"type": "media", "mediaName": "Silent_Night.mp3"},
+                         {"type": "sequence", "sequenceName": "Carol_Of_The_Bells.fseq"}],
+        "leadOut": [{"type": "both", "sequenceName": "Goodnight.fseq"}]}
+
+
+def at(index, **kw):
+    return dict({"current_playlist": {"playlist": "Main Show", "index": str(index), "count": "6"},
+                 "random": 0, "repeat_mode": 0, "status_name": "playing"}, **kw)
+
+
+def test_up_next_follows_the_playlist():
+    r = Stub(SHOW)
+    assert up_next(r, at(1)) == "Jingle Bells"                 # lead-in, then the main show
+    assert up_next(r, at(2)) == "Silent Night"                 # looks past a pause
+    assert up_next(r, at(5)) == "Goodnight"                    # last song, then the lead-out
+    assert up_next(r, at(5, repeat_mode=1)) == "Jingle Bells"  # a repeating show goes round
+    assert up_next(r, at(6)) == ""                             # the end
+    assert r.fetches == 1                                      # the file is read once a minute
+
+
+def test_up_next_says_nothing_when_fpp_cannot_know():
+    assert up_next(Stub(SHOW), at(2, random=1)) == ""                        # shuffled
+    assert up_next(Stub(SHOW), at(2, status_name="stopping gracefully")) == ""
+    assert up_next(Stub(SHOW), {"current_playlist": {"playlist": "", "index": "0"}}) == ""
+    branch = {"mainPlaylist": [{"type": "both", "sequenceName": "A.fseq"}, {"type": "playlist", "name": "B"}]}
+    assert up_next(Stub(branch), at(1)) == ""
+    assert up_next(Stub(None), at(1)) == ""                                  # FPP didn't answer

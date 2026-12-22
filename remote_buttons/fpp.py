@@ -1,5 +1,6 @@
 """Minimal Falcon Player client. Behavior notes were checked against FPP 10.4."""
 import time
+from urllib.parse import quote
 
 import requests
 
@@ -94,6 +95,10 @@ class FPP:
 
     def playlists(self):
         return self._json("/api/playlists")
+
+    def playlist(self, name):
+        """One playlist file: {"leadIn": [...], "mainPlaylist": [...], "leadOut": [...]}."""
+        return self._json("/api/playlist/" + quote(name, safe=""))
 
     def insert(self, playlist):
         """Interrupt the show with another playlist.

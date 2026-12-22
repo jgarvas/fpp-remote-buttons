@@ -11,7 +11,9 @@
   body { margin: 0; background: #10151c; color: #eef2f6; font: 18px/1.4 system-ui, sans-serif; }
   main { max-width: 30rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
   h1 { font-size: 1.4rem; margin: 0 0 .25rem; }
-  #state { color: #a9b6c4; margin: 0 0 1.5rem; overflow-wrap: anywhere; }
+  #state { color: #a9b6c4; margin: 0; overflow-wrap: anywhere; }
+  #detail { color: #a9b6c4; margin: .2rem 0 1.5rem; min-height: 1.3em; font-size: .85rem;
+            overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
   button { display: block; width: 100%; min-height: 4.5rem; margin: 0 0 .75rem; padding: .75rem 1rem;
            border: 0; border-radius: .75rem; background: #245c9c; color: #fff; font: inherit;
            font-weight: 600; cursor: pointer; }
@@ -45,6 +47,7 @@
 <main>
   <h1>{{ title }}</h1>
   <p id="state">Checking the show…</p>
+  <p id="detail"></p>
   {% for b in buttons %}
   <button type="button" class="action {{ b.kind }}{{ ' lock' if b.pin }}" data-id="{{ b.id }}" data-label="{{ b.label }}" data-confirm="{{ b.confirm }}"{{ ' hidden' if b.kind == 'resume' }}>{{ b.label }}</button>
   {% endfor %}
@@ -58,6 +61,8 @@
 </main>
 <script nonce="{{ nonce }}">
   const stateEl = document.getElementById("state");
+  const detailEl = document.getElementById("detail");
+  let endsAt = 0, upNext = "";   // while a song plays: when it ends (ms) and the song after it
   const messageEl = document.getElementById("message");
   const buttons = [...document.querySelectorAll("button.action")];
   const pinbox = document.getElementById("pinbox");
@@ -80,8 +85,23 @@
         offline: "Can't reach the show right now.",
         paused: `Paused. Continues in about ${Math.max(1, Math.ceil(s.resume_in / 60))} min.`,
       }[s.state];
+      endsAt = s.state === "playing" && s.remaining ? Date.now() + s.remaining * 1000 : 0;
+      upNext = s.state === "playing" ? s.next || "" : "";
+      tick();
       showResume(s);
-    } catch { stateEl.textContent = "Can't reach the server."; }
+    } catch { stateEl.textContent = "Can't reach the server."; endsAt = 0; upNext = ""; tick(); }
+  }
+
+  // "2:15 left · Next: Silent Night", counted down every second between status checks.
+  function tick() {
+    const parts = [];
+    if (endsAt) {
+      const left = Math.max(0, Math.round((endsAt - Date.now()) / 1000));
+      parts.push(`${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} left`);
+      if (left === 0) { endsAt = 0; setTimeout(refresh, 1500); }
+    }
+    if (upNext) parts.push(`Next: ${upNext}`);
+    detailEl.textContent = parts.join(" · ");
   }
 
   // While a pause (or a playlist button's playlist) runs, the button that started it becomes
@@ -156,6 +176,7 @@
   document.addEventListener("visibilitychange", refresh);
   refresh();
   setInterval(refresh, 10000);
+  setInterval(tick, 1000);
 </script>
 </body>
 </html>

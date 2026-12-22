@@ -58,6 +58,7 @@ class Relay:
         self.notice = cfg.get("notice", "")
         self.protect = breaker_limits(cfg)      # safety switch and link-guessing limits
         self.log_days = cfg.get("log_days", 30)
+        self.playlist_cache = {}                # playlist name -> (fetched at, file), for up_next
         if not isinstance(self.log_days, int) or isinstance(self.log_days, bool) or not 1 <= self.log_days <= 365:
             raise ValueError("log_days is 1-365")
         self.hours = None   # no hours: buttons work around the clock
@@ -507,6 +508,55 @@ class Ducker:
         threading.Thread(target=wait, daemon=True).start()
 
 
+# Playlist entries that aren't songs; up_next looks past a few of them. Any other kind it doesn't
+# know (a sub-playlist, a branch) means it can't tell what comes next.
+NOT_SONGS = {"pause", "command", "script", "url", "volume", "effect", "event", "image", "remap"}
+SONGS = {"both", "sequence", "media"}
+
+
+def song_name(file):
+    return Path(file or "").stem.replace("_", " ").strip()
+
+
+def up_next(relay, status, now=None):
+    """The next song's name, or "" when FPP can't know it yet: shuffle, the end of the playlist,
+    a branch or sub-playlist, or the show stopping. Reads the playlist file (cached a minute) and
+    FPP's position in it, which counts lead-in, main and lead-out together from 1."""
+    if str(status.get("random") or 0) not in ("0", "False") or "stopping" in str(status.get("status_name", "")):
+        return ""
+    current = status.get("current_playlist") or {}
+    name = current.get("playlist") or ""
+    try:
+        index = int(current.get("index") or 0)
+    except (TypeError, ValueError):
+        return ""
+    if not name or index < 1:
+        return ""
+    now = time.time() if now is None else now
+    fetched, plist = relay.playlist_cache.get(name, (0, None))
+    if now - fetched > 60:
+        try:
+            plist = relay.fpp.playlist(name)
+        except FPPError:
+            plist = None
+        relay.playlist_cache[name] = (now, plist)
+    if not isinstance(plist, dict):
+        return ""
+    lead_in, main, lead_out = ([e for e in plist.get(k) or [] if isinstance(e, dict)]
+                               for k in ("leadIn", "mainPlaylist", "leadOut"))
+    following = (lead_in + main + lead_out)[index:]
+    position = index - len(lead_in)             # 1-based place in the main section
+    if 1 <= position <= len(main) and str(status.get("repeat_mode") or 0) not in ("0", "False"):
+        following = main[position:] + main      # a repeating show goes round again
+    for entry in following[:6]:
+        kind = entry.get("type")
+        if kind in SONGS:
+            return song_name(entry.get("sequenceName") or entry.get("mediaName"))
+        if kind not in NOT_SONGS:
+            return ""
+    return ""
+
+
 def wait_text(seconds):
     """A friendly wait, e.g. "1 minute 40 seconds" or "about 12 minutes"."""
     seconds = max(1, int(seconds + 0.999))
@@ -518,5 +568,4 @@ def wait_text(seconds):
 
 def now_playing(status):
     """Sequence name for display, e.g. "Jingle_Bells.fseq" becomes "Jingle Bells"."""
-    name = status.get("current_sequence") or status.get("current_song") or ""
-    return Path(name).stem.replace("_", " ").strip()
+    return song_name(status.get("current_sequence") or status.get("current_song"))
