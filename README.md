@@ -37,10 +37,10 @@ buttons on their link.
 ## Requirements
 
 - FPP 10.0 or later (any 10.x), on a Raspberry Pi or other FPP OS player.
-- To reach the buttons from away from home, one of:
-  - a free [Tailscale](https://tailscale.com) account (no domain needed);
+- To reach the buttons off your home network, or let others use them, one of:
+  - a free [Tailscale](https://tailscale.com) account (no domain needed), **or**
   - a free [Cloudflare](https://www.cloudflare.com) account with a domain that uses Cloudflare,
-    for links on your own domain;
+    for links on your own domain, **or**
   - access to your router's settings to forward one port, and a free
     [DuckDNS](https://www.duckdns.org) name (or a domain on Cloudflare). This doesn't work with
     internet providers that share one address among many homes (common with Starlink, T-Mobile
@@ -54,35 +54,51 @@ buttons on their link.
 
 ## Install
 
-In FPP, open **Content Setup > Plugin Manager**, find **Remote Buttons** and click Install. (If
-it isn't listed yet, paste `https://github.com/jgarvas/fpp-remote-buttons` into Plugin
-Manager's search box.) Then open **Content Setup > Remote Buttons**.
+Once Remote Buttons is in FPP's plugin list, open **Content Setup > Plugin Manager**, search for
+**Remote Buttons** and click Install. Then open **Content Setup > Remote Buttons**.
+
+Until it's listed, you can install it from its GitHub address. FPP only accepts an address in
+Developer mode:
+
+1. Open **Status/Control > FPP Settings**, go to the **UI** tab and set **User Interface Level**
+   to **Developer**.
+2. Open **Content Setup > Plugin Manager**, paste `https://github.com/jgarvas/fpp-remote-buttons`
+   into the search box and click Install. FPP warns that installing from an address is meant for
+   developers; that's expected for a plugin that isn't listed yet.
+3. Set **User Interface Level** back to what it was, if you like. The plugin keeps working and
+   still gets updates.
 
 ## Getting started
 
-1. **Status**: turn **Remote Buttons** on. The checklist below the switch shows what's left
+1. On the **Status** tab, turn **Remote Buttons** on. The checklist below the switch shows what's left
    to set up, with a button to the right tab.
-2. **Buttons**: a new install starts with sample buttons and three sample clips: two
+2. On the **Buttons** tab, a new install already has sample buttons and three sample clips: two
    announcements ("please turn your radio down", "please don't block driveways") and a pause that
    explains itself ("the show is taking a short break"), played once the show has gone dark.
    While paused, the pause button becomes **Resume show now**. The clips are copied to FPP's music
    folder under `RemoteButtons/`.
+   **These are only examples.** You can edit or delete any of them and add your own; nothing in
+   the plugin depends on them. Click **Delete** on a button's row, then **Save changes**; delete
+   the clips in **Content Setup > File Manager > Audio**.
    To use your own recordings, upload short clips (3 to 10 seconds) in **Content Setup > File
    Manager > Audio** and choose them in a button, or replace the sample files.
    Already use the **Big Buttons** plugin? See [Coming from Big Buttons](#coming-from-big-buttons).
-3. **People & links**: add each person and choose their **profile** (which set of buttons they
+   *The three sample clips were made with [ElevenLabs](https://elevenlabs.io) and are for
+   non-commercial use only. If your show is commercial, record or license your own clips (see
+   [audio/LICENSE](audio/LICENSE)).*
+3. On the **People & links** tab, add each person and choose their **profile** (which set of buttons they
    get), then **Save changes**. Each person gets a link and a QR code to send them.
-4. **Remote access** (optional): read the warning, choose **I understand the risks**, then
+4. On the **Remote access** tab (optional), read the warning, choose **I understand the risks**, then
    one way in, and follow its four steps:
    - **Tailscale Funnel**: a Tailscale account, Install Tailscale, sign this player in, and
-     Make the button page public. The address is `https://<player>.<tailnet>.ts.net/`.
+     Make the button page public. The address is `https://<player>.<tailnet>.ts.net/`. **Or:**
    - **Cloudflare Tunnel** (your domain must already be in your Cloudflare account): Install
      cloudflared; in Cloudflare create a tunnel (Zero Trust > Networking > Tunnels), choose
      Debian and arm64, and paste the **Install as a service** command into the plugin (don't
      run it); click **Connect the tunnel**; then in Cloudflare click Continue and add a route to
      the tunnel: a **Published application** on your domain (e.g. `lights.example.com`) with the
      Service URL `http://127.0.0.1:8098`. The plugin reads the address from the tunnel and warns you if the tunnel
-     publishes anything else.
+     publishes anything else. **Or:**
    - **Port forwarding**: enter a DuckDNS subdomain and token (or a name on your Cloudflare
      domain and an API token made from the "Edit zone DNS" template). The plugin keeps the name
      pointed at your home and gets a free HTTPS certificate from Let's Encrypt by itself. Click **Open the
@@ -90,16 +106,17 @@ Manager's search box.) Then open **Content Setup > Remote Buttons**.
      TCP), and open the test address on your phone with Wi-Fi off. The address is
      `https://<name>.duckdns.org:8443/`.
 
-   Everyone's links then work from anywhere, on Wi-Fi or mobile data. One way in is active at a
-   time; switching changes everyone's links.
+   Everyone's links then work from anywhere, on Wi-Fi or mobile data. You can use only one way in at
+   a time: Tailscale Funnel, Cloudflare Tunnel or port forwarding. Switching to another one gives
+   everyone a new address, so you'll need to send them their new links.
 
 The public address on its own always shows "Not found", on purpose. Only each person's link,
 with its private code, opens their buttons.
 
 ## How remote access works
 
-Your router normally blocks every connection that starts on the internet, and nothing here changes
-that unless you choose port forwarding. In every mode, only the button page is reachable from
+Most home internet routers block every connection that starts on the internet, and nothing here
+changes that unless you choose port forwarding. In every mode, only the button page is reachable from
 outside. FPP's own pages, SSH and the rest of your home network are never published.
 
 ### Tailscale Funnel
@@ -109,11 +126,12 @@ outside. FPP's own pages, SSH and the rest of your home network are never publis
        alt="Diagram: this FPP connects out to Tailscale Funnel and keeps the line open. A neighbor's phone opens their link at the Funnel address, and Tailscale sends the request back down that same line to the button page only. No ports are opened on the router.">
 </p>
 
-1. The player connects **out** to Tailscale, encrypted, and keeps that connection open.
+1. The Remote Buttons plugin uses Tailscale to open an encrypted connection **out** from the
+   player to Tailscale. Tailscale keeps that connection open, and reconnects it whenever it drops.
 2. A neighbor opens their link, an `https://<player>.<tailnet>.ts.net/` address. Tailscale
    provides the HTTPS certificate.
-3. Tailscale sends the request back down the connection the player opened, to the button page
-   only.
+3. Tailscale sends the request back down the connection the player opened, and only to the button
+   page the Remote Buttons plugin serves.
 
 Nothing is opened on your router, and it works with any internet provider, including ones that
 share one address among many homes. You need a free Tailscale account, but no domain.
