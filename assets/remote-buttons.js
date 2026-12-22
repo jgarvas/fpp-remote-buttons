@@ -1343,6 +1343,7 @@
   var PROTECT_DEFAULTS = {max_requests_per_minute: 300, requests_seconds: 60, max_cpu_percent: 50, cpu_seconds: 90,
                           retry_minutes: 30, miss_limit: 20, block_minutes: 15};
   function renderAdvanced() {
+    $('#rb-warm').prop('checked', draft.tapestop_warm === true);
     var p = draft.protect || {};
     $('.rb-prot').each(function () {
       var k = $(this).data('key');
@@ -1630,6 +1631,10 @@
     $('button[data-bs-target="#rb-tab-remote"]').on('shown.bs.tab', pollRemote);
     $('#rb').on('input change', '.rb-prot', readAdvanced);
     $('#rb-prot-reset').on('click', function () { delete draft.protect; renderAdvanced(); dirty(true); });
+    $('#rb-warm').on('change', function () {
+      if (this.checked) { draft.tapestop_warm = true; } else { delete draft.tapestop_warm; }
+      dirty(true);
+    });
 
     // Back up and restore: the plugin's own export file (FPP's settings backup leaves plugindata/ out).
     $('#rb-export-private').on('change', function () { $('#rb-export-warn').prop('hidden', !this.checked); });

@@ -62,6 +62,10 @@ class Relay:
         self.playlist_cache = {}                # playlist name -> (fetched at, file), for up_next
         if not isinstance(self.log_days, int) or isinstance(self.log_days, bool) or not 1 <= self.log_days <= 365:
             raise ValueError("log_days is 1-365")
+        # Advanced: keep ffmpeg in memory for tape stops (slow players only; see tapestop.py).
+        self.tapestop_warm = cfg.get("tapestop_warm", False)
+        if not isinstance(self.tapestop_warm, bool):
+            raise ValueError("tapestop_warm is true or false")
         self.hours = None   # no hours: buttons work around the clock
         if "hours" in cfg:
             self.hours = tuple(clock.fromisoformat(cfg["hours"][k]) for k in ("start", "end"))
@@ -124,6 +128,7 @@ class Relay:
             self.ducker = Ducker(self)
             self.tapestop = TapeStop(self)
             self.pins = PinGuard(self.data)
+        self.tapestop.keep_warm()
 
     def _validate(self, cfg):
         for bid, b in self.buttons.items():

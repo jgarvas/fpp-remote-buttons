@@ -3,6 +3,7 @@
 fake FPP with a stand-in for ffmpeg."""
 import array
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -74,15 +75,53 @@ def test_numpy_renders_exactly_what_plain_python_does(make, args, frames, monkey
     assert fast == getattr(tapestop, make)(a, *args)
 
 
-def test_render_speed_is_learned_and_kept_across_restarts(app):
+def test_render_time_is_learned_and_kept_across_restarts(app):
     ts = app.relay.tapestop
-    assert ts.render_per_second == tapestop.TapeStop.RENDER_PER_SECOND     # a first guess
+    assert ts.render_time == tapestop.TapeStop.RENDER_GUESS     # a first guess
     for value in (0.9, 0.2, 0.3):
         ts._learn(value)
-    assert ts.render_per_second == 0.9                   # the slowest of the last three
+    assert ts.render_time == 0.9                         # the slowest of the last three
     ts._learn(0.1)
-    assert ts.render_per_second == 0.3                   # 0.9 has dropped out
-    assert tapestop.TapeStop(app.relay).render_per_second == 0.3     # after a restart too
+    assert ts.render_time == 0.3                         # 0.9 has dropped out
+    assert tapestop.TapeStop(app.relay).render_time == 0.3      # after a restart too
+
+
+def test_the_stopping_point_is_picked_after_the_song_is_read(build, fpp, monkeypatch):
+    """However long ffmpeg takes, the slowdown starts at the point picked once it's done: no retry."""
+    reads = []
+
+    def slow_decode(path, start, seconds):
+        reads.append((start, seconds))
+        time.sleep(0.6)                                  # a slow ffmpeg
+        return array.array("h", bytes(4 * int(seconds * tapestop.RATE)))
+    monkeypatch.setattr(tapestop, "decode", slow_decode)
+    app = build(tapestop_button())
+    t = time.monotonic()
+    assert press(app.test_client(), "radio").json["ok"]
+    assert len(reads) == 1 and reads[0][1] >= tapestop.TapeStop.WINDOW     # read once, a few seconds of it
+    assert 0.6 <= time.monotonic() - t < 0.6 + 1.5
+    assert played(fpp, "slowdown.wav")
+
+
+def test_keeping_ffmpeg_ready_is_off_unless_turned_on(build, fpp, monkeypatch):
+    reads = []
+    monkeypatch.setattr(tapestop, "decode", lambda path, start, seconds:
+                        reads.append(seconds) or array.array("h", bytes(4 * int(seconds * tapestop.RATE))))
+    app = build(tapestop_button())
+    time.sleep(0.2)
+    assert not app.relay.tapestop.warming and reads == []
+
+    def warm(cfg):
+        tapestop_button()(cfg)
+        cfg["tapestop_warm"] = True
+    app = build(warm)
+    assert wait_for(lambda: reads == [0.2])                   # a tiny read of the playing song
+    assert app.relay.tapestop.warming
+
+
+def test_keeping_ffmpeg_ready_must_be_true_or_false(build):
+    with pytest.raises(ValueError, match="tapestop_warm"):
+        build(lambda cfg: cfg.update(tapestop_warm="yes"))
 
 
 def test_slowdown_starts_at_full_speed_and_uses_seconds_over_curve_plus_one(monkeypatch, renderer):

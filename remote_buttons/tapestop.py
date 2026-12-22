@@ -18,11 +18,15 @@ about 60 ms when the show came back.
 
 The lights go dark while paused: FPP blanks them whenever a sequence pauses.
 
-Rendering speed: with numpy (python3-numpy, one of the plugin's packages) the speed change takes
-milliseconds even on a Pi 3B+, and reading the song with ffmpeg is most of the wait. Without it,
-plain Python takes about 1.3 s for the default clip on a Pi 4 at the service's CPU limit, and
-several seconds on a Pi 3B+. How long it took is measured on every press and kept in the data
-folder, so the next press, even after a restart, starts far enough ahead.
+Timing: ffmpeg reads a few seconds of the song ahead of where it is, and only once that is done
+is the stopping point picked, so however long ffmpeg took (0.3 s on a Pi 4; 0.9 s on a Pi 3B+, or
+2.5 s when ffmpeg isn't in memory) is never guessed. Only rendering is: with numpy
+(python3-numpy, one of the plugin's packages) it takes 0.1-0.2 s, even on a Pi 3B+; plain Python
+takes over a second. Its time is measured on every press and kept in the data folder.
+
+Keeping ffmpeg ready (the Advanced tab's tape stop setting, off by default): on slow players a
+tiny read of the playing song every few minutes keeps ffmpeg in memory, so a press doesn't pay
+its cold start. Not needed on a Pi 4.
 """
 import array
 import json
@@ -191,10 +195,12 @@ class NotPossible(Exception):
 class TapeStop:
     """Runs one tape stop at a time, and keeps what a later Resume needs in a file, so a restart
     while the show is held still lets people resume it."""
-    # First guess at rendering time per second of clip, until this player has measured its own.
-    RENDER_PER_SECOND = 0.35 if numpy is not None else 0.6
-    MARGIN = 1.25               # start this much further ahead than the slowest recent render
+    # First guess at rendering time (seconds), until this player has measured its own.
+    RENDER_GUESS = 0.3 if numpy is not None else 2.0
+    MARGIN = 1.25               # allow this much more than the slowest recent render
     KEEP = 3                    # recent renders remembered
+    WINDOW = 6.0                # seconds of the song read, from which the stopping point is picked
+    WARM_EVERY = 240            # seconds between reads that keep ffmpeg in memory, when that's on
 
     def __init__(self, relay):
         self.relay = relay
@@ -204,6 +210,7 @@ class TapeStop:
         self.lock = threading.Lock()
         self.speed_file = self.dir / "speed.json"
         self.recent = self._load_speed()
+        self.warming = False            # the thread that keeps ffmpeg ready is running
 
     @property
     def fpp(self):
@@ -212,25 +219,51 @@ class TapeStop:
     # How long rendering takes here, kept across restarts
 
     @property
-    def render_per_second(self):
-        """The slowest of the last few renders, so one quick one (the song already in memory)
-        doesn't make the next press start too late."""
-        return max(self.recent) if self.recent else self.RENDER_PER_SECOND
+    def render_time(self):
+        """The slowest of the last few renders, in seconds."""
+        return max(self.recent) if self.recent else self.RENDER_GUESS
 
     def _load_speed(self):
         try:
-            recent = [float(v) for v in json.loads(self.speed_file.read_text())["recent"]]
-            return [v for v in recent if 0 < v < 10][-self.KEEP:]
+            recent = [float(v) for v in json.loads(self.speed_file.read_text())["render"]]
+            return [v for v in recent if 0 < v < 30][-self.KEEP:]
         except (OSError, ValueError, KeyError, TypeError):
             return []
 
-    def _learn(self, per_second):
-        self.recent = (self.recent + [per_second])[-self.KEEP:]
+    def _learn(self, seconds):
+        self.recent = (self.recent + [seconds])[-self.KEEP:]
         try:
             self.dir.mkdir(exist_ok=True)
-            self.speed_file.write_text(json.dumps({"recent": [round(v, 4) for v in self.recent]}))
+            self.speed_file.write_text(json.dumps({"render": [round(v, 3) for v in self.recent]}))
         except OSError:
             pass
+
+    # Keeping ffmpeg ready
+
+    def has_buttons(self):
+        return any(a.type in ("announce", "stop") and getattr(a, "mode", None) == "tapestop"
+                   for a in self.relay.actions.values())
+
+    def keep_warm(self):
+        """Start keeping ffmpeg ready, if the owner turned that on and a button tape-stops."""
+        with self.lock:
+            if self.warming or not self.relay.tapestop_warm or not self.has_buttons():
+                return
+            self.warming = True
+        threading.Thread(target=self._warm, daemon=True).start()
+
+    def _warm(self):
+        try:
+            while self.relay.tapestop_warm and self.has_buttons():
+                if not self.running:
+                    try:
+                        song_at, _, status = self._position()
+                        decode(self._song(status), song_at, 0.2)
+                    except (NotPossible, FPPError, subprocess.SubprocessError, OSError):
+                        pass                    # no song playing: nothing to read, try later
+                time.sleep(self.WARM_EVERY)
+        finally:
+            self.warming = False
 
     # State
 
@@ -342,31 +375,37 @@ class TapeStop:
         clip = self.dir / "slowdown.wav"
         self.dir.mkdir(exist_ok=True)
         pressed = time.monotonic()
-        for attempt in range(2):
-            # Render the stretch a little ahead of the song, then swap at exactly that point. A
-            # second try starts from what the first one measured, not from a guess.
-            lead = max(0.8, self.render_per_second * (dur + pre) * self.MARGIN + 0.4)
-            song_at, t0, status = self._position()
-            path = self._song(status)
-            left = float(status.get("seconds_remaining") or 0)
-            if left < lead + used + 1:
-                raise NotPossible("the song is about to end")
+        song_at, t0, status = self._position()
+        path = self._song(status)
+        left = float(status.get("seconds_remaining") or 0)
+        window = min(self.WINDOW, left - used - 1.5)
+        if window < 1:
+            raise NotPossible("the song is about to end")
+        # Read a stretch of the song from just ahead of where it is, then pick the stopping point in
+        # it: however long ffmpeg took is then known, not guessed.
+        start = song_at + 0.3
+        r0 = time.monotonic()
+        try:
+            samples = decode(path, start - pre, window + pre + used + 0.2)
+        except (subprocess.SubprocessError, OSError) as e:
+            raise NotPossible(f"couldn't read the song: {e}") from None
+        read = time.monotonic() - r0
+        for attempt in range(3):
+            lead = (time.monotonic() - t0) + self.render_time * self.MARGIN + tune["start_delay"] + pre + 0.15
             target = song_at + lead
-            r0 = time.monotonic()
-            try:
-                samples = decode(path, target - pre, pre + used + 0.2)
-            except (subprocess.SubprocessError, OSError) as e:
-                raise NotPossible(f"couldn't read the song: {e}") from None
+            if target - start > window:
+                raise NotPossible("reading the song took too long")
+            skip = 2 * int(round((target - start) * RATE))
             r1 = time.monotonic()
-            write_wav(clip, slowdown(samples, dur, curve, pre))
-            r2 = time.monotonic()
-            self._learn((r2 - r0) / (dur + pre))
-            log.info("tape stop: read the song in %.2f s, rendered in %.2f s (%s), %.1f s after the press",
-                     r1 - r0, r2 - r1, "numpy" if numpy is not None else "python", r2 - pressed)
+            write_wav(clip, slowdown(samples[skip:], dur, curve, pre))
+            took = time.monotonic() - r1
+            self._learn(took)
             swap = t0 + lead
-            if time.monotonic() < swap - tune["start_delay"] - pre - 0.05:
+            log.info("tape stop: read the song in %.2f s, rendered in %.2f s (%s), slowing %.1f s after the press",
+                     read, took, "numpy" if numpy is not None else "python", swap - pressed)
+            if time.monotonic() < swap - tune["start_delay"] - pre - 0.02:
                 break
-            log.info("tape stop: rendering took longer than expected; trying again further ahead")
+            log.info("tape stop: rendering took longer than expected; picking a later point")
         else:
             raise NotPossible("rendering the slowdown took too long")
         self._show_level()

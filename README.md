@@ -147,9 +147,10 @@ A **Stop the show** button can use it too: set **When** to **Right away, with a 
 music winds down, then the show stops. Like a plain stop, it can then play a closing playlist
 and an announcement over the silence (**Announcement after it stops**).
 The lights go dark while the show is stopped: FPP blanks them whenever it pauses a sequence.
-The music starts slowing down a second or two after the press (a little longer on a Pi 3), while
-the plugin prepares the slowdown. The first press after an install can take a few seconds more,
-while the plugin learns how fast this player is.
+The music starts slowing down about a second after the press on a Pi 4 (a second or two on a
+Pi 3), while the plugin reads the song and prepares the slowdown. On a slower player the first
+press after a quiet spell can take a few seconds more, while `ffmpeg` loads; turning on **Keep
+ffmpeg ready for tape stops** (Advanced tab, off by default) keeps it loaded while the show plays.
 
 FPP can't slow its own playback down, so the plugin makes the slowdown and the spin-up itself:
 it reads the stretch of the song around the stopping point with `ffmpeg` (part of FPP OS) and

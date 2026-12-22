@@ -375,6 +375,14 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
       <button type="button" id="rb-prot-reset" class="buttons btn-outline-secondary">Reset to defaults</button>
       <span class="small text-body-secondary ms-2">Click <b>Save changes</b> to apply.</span>
 
+      <h5 class="mt-5">Tape stop</h5>
+      <div class="form-check mb-1">
+        <input class="form-check-input" type="checkbox" id="rb-warm">
+        <label class="form-check-label" for="rb-warm"><i class='fas fa-fw fa-graduation-cap fa-nbsp ui-level-1' title='Advanced Level Setting'></i>Keep ffmpeg ready for tape stops <?php rbInfo('rb-warm', "For slower players such as a Raspberry Pi 3. A tape stop reads the playing song with ffmpeg, and when ffmpeg hasn't run for a while it can take a few extra seconds to start. With this on, while the show plays and a button uses a tape stop, the plugin reads a fraction of a second of the song every 4 minutes so ffmpeg stays ready. Not needed on a Raspberry Pi 4 or faster. Off by default."); ?></label>
+      </div>
+      <p class="small text-body-secondary">Off by default. Turn it on if the first tape stop after a quiet spell takes several seconds to start.
+        Click <b>Save changes</b> to apply.</p>
+
       <h5 class="mt-5">Back up and restore</h5>
       <p class="text-body-secondary">FPP's own settings backup doesn't include Remote Buttons' buttons, profiles and people. Export them to a file
         here, and import it after a reinstall or on another player. Audio files aren't in it: copy those with FPP's File Manager.</p>
