@@ -164,11 +164,17 @@ whole tailnet.
        alt="Diagram: this FPP connects out to Cloudflare Tunnel and keeps the line open. A neighbor's phone opens their link on your domain, and Cloudflare sends the request back down that same line to the button page only. No ports are opened on the router.">
 </p>
 
-This works the same way as Tailscale Funnel: the player's `cloudflared` connects out to
-Cloudflare and keeps the line open, and Cloudflare sends each visit back down it. The difference
-is the address: links use a name on your own domain, such as `https://lights.example.com/`,
-with Cloudflare's HTTPS certificate. You need a free Cloudflare account and a domain that uses
-Cloudflare. Nothing is opened on your router.
+1. The Remote Buttons plugin uses Cloudflare's `cloudflared` to open an encrypted connection
+   **out** from the player to Cloudflare. `cloudflared` keeps that connection open, and
+   reconnects it whenever it drops.
+2. A neighbor opens their link, a name on your own domain such as `https://lights.example.com/`.
+   Cloudflare provides the HTTPS certificate.
+3. Cloudflare sends the request back down the connection the player opened, and only to the
+   button page the Remote Buttons plugin serves.
+
+Nothing is opened on your router, and it works with any internet provider, including ones that
+share one address among many homes. You need a free Cloudflare account and a domain that uses
+Cloudflare.
 
 ### Port forwarding
 
