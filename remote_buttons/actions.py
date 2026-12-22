@@ -18,7 +18,7 @@ SAFE, CAUTION, BLOCKED = "safe", "caution", "blocked"
 # The only FPP commands a button may run: ones that drive the show itself. Anything else is refused,
 # including commands that run other commands (If, Trigger Command Preset...), which could reach Reboot or
 # Run Script indirectly; system and audio setup; GPIO; and commands other plugins add, which could do
-# anything. Names are FPP's, from /api/commands. js/remote-buttons.js keeps the same list for the editor.
+# anything. Names are FPP's, from /api/commands. assets/remote-buttons.js keeps the same list for the editor.
 ALLOWED_COMMANDS = frozenset({
     # playlists and the schedule
     "Start Playlist", "Start Playlist At Item", "Start Playlist At Random Item",

@@ -112,7 +112,7 @@ def test_alert_message_for_system_events():
 
 def test_settings_page_defaults_match():
     import re
-    js = (Path(__file__).parents[1] / "js/remote-buttons.js").read_text()
+    js = (Path(__file__).parents[1] / "assets/remote-buttons.js").read_text()
     block = re.search(r"PROTECT_DEFAULTS = \{(.*?)\};", js, re.S).group(1)
     assert dict((k, int(v)) for k, v in re.findall(r"(\w+): (\d+)", block)) == DEFAULTS
 

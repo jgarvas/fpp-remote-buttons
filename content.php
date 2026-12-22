@@ -1,6 +1,15 @@
 <?php
 // Remote Buttons: the owner's settings page (Content Setup > Remote Buttons).
-// All behavior is in js/remote-buttons.js, which FPP loads for this plugin's pages.
+// All behavior is in assets/remote-buttons.js, loaded at the end of this page.
+//
+// Not in js/ and css/: FPP loads those folders by itself, but with no version in the address,
+// and tells browsers to keep them for a year. After an update, browsers would then keep running
+// the old script until a hard reload. Loading them here with the file's change time attached
+// means every update is fetched fresh.
+function rbAsset($file) {
+    $mtime = @filemtime(__DIR__ . '/assets/' . $file);
+    return '/plugin.php?plugin=fpp-remote-buttons&amp;file=assets/' . $file . '&amp;nopage=1&amp;v=' . intval($mtime);
+}
 
 // An (i) next to a setting: hover shows the explanation; click or tap shows it under the setting.
 function rbInfo($id, $text) {
@@ -8,6 +17,7 @@ function rbInfo($id, $text) {
     echo "<button type='button' class='btn btn-link p-0 align-baseline rb-info' title='$t' data-tip='$t' aria-label='About this setting'>ⓘ</button>";
 }
 ?>
+<link rel="stylesheet" type="text/css" href="<?php echo rbAsset('remote-buttons.css'); ?>">
 <div id="rb" class="container-fluid px-0 rb">
   <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
     <h2 class="me-auto mb-0">Remote Buttons</h2>
@@ -734,3 +744,4 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
     </div></div>
   </div>
 </div>
+<script type="text/javascript" src="<?php echo rbAsset('remote-buttons.js'); ?>"></script>

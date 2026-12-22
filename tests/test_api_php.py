@@ -182,7 +182,7 @@ def test_endpoints_avoid_fpp_reserved_names():
     text = (ROOT / "api.php").read_text()
     endpoints = re.findall(r"array\('(?:GET|POST|PUT|DELETE)', '([^']+)'", text)
     assert endpoints and not {e.split("/")[0] for e in endpoints} & FPP_RESERVED
-    js = (ROOT / "js/remote-buttons.js").read_text()
+    js = (ROOT / "assets/remote-buttons.js").read_text()
     used = set(re.findall(r"call\('(?:GET|POST)', '([^']+)'", js))
     assert used <= set(endpoints), used - set(endpoints)
 

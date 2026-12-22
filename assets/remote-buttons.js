@@ -1,5 +1,5 @@
-/* Remote Buttons: the owner's settings page. FPP loads every file in js/ for this plugin's pages,
- * so this file does nothing unless the page's #rb element is present.
+/* Remote Buttons: the owner's settings page. content.php loads it, with a version in the address
+ * so an update is never hidden behind a cached copy. Does nothing without the page's #rb element.
  * The server checks everything again when saving; this page only helps the owner get it right. */
 (function () {
   'use strict';
@@ -49,7 +49,13 @@
       .then(function (r) {
         if (r && r.ok === false) { return $.Deferred().reject(r.error || 'Something went wrong.'); }
         return r;
-      }, function () { return $.Deferred().reject('No answer from FPP. Is it running?'); });
+      }, function (xhr) {
+        // FPP answered but refused (a 403 or 404 from api.php carries its reason): show that reason.
+        var r = xhr && xhr.responseJSON;
+        if (r && r.error) { return $.Deferred().reject(r.error); }
+        if (xhr && xhr.status) { return $.Deferred().reject('FPP answered with an error (HTTP ' + xhr.status + '). Try reloading this page.'); }
+        return $.Deferred().reject('No answer from FPP. Is it running?');
+      });
   }
   function fail(msg) { toast(msg, true); }
   function slug(text, taken) {

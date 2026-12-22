@@ -370,7 +370,7 @@ saved buttons can be copied in. No code is shared with either.
 
 | Part | Where | Runs as |
 |---|---|---|
-| Settings page | `content.php`, `js/`, `css/` | FPP's web server |
+| Settings page | `content.php`, `assets/` | FPP's web server |
 | Owner API (settings, links, PINs, alerts, log) | `api.php`, at `/api/plugin/fpp-remote-buttons/...` | FPP's web server |
 | The button page | `remote_buttons/` (Flask + waitress), port 8098 | `fpp-remote-buttons.service`, sandboxed |
 | On/off, port, Tailscale and Cloudflare steps | `fpp-remote-buttons-apply.path` runs `scripts/apply.sh` | root |

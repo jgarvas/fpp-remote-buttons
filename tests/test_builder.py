@@ -170,9 +170,20 @@ def test_a_refused_command_written_by_hand_isnt_run(app, fpp):
 
 
 def test_settings_page_offers_exactly_the_allowed_commands():
-    js = (ROOT / "js" / "remote-buttons.js").read_text()
+    js = (ROOT / "assets" / "remote-buttons.js").read_text()
     block = js[js.index("var ALLOWED_COMMANDS = ["):js.index("];", js.index("var ALLOWED_COMMANDS"))]
     assert set(re.findall(r"'([^']+)'", block)) == ALLOWED_COMMANDS
+
+
+def test_settings_page_loads_its_files_with_a_version():
+    # FPP loads js/ and css/ by itself, cached for a year with no version, so an update would keep
+    # running the old script until a hard reload. content.php loads them with the file's mtime.
+    assert not (ROOT / "js").exists() and not (ROOT / "css").exists()
+    page = (ROOT / "content.php").read_text()
+    for name in ("remote-buttons.js", "remote-buttons.css"):
+        assert (ROOT / "assets" / name).is_file()
+        assert f"rbAsset('{name}')" in page
+    assert "&amp;v=' . intval($mtime)" in page
 
 
 def test_graceful_stop(app, fpp):
