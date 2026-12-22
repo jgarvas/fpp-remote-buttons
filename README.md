@@ -5,6 +5,20 @@ and refusing to move when they returned home or wanted to leave. I needed a way 
 trigger an immediate public service announcement (fading the show music down under it rather
 than stopping the show), with a secondary option to temporarily shut it down if necessary.*
 
+## Use cases
+
+Remote Buttons is for a handful of people you trust, not for the public:
+
+- **Neighbors who can ask viewers to behave.** When viewers block driveways or won't move on, a
+  neighbor plays a public service announcement over the show from their phone, without having to
+  call you.
+- **Neighbors you trust with more control.** Give them pause, stop or other show buttons as well.
+- **Family and friends who help with the show.** Give them the buttons they need, wherever they
+  are.
+
+In every case they use their own phone, from anywhere on the internet, and never get the keys to
+FPP's own interface: they can only press the buttons you chose for them.
+
 Give neighbors, family and helpers their own link to a page of show buttons on their phone.
 No app, no account and no password: each person gets a private link (and a QR code), and sees
 only the buttons you choose for them.
@@ -209,11 +223,26 @@ Verizon home internet). If you can, prefer Tailscale Funnel or Cloudflare Tunnel
 - **Only show commands.** A button can run only FPP's show commands. Commands that reach beyond
   the show (reboot, scripts, URLs, settings, presets and If, which can run any other command)
   and commands added by other plugins are refused.
-- **A safety switch.** If internet traffic gets heavy (by default 300 requests a minute, or the
-  button page and the tunnel using half the CPU for 90 seconds), the plugin takes the page off
-  the internet so the show keeps running. It tries again after 30 minutes, and stays off if it
-  trips twice in 12 hours. Addresses that keep trying wrong links are blocked for 15 minutes.
-  With FPP's interface level set to Advanced, these limits can be changed on the Advanced tab.
+- **Protection from floods of traffic and CPU overload.** The plugin is meant for a handful of
+  people, so a burst of internet traffic means something is wrong: a denial-of-service attack, or
+  a link posted publicly. A safety switch watches two things:
+  - **requests from the internet** to the button page: by default more than 300 a minute (a few
+    people pressing buttons make a handful);
+  - **CPU** used by the button page and the tunnel that carries its traffic (Tailscale or
+    cloudflared): by default more than half the player's CPU for 90 seconds.
+
+  If either goes over its limit, the plugin tears down the way in you chose: it removes the
+  Tailscale Funnel, stops the Cloudflare Tunnel, or closes the forwarded port. The show keeps
+  running, and links still work on your home network, whose requests never count toward the
+  limits. It tries again after 30 minutes, and if it trips twice in 12 hours it stays off until you
+  turn remote access back on. It sends a phone alert each time, if you've set up alerts.
+  Addresses that keep trying wrong links are blocked for 15 minutes. With FPP's interface level set
+  to Advanced, these limits can be changed on the Advanced tab.
+
+  With Tailscale Funnel or Cloudflare Tunnel, a flood then stops at Tailscale's or Cloudflare's
+  servers and never reaches your home. With port forwarding, closing the port protects the
+  player, but a large enough attack can still fill your home internet connection, because your
+  address is public. If that worries you, choose Tailscale Funnel or Cloudflare Tunnel.
 - **An emergency off button** (optional). Add a button that does "Emergency off: take buttons off
   the internet" to a trusted profile, such as yours or a helper's. It only goes in a profile with a
   PIN, and asks for that PIN when pressed. It turns off remote access (Tailscale Funnel, Cloudflare
