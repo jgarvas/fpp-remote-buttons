@@ -122,15 +122,22 @@ When the plugin installs Tailscale, it turns off Tailscale's log upload. Tailsca
 `tailscaled`, then starts at every boot and keeps running while FPP is stopped, until you
 uninstall the plugin.
 
-**Your tailnet is not the internet.** Funnel publishes only the button page to the internet. But
-every device on your tailnet, and anyone you share this player with, can reach the whole player,
-FPP's own pages included, without a password, as someone on your home network can. Once the
-player is signed in, **Lock this player down on your tailnet** on the Remote access tab walks you
-through tagging it in Tailscale's access policy so that nothing on your tailnet can reach it, and
-it can't reach your other devices. Funnel keeps working: Tailscale hands Funnel visitors to the
-button page inside the player, so no port has to be open to your tailnet. If you use Tailscale for
-anything else, read the guide's warning first: the access policy applies to every device on your
-tailnet.
+#### Tailscale: what to be aware of
+
+**Only the button page is public.** Funnel shares the button page with the internet and nothing
+else; FPP's own pages stay private.
+
+**Your tailnet can see the player.** Devices on your tailnet (your own computers and phones, and
+anyone you share this player with) can open FPP's pages, just as a computer on your home Wi-Fi can.
+If this FPP is the only device in your tailnet, there's no other device that could reach it, so
+this is much less of a concern. It matters more as you add your own computers and phones, or share
+the player with someone.
+
+**You can lock it down.** Once the player is signed in, **Lock this player down on your tailnet**
+on the Remote access tab walks you through it: a tag in Tailscale's access policy keeps your other
+tailnet devices out, and keeps the player from reaching them. The button links keep working. If you
+use Tailscale for other things, read the guide's note first, because the access policy covers your
+whole tailnet.
 
 ### Cloudflare Tunnel
 
