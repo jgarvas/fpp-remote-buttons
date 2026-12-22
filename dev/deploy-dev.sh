@@ -21,7 +21,9 @@ if [ "$REMOTE_HOST" != "$EXPECT_HOST" ]; then
 fi
 
 echo "Copying to $REMOTE_HOST:$DEST"
-tar -C "$HERE" --exclude .git --exclude .venv --exclude __pycache__ --exclude .pytest_cache \
+# COPYFILE_DISABLE and --no-xattrs: macOS's tar would otherwise add "._name" files holding Finder
+# metadata, which land in the plugin's git checkout and block Plugin Manager's Update.
+COPYFILE_DISABLE=1 tar --no-xattrs -C "$HERE" --exclude '._*' --exclude .git --exclude .venv --exclude __pycache__ --exclude .pytest_cache \
     --exclude docs --exclude art --exclude dev --exclude tests --exclude .DS_Store -czf - . |
     ssh "$TARGET" "mkdir -p '$DEST' && tar -C '$DEST' -xzf -"
 
