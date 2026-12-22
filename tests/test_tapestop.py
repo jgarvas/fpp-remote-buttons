@@ -1,0 +1,203 @@
+"""Tape stop: an announcement that slows the show to a stop like a tape, then spins it back up
+(or keeps it paused, or stops it). Rendering is checked on its own; the sequence runs against the
+fake FPP with a stand-in for ffmpeg."""
+import array
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path[:0] = [str(Path(__file__).parent), str(Path(__file__).parents[1])]
+from test_builder import FAMILY, NEIGHBOR, OWNER, app, build, fpp, owner_press, press, resume, wait_for  # noqa: E402,F401
+from remote_buttons import tapestop  # noqa: E402
+
+FAST = {"stop_time": 0.5, "spinup_time": 0.5, "gap": 0, "start_delay": 0, "resume_delay": 0}
+
+
+def tapestop_button(after="spinup", **tune):
+    def change(cfg):
+        cfg["buttons"][0]["action"].update(mode="tapestop", after=after, tapestop={**FAST, **tune})
+    return change
+
+
+@pytest.fixture(autouse=True)
+def no_ffmpeg(monkeypatch, tmp_path):
+    """Silence instead of the song, and a song file where FPP's music folder would have it."""
+    monkeypatch.setattr(tapestop, "decode", lambda path, start, seconds:
+                        array.array("h", bytes(4 * int(seconds * tapestop.RATE))))
+    monkeypatch.setattr(tapestop.shutil, "which", lambda name: "/usr/bin/" + name)
+    (tmp_path / "music").mkdir(exist_ok=True)
+    (tmp_path / "music" / "Jingle_Bell Rock.mp3").write_bytes(b"")
+
+
+def names(fpp):
+    return [(c, a[0] if a else None) for c, a in fpp.commands]
+
+
+def played(fpp, clip):
+    return any(c == "Play Media" and a[0].endswith(clip) for c, a in fpp.commands)
+
+
+# Rendering
+
+def ramp(frames):
+    """A test signal whose left sample is its own frame number, so positions can be read back."""
+    a = array.array("h", bytes(4 * frames))
+    for i in range(frames):
+        a[2 * i] = i
+    return a
+
+
+def test_slowdown_starts_at_full_speed_and_uses_seconds_over_curve_plus_one(monkeypatch):
+    monkeypatch.setattr(tapestop, "RATE", 1000)
+    out = tapestop.slowdown(ramp(3000), 2, 1, 0.1)
+    assert len(out) // 2 == 100 + 2000                  # the overlap, then the slowdown
+    assert out[2 * 50] == 25                            # overlap: full speed, halfway faded in
+    assert out[2 * 101] - out[2 * 100] in (0, 1)        # full speed as it starts
+    assert abs(out[2 * (100 + 1500)] - (100 + 2 * (1 - 0.25 ** 2) / 2 * 1000)) <= 1     # u = 0.75 (before the fade)
+    assert out[-2] == 0                                  # faded out at the end
+
+
+def test_spinup_reaches_full_speed_at_the_paused_point(monkeypatch):
+    monkeypatch.setattr(tapestop, "RATE", 1000)
+    out = tapestop.spinup(ramp(3000), 2, 1, 0.1)
+    assert len(out) // 2 == 2000 + 100
+    used = 2 / 2 * 1000                                  # seconds / (curve + 1) of the song
+    assert abs(out[2 * 1999] - used) <= 2                # at the paused point at the end of the spin-up
+    assert abs((out[2 * 1999] - out[2 * 1998]) - 1) <= 0.01 + 1      # at about full speed
+    assert out[2 * 2000] == used                         # then past it, fading out
+    assert out[0] == 0
+
+
+@pytest.mark.parametrize("spec, error", [
+    ({"after": "later"}, "after"),
+    ({"tapestop": {"stop_time": 20}}, "stop_time is"),
+    ({"tapestop": {"speed": 1}}, "unknown setting"),
+    ({"tapestop": {"gap": "1"}}, "gap is"),
+    ({"tapestop": []}, "fine-tuning"),
+])
+def test_bad_tapestop_settings_are_refused(spec, error):
+    with pytest.raises(ValueError, match=error):
+        tapestop.check(spec)
+
+
+def test_after_and_tapestop_need_mode_tapestop(build):
+    with pytest.raises(ValueError, match="only go with mode 'tapestop'"):
+        build(lambda c: c["buttons"][0]["action"].update(after="pause"))
+    with pytest.raises(ValueError, match="mode is"):
+        build(lambda c: c["buttons"][0]["action"].update(mode="scratch"))
+
+
+# The sequence
+
+def test_tape_stop_slows_plays_and_spins_back_up(build, fpp):
+    app = build(tapestop_button())
+    r = press(app.test_client(), "radio").json
+    assert r["ok"] and "picks up again" in r["message"], r
+    assert played(fpp, "tapestop/slowdown.wav") and ("Pause Playlist", None) in names(fpp)
+    assert names(fpp).index(("Pause Playlist", None)) > next(
+        i for i, c in enumerate(fpp.commands) if c[0] == "Play Media")     # the clip goes in first
+    assert fpp.paused_at is not None
+    assert wait_for(lambda: ("Resume Playlist", None) in names(fpp), 10)
+    order = [a[0] for c, a in fpp.commands if c == "Play Media"]
+    assert order[0].endswith("slowdown.wav") and order[1] == "Show/radio.mp3" and order[2].endswith("spinup.wav")
+    assert fpp.paused_at is None
+    assert wait_for(lambda: not app.relay.tapestop.running)
+    assert not (app.relay.data / "tapestop.json").exists()
+    assert ("Set Slot Volume", ["1", "20"]) not in fpp.commands         # no duck
+
+
+def test_tape_stop_matches_the_show_level_and_plays_the_announcement_at_its_own(build, fpp):
+    fpp.saved_levels = {"1": 70}
+    app = build(lambda c: (tapestop_button(after="pause")(c), c["buttons"][0]["action"].update(volume=40)))
+    assert press(app.test_client(), "radio").json["ok"]
+    assert wait_for(lambda: not app.relay.tapestop.running, 10)
+    vols = [a[1] for c, a in fpp.commands if c == "Set Slot Volume" and a[0] == "2"]
+    assert vols == ["70", "40"]                     # the slowdown at the show's level, then the clip's
+
+
+def test_tape_stop_can_keep_the_show_paused_until_resumed(build, fpp):
+    app = build(tapestop_button(after="pause"))
+    c = app.test_client()
+    assert press(c, "radio", OWNER).json["ok"]
+    assert wait_for(lambda: not app.relay.tapestop.running, 10)
+    assert fpp.paused_at is not None and ("Resume Playlist", None) not in names(fpp)
+    s = c.get(f"/{OWNER}/api/status").json
+    assert s["state"] == "paused" and s["held"] and s["resume_with"] == "radio"
+    assert not press(c, "pause").json["ok"]                 # already paused
+    assert not press(c, "white", OWNER).json["ok"]          # nothing goes over a tape stop
+    r = resume(c, "radio").json
+    assert r["ok"], r
+    assert played(fpp, "spinup.wav") and fpp.paused_at is None
+    assert c.get(f"/{OWNER}/api/status").json["state"] == "playing"
+
+
+def test_tape_stop_that_keeps_the_show_paused_needs_the_pin(build, fpp):
+    app = build(tapestop_button(after="pause"))
+    r = press(app.test_client(), "radio", FAMILY)
+    assert r.status_code == 403 and r.json["pin_required"]
+    app = build(tapestop_button())                                   # spinning back up is safe
+    assert press(app.test_client(), "radio", FAMILY).json["ok"]
+
+
+def test_tape_stop_can_end_the_show(build, fpp):
+    app = build(tapestop_button(after="stop"))
+    assert press(app.test_client(), "radio").json["message"].endswith("then it ends.")
+    assert wait_for(lambda: fpp.levels == 0, 10)
+    assert ("Resume Playlist", None) not in names(fpp)
+    assert wait_for(lambda: not (app.relay.data / "tapestop.json").exists())
+
+
+def test_owner_test_press_resumes_a_held_show(build, fpp):
+    app = build(tapestop_button(after="pause"))
+    assert owner_press(app, "radio").json["ok"]
+    assert wait_for(lambda: not app.relay.tapestop.running, 10)
+    assert fpp.paused_at is not None
+    assert owner_press(app, "radio").json["ok"]
+    assert fpp.paused_at is None and played(fpp, "spinup.wav")
+
+
+def test_without_a_song_it_is_a_plain_announcement(build, fpp):
+    app = build(tapestop_button())
+    fpp.levels = 0                                          # show idle
+    assert press(app.test_client(), "radio").json["ok"]
+    assert ("Pause Playlist", None) not in names(fpp)
+    assert ("Play Media", ["Show/radio.mp3", "1", "0", "2"]) in fpp.commands
+
+
+def test_near_the_end_of_a_song_it_is_a_plain_announcement(build, fpp, monkeypatch):
+    app = build(tapestop_button())
+    real = fpp.status
+    monkeypatch.setattr(fpp, "status", lambda: {**real(), "seconds_remaining": "1"})
+    assert press(app.test_client(), "radio").json["ok"]
+    assert ("Pause Playlist", None) not in names(fpp)
+    assert ("Set Slot Volume", ["1", "20"]) in fpp.commands      # ducked as usual
+
+
+def test_other_announcements_wait_for_a_tape_stop(build, fpp):
+    app = build(tapestop_button())
+    c = app.test_client()
+    assert press(c, "radio").json["ok"]
+    r = press(c, "radio-aa").json
+    assert not r["ok"] and "still playing" in r["message"]
+    assert wait_for(lambda: not app.relay.tapestop.running, 10)
+
+
+def test_resumed_from_fpp_meanwhile_it_is_left_alone(build, fpp):
+    app = build(tapestop_button(after="pause"))
+    assert press(app.test_client(), "radio").json["ok"]
+    fpp.run("Resume Playlist", [])                          # someone used FPP's own controls
+    assert wait_for(lambda: not app.relay.tapestop.running, 10)
+    assert not app.relay.tapestop.held(fpp.status())
+    assert not (app.relay.data / "tapestop.json").exists()
+
+
+def test_a_held_show_can_still_be_resumed_after_a_restart(build, fpp):
+    app = build(tapestop_button(after="pause"))
+    assert press(app.test_client(), "radio").json["ok"]
+    assert wait_for(lambda: not app.relay.tapestop.running, 10)
+    app = build(tapestop_button(after="pause"))                     # the service restarted
+    s = app.test_client().get(f"/{NEIGHBOR}/api/status").json
+    assert s["state"] == "paused" and s["held"]
+    assert resume(app.test_client(), "radio", NEIGHBOR).json["ok"]
+    assert fpp.paused_at is None

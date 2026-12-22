@@ -36,6 +36,9 @@ are only examples. Each button can:
 - **play an announcement over the show** ("Please turn your radio down", "Please don't block
   driveways"), fading the show music down while it plays and back up afterwards. Each one has
   its own volume slider, which you can move while a test plays through the show to hear the change;
+- or **tape-stop the show** for an announcement: the music slows to a stop, pitch dropping, like a
+  tape machine switched off; the announcement plays, then the show spins back up where it
+  stopped, stays paused, or ends (see [Tape stop](#tape-stop));
 - **pause** the show for some minutes when viewers' behavior calls for it (cars blocking the
   road, people on the lawn, a rowdy crowd), which usually encourages people to move on, and
   **resume** it;
@@ -126,6 +129,32 @@ Developer mode:
 
 The public address on its own always shows "Not found", on purpose. Only each person's link,
 with its private code, opens their buttons.
+
+## Tape stop
+
+An announcement button can stop the show like a tape machine switched off (also called a vinyl
+brake), instead of ducking it (turning the music down under it). In the button editor, set
+**How the show makes room** to **Tape stop**, then choose what happens **after the announcement**:
+
+- **Spin back up and carry on**: the music speeds back up and the show continues where it stopped.
+- **Stay paused until someone resumes it**: the button becomes **Resume show now**, which spins
+  the show back up.
+- **Stop the show**: the show ends, as a Stop button would.
+
+The last two change the show, so they count as caution buttons and ask for the profile's PIN.
+The lights go dark while the show is stopped: FPP blanks them whenever it pauses a sequence.
+It takes about two seconds from the press until the music starts slowing down, while the plugin
+prepares the slowdown.
+
+FPP can't slow its own playback down, so the plugin makes the slowdown and the spin-up itself:
+it reads the stretch of the song around the stopping point with `ffmpeg` (part of FPP OS) and
+plays the slowed-down copy at the same spot as the show pauses or resumes. If no song is playing
+(the show is off, paused, between songs or near the end of one), the button just plays the
+announcement the usual way.
+
+**Fine-tune tape stop**, a closed section in the button editor, sets the stop time and spin-up
+time and how each curves, the quiet around the announcement, and the timing of the
+swaps. The defaults were measured on a Raspberry Pi with FPP 10 and suit most shows.
 
 ## How remote access works
 

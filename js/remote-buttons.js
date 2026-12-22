@@ -10,7 +10,7 @@
   var lists = {playlists: [], music: [], commands: [], aaSlots: null};
 
   var TYPES = {
-    announce: {name: 'Announcement', risk: 'safe', help: 'Plays an audio file over the show and turns the show down meanwhile.'},
+    announce: {name: 'Announcement', risk: 'safe', help: 'Plays an audio file over the show, ducking the show (turning it down) under it, or tape-stopping it.'},
     aa: {name: 'Announcement Assistant slot', risk: 'safe', help: 'Plays one of your Announcement Assistant slots.'},
     pause: {name: 'Pause the show', risk: 'safe', help: 'Lights and music go dark for some minutes, then the show continues where it left off. While paused, this button becomes "Resume show now".'},
     resume: {name: 'Resume the show (old)', risk: 'safe', help: 'No longer needed: pause and playlist buttons become "Resume show now" by themselves while they run.'},
@@ -222,10 +222,41 @@
 
   // Buttons tab
 
+  // Tape stop fine-tuning: defaults and limits, as remote_buttons/tapestop.py has them.
+  var TAPESTOP_TUNE = [
+    {key: 'stop_time', label: 'Stop time (s)', def: 3, min: 0.5, max: 10, step: 0.1,
+     tip: 'How long the show takes to slow from full speed to a stop.'},
+    {key: 'stop_curve', label: 'Stop curve', def: 1, min: 0.25, max: 4, step: 0.05,
+     tip: '1 slows down steadily, like a turntable switched off. Above 1 it loses speed quickly at first and drags at the end; below 1 it holds its speed longer and drops at the end.'},
+    {key: 'spinup_time', label: 'Spin-up time (s)', def: 1.5, min: 0.5, max: 10, step: 0.1,
+     tip: 'How long the show takes to come back up to full speed afterwards.'},
+    {key: 'spinup_curve', label: 'Spin-up curve', def: 1, min: 0.25, max: 4, step: 0.05,
+     tip: '1 speeds up steadily. Above 1 it starts slowly and catches up at the end; below 1 it gets up to speed quickly.'},
+    {key: 'gap', label: 'Silence around the announcement (s)', def: 0.5, min: 0, max: 5, step: 0.1,
+     tip: 'A moment of quiet after the show stops, and again after the announcement before the show comes back.'},
+    {key: 'overlap', label: 'Overlap (s)', def: 0.12, min: 0, max: 0.2, step: 0.01,
+     tip: 'How much the slowdown (and spin-up) overlaps the show audio as they swap, so there is no gap. Raise it if you hear a tick when the slowdown starts.'},
+    {key: 'start_delay', label: 'FPP start delay (s)', def: 0.11, min: 0, max: 0.5, step: 0.01,
+     tip: 'How long FPP takes to start playing a clip. The slowdown is started this much early. 0.11 was measured on a Raspberry Pi with FPP 10.'},
+    {key: 'resume_delay', label: 'FPP resume delay (s)', def: 0.4, min: 0, max: 0.5, step: 0.01,
+     tip: 'How early the show is resumed before the spin-up reaches full speed, so the music comes back on time. 0.4 measured best on a Raspberry Pi with FPP 10. Lower it if the music comes back early (an echo); raise it if there is a gap.'}
+  ];
+  var TAPESTOP_AFTER = ['spinup', 'pause', 'stop'];
+  var TAPESTOP_AFTER_LABELS = ['Spin back up and carry on', 'Stay paused until someone resumes it', 'Stop the show'];
+  function isTapeStop(a) { return a && a.type === 'announce' && a.mode === 'tapestop'; }
+  // An announcement that keeps the show paused or stops it changes the show, like a stop button.
+  function riskOf(a) {
+    if (isTapeStop(a) && (a.after || 'spinup') !== 'spinup') { return 'caution'; }
+    return (TYPES[(a || {}).type] || {risk: 'safe'}).risk;
+  }
+
   function describe(b) {
     var a = b.action || {};
     switch (a.type) {
-      case 'announce': return 'Plays ' + a.file;
+      case 'announce':
+        if (!isTapeStop(a)) { return 'Plays ' + a.file; }
+        return 'Tape-stops the show, plays ' + a.file + ', then ' +
+          {spinup: 'spins the show back up', pause: 'keeps it paused until someone resumes it', stop: 'stops the show'}[a.after || 'spinup'];
       case 'aa': return 'Announcement Assistant slot ' + a.slot;
       case 'pause': return 'Pauses for ' + a.minutes + ' minutes' + (pauseClip(a) ? ', then plays ' + pauseClip(a) : '');
       case 'resume': return 'Ends a pause';
@@ -301,10 +332,10 @@
       draft.buttons.forEach(function (b, j) { if (b.id === id) { i = j; } });
       if (i < 0) { return; }
       var b = draft.buttons[i], kind = (b.action || {}).type, bg = b.color || DEFAULT_COLORS[kind] || '#245c9c';
-      var lock = state.pins[profile.id] && (TYPES[kind] || {}).risk === 'caution';
+      var lock = state.pins[profile.id] && riskOf(b.action) === 'caution';
       // hiddenNote: people don't see this button now (dashed). hint: they do; it just behaves specially.
       var hiddenNote = missingFile(b) ? 'Hidden until it has an audio file' : kind === 'resume' ? 'Only shown while the show is paused' : '';
-      var hint = kind === 'pause' ? 'Becomes "Resume show now" while paused' : '';
+      var hint = kind === 'pause' || (isTapeStop(b.action) && b.action.after === 'pause') ? 'Becomes "Resume show now" while paused' : '';
       var note = hiddenNote || hint;
       html += '<button type="button" class="rb-pv-btn' + (kind === 'pause' ? ' rb-pv-pause' : '') + (hiddenNote ? ' rb-pv-hidden' : '') +
         '" data-i="' + i + '" data-bg="' + esc(bg) + '" data-fg="' + textColor(bg) + '" title="Edit this button">' +
@@ -326,7 +357,7 @@
     if (!draft.buttons.length) { list.append('<li class="list-group-item text-body-secondary">No buttons yet.</li>'); }
     draft.buttons.forEach(function (b, i) {
       var t = TYPES[(b.action || {}).type] || {name: '?', risk: 'safe'};
-      var risk = t.risk === 'caution' ? ' <span class="badge text-bg-warning" title="Changes or ends the show">caution</span>' : '';
+      var risk = riskOf(b.action) === 'caution' ? ' <span class="badge text-bg-warning" title="Changes or ends the show">caution</span>' : '';
       var swatch = b.color ? '<span class="rb-swatch me-2" data-color="' + esc(b.color) + '"></span>' : '';
       if (missingFile(b)) {
         risk += ' <span class="badge text-bg-danger" title="People don\'t see this button until its audio file is in FPP\'s music folder">needs an audio file</span>';
@@ -358,8 +389,7 @@
     var saved = (state.settings.buttons || []).filter(function (s) { return s.id === b.id; })[0];
     if (!saved) { return toast('Save this button first, then trigger it.', true); }
     if (JSON.stringify(saved) !== JSON.stringify(b)) { return toast('This button has unsaved changes. Save first, then trigger it.', true); }
-    var t = TYPES[(b.action || {}).type] || {};
-    if (t.risk === 'caution' && !confirm('Trigger "' + b.label + '" now? This really happens on the show: ' + describe(b) + '.')) { return; }
+    if (riskOf(b.action) === 'caution' && !confirm('Trigger "' + b.label + '" now? This really happens on the show: ' + describe(b) + '.')) { return; }
     var idle = $(btn).html();
     $(btn).prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>Triggering');
     call('POST', 'trigger', {id: b.id})
@@ -382,6 +412,31 @@
     // A select of known values, keeping a value that isn't in the list (e.g. a playlist not loaded yet).
     if (selected && values.indexOf(selected) < 0) { values = [selected].concat(values); labels = labels && [selected].concat(labels); }
     return '<select class="form-select" id="' + id + '">' + options([''].concat(values), selected || '', labels && ['(choose)'].concat(labels)) + '</select>';
+  }
+
+  // The closed "Fine-tune tape stop" section. Empty fields mean the default.
+  function tapestopTune(a) {
+    var tune = a.tapestop || {};
+    var inputs = TAPESTOP_TUNE.map(function (k) {
+      var v = tune[k.key];
+      return field('rb-e-tune-' + k.key, k.label, '<input type="number" class="form-control" id="rb-e-tune-' + k.key + '" min="' + k.min +
+                   '" max="' + k.max + '" step="' + k.step + '" placeholder="' + k.def + '" value="' + (v === undefined ? '' : esc(v)) + '">', '', 3, k.tip);
+    }).join('');
+    return '<div class="col-12"><details id="rb-e-tune"' + (editing.tuneOpen ? ' open' : '') + '><summary>Fine-tune tape stop</summary>' +
+      '<div class="form-text mb-2">The defaults suit most shows. Leave a field empty to use the default shown in it. ' +
+      'Test with the button\'s Trigger on the Buttons tab after saving.</div><div class="row g-3">' + inputs + '</div></details></div>';
+  }
+  function readTune(previous) {
+    var out = {}, any = false;
+    TAPESTOP_TUNE.forEach(function (k) {
+      var el = $('#rb-e-tune-' + k.key);
+      var raw = el.length ? el.val() : (previous && previous[k.key] !== undefined ? String(previous[k.key]) : '');
+      var v = parseFloat(raw);
+      if (raw === '' || isNaN(v)) { return; }
+      v = Math.min(k.max, Math.max(k.min, v));
+      if (v !== k.def) { out[k.key] = v; any = true; }
+    });
+    return any ? out : undefined;
   }
 
   function openEditor(index) {
@@ -411,8 +466,18 @@
                     missingFile(b) ? '<span class="text-danger">This file isn\'t in FPP\'s music folder, so people don\'t see this button yet. Upload it in Content Setup &gt; File Manager, or choose another.</span>'
                                    : 'From FPP\'s music folder (Content Setup > File Manager).', 6,
                     'The recording to play. Upload it in FPP under Content Setup > File Manager > Audio. Short clips work best: 3 to 10 seconds.') +
-        field('rb-e-duck', 'Show volume during it (%)', '<input type="number" class="form-control" id="rb-e-duck" min="0" max="100" value="' + esc(a.duck === undefined ? 25 : a.duck) + '">', '', 3,
-              'How loud the show music plays while the announcement talks. 0 silences it; 100 leaves it as it is. Afterwards the music fades back up to the level set on FPP\'s mixer.') +
+        field('rb-e-room', 'How the show makes room', '<select class="form-select" id="rb-e-room">' +
+              options(['duck', 'tapestop'], isTapeStop(a) ? 'tapestop' : 'duck', ['Duck: turn the show down under it', 'Tape stop: slow the show to a stop']) + '</select>',
+              isTapeStop(a) ? 'The show slows to a stop like a tape, the lights go dark, then the announcement plays. If no song is playing, it just plays the announcement.' : '', 6,
+              'Duck: the music keeps playing quietly under the announcement. Tape stop: the music slows down and stops like a tape machine (or a record player) switched off, with the pitch dropping, the announcement plays over the quiet, then the show carries on, stays paused or stops, as you choose.') +
+        (isTapeStop(a) ?
+          field('rb-e-after', 'After the announcement', '<select class="form-select" id="rb-e-after">' +
+                options(TAPESTOP_AFTER, a.after || 'spinup', TAPESTOP_AFTER_LABELS) + '</select>',
+                (a.after || 'spinup') === 'pause' ? 'While paused, this button becomes "Resume show now", which spins the show back up.' : '', 6,
+                'Spin back up: the music speeds back up and the show carries on where it stopped. Stay paused: the show waits, lights dark, until someone presses "Resume show now". Stop the show: the show ends, as a Stop button would.') :
+          field('rb-e-duck', 'Show volume during it (%)', '<input type="number" class="form-control" id="rb-e-duck" min="0" max="100" value="' + esc(a.duck === undefined ? 25 : a.duck) + '">', '', 3,
+                'How loud the show music plays while the announcement talks. 0 silences it; 100 leaves it as it is. Afterwards the music fades back up to the level set on FPP\'s mixer.')) +
+        (isTapeStop(a) ? tapestopTune(a) : '') +
         field('rb-e-volume', 'Announcement volume',
               '<div class="d-flex flex-wrap align-items-center gap-3">' +
               '<input type="range" class="form-range rb-vol-range" id="rb-e-volume" min="0" max="100" step="1" value="' + esc(vol) + '">' +
@@ -468,7 +533,7 @@
       field('rb-e-cooldown', 'Wait between presses (s)', '<input type="number" class="form-control" id="rb-e-cooldown" min="0" value="' + esc(b.cooldown || 0) + '">', '', 3,
             'After this button is pressed, nobody can press it again for this many seconds, so the same announcement can\'t play over and over. 0 = no wait. 120 suits announcements.') +
       field('rb-e-confirm', 'Ask before pressing (optional)', '<input class="form-control" id="rb-e-confirm" maxlength="120" value="' + esc(b.confirm || '') + '">',
-            t.risk === 'caution' ? 'Recommended for this button.' : '', 6,
+            riskOf(a) === 'caution' ? 'Recommended for this button.' : '', 6,
             'Optional. A question shown before the button runs, for example "Stop the show for tonight?". The person has to confirm. Leave it empty to run straight away.') +
       '<div class="col-12"><div class="form-label mb-2">Phone alerts' +
       info('Sends a Pushover notification to your phone when anyone presses this button. Set up Pushover on the Alerts tab first.') + '</div>' +
@@ -477,7 +542,7 @@
       '<div class="form-check ms-4"><input class="form-check-input" type="checkbox" id="rb-e-high"' + (b.priority === 'high' ? ' checked' : '') + (b.alert ? '' : ' disabled') + '>' +
       '<label class="form-check-label" for="rb-e-high">Make that alert loud (high priority)</label>' +
       info('Uses Pushover\'s high priority: a louder sound that also plays when your phone is set to quiet, depending on your phone\'s settings.') + '</div></div>';
-    if (t.risk === 'caution') {
+    if (riskOf(a) === 'caution') {
       html += '<div class="col-12"><div class="alert alert-warning mb-0">Anyone with a link to a profile that has this button can press it. ' +
               'Give it only to people you trust, or set a PIN for their profile.</div></div>';
     }
@@ -492,7 +557,13 @@
     var num = function (id) { var n = parseInt(val(id), 10); return isNaN(n) ? undefined : n; };
     if (type === 'announce') {
       a.file = val('#rb-e-file'); a.duck = num('#rb-e-duck'); a.busy = val('#rb-e-busy'); a.volume = num('#rb-e-volume');
-      if (a.duck === undefined) { a.duck = 25; }
+      if (a.duck === undefined) { a.duck = (same && b.action.duck !== undefined) ? b.action.duck : 25; }
+      var room = val('#rb-e-room');
+      if (room === 'tapestop') {
+        a.mode = 'tapestop';
+        a.after = val('#rb-e-after') || (isTapeStop(b.action) ? b.action.after : undefined) || 'spinup';
+        a.tapestop = readTune(isTapeStop(b.action) ? b.action.tapestop : undefined);
+      }
     } else if (type === 'aa') {
       a.slot = num('#rb-e-slot');
     } else if (type === 'pause') {
@@ -516,6 +587,10 @@
     if (type === 'pause' ? !a.then : (type !== 'stop' || a.mode !== 'now')) { delete b.action.then; }
     if (type === 'stop' && !a.playlist) { delete b.action.playlist; }
     if (type === 'announce' && (a.volume === undefined || a.volume === 100)) { delete b.action.volume; }   // 100 = as recorded
+    if (type === 'announce' && a.mode !== 'tapestop' && $('#rb-e-room').length) {      // back to turning the show down
+      delete b.action.mode; delete b.action.after; delete b.action.tapestop;
+    }
+    if (type === 'announce' && a.mode === 'tapestop' && !a.tapestop) { delete b.action.tapestop; }
     b.label = $('#rb-e-label').val().trim();
     if ($('#rb-e-color-auto').prop('checked')) { delete b.color; } else { b.color = $('#rb-e-color').val(); }
     var cooldown = parseInt($('#rb-e-cooldown').val(), 10);
@@ -652,7 +727,7 @@
       var risky = false, offline = false;
       var checks = draft.buttons.map(function (b) {
         var on = (p.buttons || []).indexOf(b.id) >= 0;
-        var caution = (TYPES[(b.action || {}).type] || {}).risk === 'caution';
+        var caution = riskOf(b.action) === 'caution';
         risky = risky || (on && caution);
         offline = offline || (on && (b.action || {}).type === 'offline');
         return '<div class="form-check"><input class="form-check-input rb-p-btn" type="checkbox" id="rb-p' + i + '-' + esc(b.id) + '" data-i="' + i + '" data-b="' + esc(b.id) + '"' + (on ? ' checked' : '') + '>' +
@@ -1387,7 +1462,8 @@
         var i = $(this).data('i'), b = draft.buttons.splice(i, 1)[0];
         draft.buttons.splice(i - 1, 0, b); dirty(true); renderButtons(); renderProfiles();
       });
-    $('#rb-editor-fields').on('change', '#rb-e-type, #rb-e-mode', function () { readEditor(); renderEditor(); });
+    $('#rb-editor-fields').on('change', '#rb-e-type, #rb-e-mode, #rb-e-room, #rb-e-after', function () { readEditor(); renderEditor(); });
+    $('#rb-editor-fields').on('toggle', '#rb-e-tune', function () { editing.tuneOpen = this.open; });
     $('#rb').on('click', '.rb-listen', function () {
       var from = $(this).data('from');
       listen(from ? $(from).val() : $(this).attr('data-file'), this);

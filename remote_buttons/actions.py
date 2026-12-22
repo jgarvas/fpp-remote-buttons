@@ -10,6 +10,7 @@ import re
 import time
 from pathlib import Path
 
+from . import tapestop
 from .fpp import FPPError
 
 SAFE, CAUTION, BLOCKED = "safe", "caution", "blocked"
@@ -35,6 +36,12 @@ ALLOWED_COMMANDS = frozenset({
     # Announcement Assistant, a show plugin this plugin already supports
     "Announcement Assistant - Play", "Announcement Assistant - Stop",
 })
+
+TAPESTOP_MESSAGES = {
+    "spinup": "The show is stopping for an announcement. It picks up again right after.",
+    "pause": "The show is stopping for an announcement. It stays paused until someone resumes it.",
+    "stop": "The show is stopping for an announcement, then it ends.",
+}
 
 ANNOUNCE_MESSAGES = {
     "ok": "Announcement is playing.",
@@ -85,7 +92,7 @@ class AnnouncementAssistant(Action):
 
     def run(self, link):
         with self.relay.announce_lock:
-            result = self.fpp.announce(self.spec["slot"])
+            result = "busy" if self.relay.tapestop.running else self.fpp.announce(self.spec["slot"])
         return result, ANNOUNCE_MESSAGES[result]
 
 
@@ -93,12 +100,23 @@ class Announcement(Action):
     """Plays an audio file over the show and turns the show down meanwhile. Needs no other plugin.
 
     Uses FPP's own Media Slot commands: the show plays on slot 1, announcements on 2-5.
+    mode "tapestop" instead slows the show to a stop like a tape, plays the file, then does what
+    "after" says: spin the show back up, keep it paused, or stop it (see tapestop.py).
     """
     type = "announce"
     uses_hours = True
 
     def validate(self):
         _need(self.spec, "file", str, bool, "an audio file in FPP's music folder")
+        self.mode = self.spec.get("mode", "duck")
+        if self.mode not in ("duck", "tapestop"):
+            raise ValueError("mode is 'duck' or 'tapestop'")
+        if self.mode == "tapestop":
+            tapestop.check(self.spec)
+        elif "after" in self.spec or "tapestop" in self.spec:
+            raise ValueError("'after' and 'tapestop' only go with mode 'tapestop'")
+        # Keeping the show paused or stopping it changes the show, like a stop button.
+        self.risk = CAUTION if self.mode == "tapestop" and self.spec.get("after", "spinup") != "spinup" else SAFE
         self.duck = self.spec.get("duck", 25)
         self.restore = self.spec.get("restore")      # None: FPP's saved mixer level for the show
         self.volume = self.spec.get("volume", 100)   # the clip's own level; 100 plays it as recorded
@@ -121,11 +139,21 @@ class Announcement(Action):
     def run(self, link, volume=None):
         """volume: the owner's test from the button editor, at the slider's level before it is saved."""
         with self.relay.announce_lock:
+            if self.relay.tapestop.running:
+                return "busy", ANNOUNCE_MESSAGES["busy"]
             playing = self.fpp.announcement_slots()
             if playing and self.busy == "ignore":
                 return "busy", ANNOUNCE_MESSAGES["busy"]
             for slot in playing:
                 self.fpp.command("Stop Media Slot", str(slot))
+            if self.mode == "tapestop":
+                if playing:
+                    self.relay.ducker.restore_soon(None)    # the one cut off had turned the show down
+                try:
+                    self.relay.tapestop.start(self, link, volume)
+                    return "ok", TAPESTOP_MESSAGES[self.spec.get("after", "spinup")]
+                except tapestop.NotPossible as e:
+                    self.relay.log.info("tape stop not possible (%s); playing the announcement as usual", e)
             slot = 2
             generation = self.relay.ducker.duck(self.duck, self.restore)
             try:
@@ -213,6 +241,8 @@ class Playlist(Action):
                 return "already_on", f"{label} is already on."
             if r.playing(status, r.closing_playlists):
                 return "refused", "The show is powering down, so that can't start now."
+            if r.tapestop.running or r.tapestop.held(status):
+                return "refused", "The show is stopped for an announcement. Resume it first."
             if r.insert(name):
                 return "ok", f"{label} is on. Press Resume to end it."
             return "not_confirmed", f"{label} was sent, but it hasn't started yet."

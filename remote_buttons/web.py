@@ -272,6 +272,10 @@ def create_app(config_path=None, secrets_path=None, data_dir=None, alerts=None,
         except FPPError:
             return jsonify(state="offline")
         # resume_with: which of this person's buttons shows "Resume show now" (see Relay.resume_button).
+        if relay.tapestop.held(s):
+            # Paused by a tape stop: it doesn't continue by itself.
+            return jsonify(state="paused", resume_in=0, held=True,
+                           can_resume=not relay.tapestop.running, resume_with=relay.resume_button(link, s))
         if relay.is_paused(s):
             return jsonify(state="paused", resume_in=int(s.get("seconds_remaining") or 0),
                            can_resume=True, resume_with=relay.resume_button(link, s))
@@ -325,9 +329,10 @@ def create_app(config_path=None, secrets_path=None, data_dir=None, alerts=None,
             abort(404)
         button = relay.buttons[button_id]
         if request.args.get("resume") == "1":
-            # A pause or playlist button showing "Resume show now". Anyone who can start the
-            # interruption can end it: no PIN, and it never counts toward a wait or hourly cap.
-            if relay.actions[button_id].type not in ("pause", "playlist"):
+            # A pause, playlist or tape-stop button showing "Resume show now". Anyone who can start
+            # the interruption can end it: no PIN, and it never counts toward a wait or hourly cap.
+            action = relay.actions[button_id]
+            if action.type not in ("pause", "playlist") and getattr(action, "mode", None) != "tapestop":
                 abort(404)
             alert = relay.alert_for(link, button_id)
             try:

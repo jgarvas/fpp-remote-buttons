@@ -26,6 +26,9 @@ class FakeFPP:
         self.saved_levels = {}          # FPP's mixer levels, as /api/pipewire/audio/stream/volumes gives them
         self.settings = {"TimeZone": "America/New_York"}
         self.saved_playlists = {}       # FPP's playlist files, through /api/playlist/<name>
+        self.song = "Jingle_Bell Rock.mp3"
+        self.song_started = time.time()
+        self.paused_at = None           # song position while Pause Playlist holds it
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -102,7 +105,12 @@ class FakeFPP:
             {"slot": n, "status": "playing" if on(n) else "idle"} for n in range(2, 6)]
         if not self.levels:
             return {"status": 0, "streamSlots": slots, "scheduler": {"status": "idle"}}
-        return {"status": 1, "streamSlots": slots, "current_sequence": "Jingle_Bell Rock.fseq", "seconds_remaining": "540" if self.inserted else "90",
+        if self.paused_at is not None:
+            slots[0]["status"] = "paused"
+        position = self.paused_at if self.paused_at is not None else time.time() - self.song_started
+        return {"status": 5 if self.paused_at is not None else 1, "streamSlots": slots,
+                "current_sequence": "Jingle_Bell Rock.fseq", "current_song": self.song,
+                "milliseconds_elapsed": int(position * 1000), "seconds_remaining": "540" if self.inserted else "90",
                 "current_playlist": {"playlist": self.inserted or "Main Show"},
                 "scheduler": {"status": "playing", "currentPlaylist": {
                     "playlistName": "Main Show", "actualEndTime": self.end}}}
@@ -113,6 +121,12 @@ class FakeFPP:
         if command == "Stop Now":
             self.levels = max(0, self.levels - 1)
             self.stack = self.stack[:-1]
+            self.paused_at = None
+        elif command == "Pause Playlist" and self.levels:
+            self.paused_at = time.time() - self.song_started
+        elif command == "Resume Playlist" and self.paused_at is not None:
+            self.song_started = time.time() - self.paused_at
+            self.paused_at = None
         elif command == "Insert Playlist Immediate":
             self.levels += 1
             self.stack.append(args[0])

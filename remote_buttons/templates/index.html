@@ -83,7 +83,7 @@
         stopped: "The show is not running.",
         lights: "Something else is on. The show is on hold.",
         offline: "Can't reach the show right now.",
-        paused: `Paused. Continues in about ${Math.max(1, Math.ceil(s.resume_in / 60))} min.`,
+        paused: s.held ? "Paused for an announcement." : `Paused. Continues in about ${Math.max(1, Math.ceil(s.resume_in / 60))} min.`,
       }[s.state];
       endsAt = s.state === "playing" && s.remaining ? Date.now() + s.remaining * 1000 : 0;
       upNext = s.state === "playing" ? s.next || "" : "";
@@ -113,7 +113,7 @@
       const resuming = b.dataset.id === resumeWith;
       b.classList.toggle("resuming", resuming);
       if (resuming) {
-        const left = s.state === "paused" ? `Continues by itself in about ${Math.max(1, Math.ceil(s.resume_in / 60))} min` : "Ends this and goes back to the show";
+        const left = s.held ? "Picks up where it stopped" : s.state === "paused" ? `Continues by itself in about ${Math.max(1, Math.ceil(s.resume_in / 60))} min` : "Ends this and goes back to the show";
         b.textContent = "Resume show now";
         const note = document.createElement("small"); note.textContent = left; b.appendChild(note);
       } else if (b.textContent !== b.dataset.label) {

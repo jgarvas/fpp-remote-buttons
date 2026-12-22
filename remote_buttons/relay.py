@@ -13,6 +13,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import actions
+from .tapestop import TapeStop
 from .fpp import FPP, IDLE, FPPError
 from .breaker import limits as breaker_limits
 from .pins import PinGuard, valid_hash
@@ -115,10 +116,13 @@ class Relay:
             self.last_press, self.ducker, self.pins = previous.last_press, previous.ducker, previous.pins
             self.recent = previous.recent
             self.ducker.relay = self
+            self.tapestop = previous.tapestop
+            self.tapestop.relay = self
         else:
             self.last_press = {}
             self.recent = {}                    # link id -> times of that person's recent presses
             self.ducker = Ducker(self)
+            self.tapestop = TapeStop(self)
             self.pins = PinGuard(self.data)
 
     def _validate(self, cfg):
@@ -208,6 +212,9 @@ class Relay:
     def label_for(self, action):
         return next((self.buttons[b]["label"] for b, a in self.actions.items() if a is action), "That")
 
+    def button_of(self, action):
+        return next((b for b, a in self.actions.items() if a is action), None)
+
     # Rules around a press
 
     def is_open(self):
@@ -251,6 +258,9 @@ class Relay:
         action = self.actions[button_id]
         if not action.ready():
             return "missing file", "Its audio file isn't in FPP's music folder."
+        if action.type == "announce" and (self.tapestop.state() or {}).get("button") == button_id \
+                and self.tapestop.held(self.fpp.status()):
+            return self.resume(self.owner_link())       # it is "Resume show now" on the phone too
         if volume is not None and action.type == "announce":
             return action.run(self.owner_link(), volume=volume)
         return action.run(self.owner_link())
@@ -299,7 +309,8 @@ class Relay:
         return status["status"] != IDLE and name in playlists
 
     def is_paused(self, status):
-        return self.playing(status, self.pause_playlists)
+        """A pause button's dark playlist is on, or a tape stop has the show paused."""
+        return self.playing(status, self.pause_playlists) or self.tapestop.held(status)
 
     def is_running_extra(self, status):
         """A playlist button's playlist is on, e.g. emergency lights."""
@@ -318,6 +329,9 @@ class Relay:
         """The id of this link's button that is "Resume show now" right now, or None: while paused,
         the first pause button it has; while a playlist button's playlist runs, that button."""
         visible = [b["id"] for b in self.visible(link)]
+        if self.tapestop.held(status):
+            held_by = (self.tapestop.state() or {}).get("button")
+            return held_by if held_by in visible else None
         if self.is_paused(status):
             return next((b for b in visible if self.actions[b].type == "pause"), None)
         if self.is_running_extra(status):
@@ -331,6 +345,8 @@ class Relay:
         a button's wait or a profile's hourly cap, and needs no PIN: ending an interruption is safe."""
         with self.show_lock:
             status = self.fpp.status()
+            if self.tapestop.held(status):
+                return self.tapestop.resume()
             for _ in range(4):   # more than one only if, say, lights were put over a pause
                 if not (self.is_paused(status) or self.is_running_extra(status)):
                     return "not_paused", "Nothing is paused right now."
