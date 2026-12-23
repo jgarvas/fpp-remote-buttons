@@ -1033,7 +1033,7 @@
       var locked = (r.tags || []).indexOf('tag:remote-buttons') >= 0;
       extra = locked ?
         '<div class="alert alert-success mt-3 mb-0"><b>Locked down.</b> This player is tagged <code>tag:remote-buttons</code>. If your ' +
-          'access policy follows the guide, nothing on your tailnet can reach it, and Funnel still publishes the button page. ' +
+          'access policy follows the guide, only what you chose in it can reach this player, and Funnel still publishes the button page. ' +
           '<button type="button" class="btn btn-link p-0 align-baseline" data-bs-toggle="modal" data-bs-target="#rb-ts-lock">See the steps</button></div>' :
         '<div class="alert alert-secondary mt-3 mb-0"><p class="mb-2"><b>Your tailnet can reach this whole player.</b> Funnel publishes only ' +
           'the button page to the internet, but every device on your tailnet, and anyone you share this player with, can open FPP\'s own ' +

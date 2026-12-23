@@ -7,7 +7,7 @@ than stopping the show), with a secondary option to temporarily shut it down if 
 
 ## Use cases
 
-Remote Buttons is for a handful of people you trust, not for the public:
+Remote Buttons is meant to be used by a handful of people you trust, not for public exposure:
 
 - **Neighbors who can ask viewers to behave.** When viewers block driveways or won't move on, a
   neighbor plays a public service announcement over the show from their phone, without having to
@@ -18,6 +18,12 @@ Remote Buttons is for a handful of people you trust, not for the public:
 
 In every case they use their own phone, from anywhere on the internet, and never get the keys to
 FPP's own interface: they can only press the buttons you chose for them.
+
+However, there may be use cases and features where you might expose some buttons to the public,
+such as on a public-facing kiosk at your display. Give that link only buttons that are harmless
+for anyone to press. Buttons that change the show, such as stop, playlists and commands, ask for
+the profile's PIN if you set one, and the safety switch turns off remote access if the page gets
+far more traffic than a handful of people would make.
 
 Give neighbors, family and helpers their own link to a page of show buttons on their phone.
 No app, no account and no password: each person gets a private link (and a QR code), and sees
@@ -202,9 +208,11 @@ the player with someone.
 
 **You can lock it down.** Once the player is signed in, **Lock this player down on your tailnet**
 on the Remote access tab walks you through it: a tag in Tailscale's access policy keeps your other
-tailnet devices out, and keeps the player from reaching them. The button links keep working. If you
-use Tailscale for other things, read the guide's note first, because the access policy covers your
-whole tailnet.
+tailnet devices out, and keeps the player from reaching them. If you use Tailscale to manage FPP
+while you're away, choose the option that still lets you (your tailnet's admins) open FPP's pages and
+SSH in; otherwise nothing on your tailnet can reach it. An optional step lets only the player use
+Funnel. The button links keep working either way. If you use Tailscale for other things, read the
+guide's note first, because the access policy covers your whole tailnet.
 
 ### Cloudflare Tunnel
 

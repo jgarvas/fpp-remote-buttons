@@ -452,8 +452,8 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
       <div class="modal-body">
         <p>Funnel publishes only the button page to the internet. Your <b>tailnet</b> is different: every device on it, and anyone you
           share this player with, can open FPP's own pages here (and anything else this player offers) without a password. These steps
-          close that: afterwards nothing on your tailnet can reach this player, and this player can't reach your other devices. Funnel
-          keeps working, because Tailscale hands Funnel visitors to the button page inside this player: no port needs to be open to your
+          close that, and this player can't reach your other devices afterwards. You choose whether you can still manage FPP over
+          Tailscale yourself (step 4), or whether nothing on your tailnet can reach it at all. Funnel keeps working either way, because Tailscale hands Funnel visitors to the button page inside this player: no port needs to be open to your
           tailnet for it.</p>
         <div class="alert alert-warning">
           <p class="mb-2"><b>Read this first if you use Tailscale for anything else.</b> These steps change your tailnet's access policy,
@@ -463,7 +463,7 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
               <b>tagged</b> devices you already have (servers, subnet routers, exit nodes, other players) lose access unless you add rules
               for them.</li>
             <li>If you, or someone else, has customized your policy, have whoever knows it make these changes.</li>
-            <li>You'll manage FPP from your home network afterwards, not over Tailscale, unless you add the optional rule in step 4.</li>
+            <li>If you installed Tailscale to manage FPP while you're away, choose <b>Keep managing it over Tailscale</b> in step 4.</li>
           </ul>
         </div>
         <ol>
@@ -474,7 +474,11 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
             <button type="button" class="btn btn-sm btn-outline-secondary rb-snippet" data-from="#rb-lock-1">Copy</button></li>
           <li class="mb-3">Let the tag use Funnel: in <code>"nodeAttrs"</code>, add the tag to the entry with <code>"attr": ["funnel"]</code>, so it reads:
             <pre class="border rounded p-2 mt-2 mb-1 rb-pre" id="rb-lock-2">{"target": ["autogroup:member", "tag:remote-buttons"], "attr": ["funnel"]}</pre>
-            <button type="button" class="btn btn-sm btn-outline-secondary rb-snippet" data-from="#rb-lock-2">Copy</button></li>
+            <button type="button" class="btn btn-sm btn-outline-secondary rb-snippet" data-from="#rb-lock-2">Copy</button>
+            <p class="mt-2 mb-1"><b>Optional:</b> if none of your other devices publishes anything with Funnel, let only this player use it,
+              so no other device on your tailnet can put something on the internet by mistake. Use this entry instead:</p>
+            <pre class="border rounded p-2 mb-1 rb-pre" id="rb-lock-6">{"target": ["tag:remote-buttons"], "attr": ["funnel"]}</pre>
+            <button type="button" class="btn btn-sm btn-outline-secondary rb-snippet" data-from="#rb-lock-6">Copy</button></li>
           <li class="mb-3">Make sure no rule lets everything reach everything. A new tailnet's policy has one: in <code>"grants"</code>,
             <code>{"src": ["*"], "dst": ["*"], "ip": ["*"]}</code>, or in <code>"acls"</code>,
             <code>{"action": "accept", "src": ["*"], "dst": ["*:*"]}</code>. Replace it with the matching line below, which lets your own
@@ -483,17 +487,24 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
             <button type="button" class="btn btn-sm btn-outline-secondary rb-snippet" data-from="#rb-lock-3">Copy (grants)</button>
             <pre class="border rounded p-2 mt-2 mb-1 rb-pre" id="rb-lock-4">{"action": "accept", "src": ["autogroup:member"], "dst": ["autogroup:member:*"]}</pre>
             <button type="button" class="btn btn-sm btn-outline-secondary rb-snippet" data-from="#rb-lock-4">Copy (acls)</button>
-            <p class="mt-2 mb-1"><b>Optional:</b> to still open FPP's pages here over Tailscale from your own devices (admins only, web
-              port 80 only), also add this to <code>"grants"</code>:</p>
-            <pre class="border rounded p-2 mb-1 rb-pre" id="rb-lock-5">{"src": ["autogroup:admin"], "dst": ["tag:remote-buttons"], "ip": ["tcp:80"]}</pre>
-            <button type="button" class="btn btn-sm btn-outline-secondary rb-snippet" data-from="#rb-lock-5">Copy</button>
+            <p class="mt-3 mb-1">Then choose one:</p>
+            <ul>
+              <li class="mb-2"><b>Keep managing it over Tailscale.</b> You (the tailnet's admins) can still open FPP's pages and SSH into
+                this player from your own devices, wherever you are. Nobody else on your tailnet, and nobody you share this player
+                with, can. Also add this to <code>"grants"</code>:
+                <pre class="border rounded p-2 mt-2 mb-1 rb-pre" id="rb-lock-5">{"src": ["autogroup:admin"], "dst": ["tag:remote-buttons"], "ip": ["tcp:80", "tcp:22"]}</pre>
+                <button type="button" class="btn btn-sm btn-outline-secondary rb-snippet" data-from="#rb-lock-5">Copy</button></li>
+              <li><b>Lock it down completely.</b> Add nothing more. Nothing on your tailnet can reach this player, and you manage FPP
+                from your home network only.</li>
+            </ul>
             Click <b>Save</b>. Tailscale checks the policy and won't save one with a mistake in it.</li>
           <li class="mb-3">Tag this player: open <a href="https://login.tailscale.com/admin/machines" target="_blank" rel="noopener noreferrer">Machines</a>,
             click <b>⋯</b> next to this player, choose <b>Edit tags</b>, add <code>tag:remote-buttons</code>, and save. The player then belongs
             to your tailnet rather than your account, and its key no longer expires (so Funnel won't stop when it would have). Its name and
             address, and so everyone's links, stay the same. This page shows <b>Locked down</b> once it sees the tag.</li>
           <li>Check it: on your phone, with Wi-Fi off, open someone's link: it should still work. From a computer on your tailnet,
-            <code>http://</code><i>this player's Tailscale address</i> should no longer open FPP. If a link stops working, paste your saved
+            <code>http://</code><i>this player's Tailscale address</i> should open FPP only if you chose <b>Keep managing it over
+            Tailscale</b> and the computer is signed in as an admin. If a link stops working, paste your saved
             policy back and click Save.</li>
         </ol>
       </div>
