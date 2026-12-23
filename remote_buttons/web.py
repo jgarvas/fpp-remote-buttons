@@ -271,24 +271,31 @@ def create_app(config_path=None, secrets_path=None, data_dir=None, alerts=None,
             s = relay.fpp.status()
         except FPPError:
             return jsonify(state="offline")
+        # announcing: an announcement (any slot but the show's) or a tape stop is still going, so the
+        # phone keeps "Announcement is playing." up until it ends.
+        announcing = relay.tapestop.running or any(
+            x.get("slot", 1) > 1 and x.get("status") == "playing" for x in s.get("streamSlots") or [])
+
+        def answer(**kw):
+            return jsonify(announcing=bool(announcing), **kw)
         # resume_with: which of this person's buttons shows "Resume show now" (see Relay.resume_button).
         if relay.tapestop.held(s):
             # Paused by a tape stop: it doesn't continue by itself.
-            return jsonify(state="paused", resume_in=0, held=True,
-                           can_resume=not relay.tapestop.running, resume_with=relay.resume_button(link, s))
+            return answer(state="paused", resume_in=0, held=True,
+                          can_resume=not relay.tapestop.running, resume_with=relay.resume_button(link, s))
         if relay.is_paused(s):
-            return jsonify(state="paused", resume_in=int(s.get("seconds_remaining") or 0),
-                           can_resume=True, resume_with=relay.resume_button(link, s))
+            return answer(state="paused", resume_in=int(s.get("seconds_remaining") or 0),
+                          can_resume=True, resume_with=relay.resume_button(link, s))
         if relay.is_running_extra(s):
-            return jsonify(state="lights", can_resume=relay.can_resume(link, s),
-                           resume_with=relay.resume_button(link, s))
+            return answer(state="lights", can_resume=relay.can_resume(link, s),
+                          resume_with=relay.resume_button(link, s))
         if relay.is_off(s):
-            return jsonify(state="stopped")
+            return answer(state="stopped")
         try:
             left = max(0, int(float(s.get("seconds_remaining") or 0)))
         except (TypeError, ValueError):
             left = 0
-        return jsonify(state="playing", now_playing=now_playing(s), remaining=left, next=up_next(relay, s))
+        return answer(state="playing", now_playing=now_playing(s), remaining=left, next=up_next(relay, s))
 
     def https():
         return request.is_secure or request.headers.get("X-Forwarded-Proto") == "https"

@@ -117,6 +117,21 @@ def state(app, token=TOKEN):
     return app.test_client().get(f"/{token}/api/status").json
 
 
+def test_status_says_when_an_announcement_is_playing(app, fpp):
+    # The phone keeps "Announcement is playing." up while this is true, then clears it.
+    fpp.levels = {1: 100}                          # the show is playing
+    assert state(app)["announcing"] is False
+    assert press(app, "driveway").json["ok"]
+    assert state(app)["announcing"] is True
+    fpp.audio = (0, 0)                             # the announcement ends
+    assert state(app)["announcing"] is False
+
+
+def test_phone_page_clears_the_message_when_the_announcement_ends(app):
+    page = app.test_client().get(f"/{TOKEN}/").text
+    assert "clearIfDone(s)" in page and "s.announcing" in page and "follow();" in page
+
+
 def test_stop_order(app, fpp):
     press(app, "stop")
     assert fpp.commands == [("Stop Now", []),
@@ -125,7 +140,7 @@ def test_stop_order(app, fpp):
 
 
 def test_now_playing(app, fpp):
-    assert state(app) == {"state": "playing", "now_playing": "Jingle Bell Rock", "remaining": 90, "next": ""}
+    assert state(app) == {"announcing": False, "state": "playing", "now_playing": "Jingle Bell Rock", "remaining": 90, "next": ""}
     assert now_playing({"current_sequence": "", "current_song": "01 - Song.mp3"}) == "01 - Song"
     assert now_playing({}) == ""                   # between songs
 
@@ -139,7 +154,7 @@ def test_no_hours_section_means_always_open(app):
 def test_pause(app, fpp):
     assert press(app, "pause").json["ok"]
     assert fpp.commands == [("Insert Playlist Immediate", ["Neighbor_Pause", "0", "0", "false"])]
-    assert state(app) == {"state": "paused", "resume_in": 540, "can_resume": True, "resume_with": "pause"}
+    assert state(app) == {"announcing": False, "state": "paused", "resume_in": 540, "can_resume": True, "resume_with": "pause"}
     assert not press(app, "pause").json["ok"]      # never nested
     assert len(fpp.commands) == 1
 
@@ -193,8 +208,8 @@ def test_resume_never_stops_a_running_show(app, fpp):
 def test_emergency_white(app, fpp):
     assert press(app, "emergency-white").json["ok"]
     assert fpp.inserted == "Emergency White"
-    assert state(app) == {"state": "lights", "can_resume": True, "resume_with": "emergency-white"}
-    assert state(app, OTHER) == {"state": "lights", "can_resume": False, "resume_with": None}
+    assert state(app) == {"announcing": False, "state": "lights", "can_resume": True, "resume_with": "emergency-white"}
+    assert state(app, OTHER) == {"announcing": False, "state": "lights", "can_resume": False, "resume_with": None}
     for button in ("resume", "pause"):             # the neighbor can't turn them off
         assert not press(app, button, OTHER).json["ok"]
     assert fpp.inserted == "Emergency White"

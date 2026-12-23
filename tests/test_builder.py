@@ -476,7 +476,7 @@ def test_playlist_button_becomes_resume_only_for_people_who_can_start_it(app, fp
     c = app.test_client()
     assert press(c, "white").json["ok"]
     assert status(c, OWNER)["resume_with"] == "white"
-    assert status(c, NEIGHBOR) == {"state": "lights", "can_resume": False, "resume_with": None}
+    assert status(c, NEIGHBOR) == {"announcing": False, "state": "lights", "can_resume": False, "resume_with": None}
     assert not resume(c, "pause", NEIGHBOR).json["ok"]      # Lee can't turn the owner's lights off
     assert resume(c, "white").json["ok"] and fpp.levels == 1
 

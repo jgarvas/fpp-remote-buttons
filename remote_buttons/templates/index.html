@@ -69,7 +69,27 @@
   const pinInput = document.getElementById("pin");
   let waiting = null;   // the button to press again once the PIN is accepted
 
-  function show(text, kind) { messageEl.textContent = text; messageEl.className = kind; }
+  // A press's answer stays up while its announcement (or tape stop) plays, then clears: at least
+  // MIN_SHOWN after it appeared, error messages after BAD_SHOWN. Status is checked every 2 s meanwhile.
+  const MIN_SHOWN = 4000, BAD_SHOWN = 15000;
+  let shownAt = 0, following = false;
+  function show(text, kind) { messageEl.textContent = text; messageEl.className = kind; shownAt = Date.now(); }
+  function clearIfDone(s) {
+    if (!messageEl.textContent || !messageEl.className) return;   // empty, or "Sending…"
+    if (!pinbox.hidden) return;                                   // still asking for the PIN
+    const age = Date.now() - shownAt;
+    if (messageEl.className === "bad" ? age >= BAD_SHOWN : age >= MIN_SHOWN && !(s && s.announcing)) show("", "");
+  }
+  function follow() {
+    if (following) return;
+    following = true;
+    const step = async () => {
+      if (!messageEl.textContent) { following = false; return; }
+      await refresh();
+      setTimeout(step, 2000);
+    };
+    setTimeout(step, 2000);
+  }
   function busy(on) { buttons.forEach(x => x.disabled = on); }
 
   async function refresh() {
@@ -89,7 +109,8 @@
       upNext = s.state === "playing" ? s.next || "" : "";
       tick();
       showResume(s);
-    } catch { stateEl.textContent = "Can't reach the server."; endsAt = 0; upNext = ""; tick(); }
+      clearIfDone(s);
+    } catch { stateEl.textContent = "Can't reach the server."; endsAt = 0; upNext = ""; tick(); clearIfDone(null); }
   }
 
   // "2:15 left · Next: Silent Night", counted down every second between status checks.
@@ -142,6 +163,7 @@
     } catch { show("No answer from the server. Check your connection and try again.", "bad"); }
     busy(false);
     refresh();
+    follow();
   }
 
   async function resume(b) {
@@ -154,6 +176,7 @@
     } catch { show("No answer from the server. Check your connection and try again.", "bad"); }
     busy(false);
     refresh();
+    follow();
   }
   async function sendPin() {
     const b = waiting;
@@ -161,7 +184,7 @@
       const r = await fetch("api/pin", { method: "POST", headers: { "Content-Type": "application/json" },
                                          body: JSON.stringify({ pin: pinInput.value }) });
       const d = await r.json();
-      if (!d.ok) { show(d.message, "bad"); pinInput.value = ""; if (r.status === 429) closePin(); return; }
+      if (!d.ok) { show(d.message, "bad"); follow(); pinInput.value = ""; if (r.status === 429) closePin(); return; }
       closePin();
       if (b) press(b, true);
     } catch { show("No answer from the server. Check your connection and try again.", "bad"); }
