@@ -46,16 +46,38 @@ def job_active(name):
         return False
 
 
-def version():
+def version(cache=None):
+    """cloudflared's version. Asking it takes ~0.65 s on a Pi, so the answer is kept in cache (a
+    file) until the program file itself changes (an update replaces it)."""
     exe = cloudflared_bin()
     if not exe:
         return None
+    try:
+        st = os.stat(exe)
+        key = f"{os.path.realpath(exe)}:{st.st_mtime_ns}:{st.st_size}"
+    except OSError:
+        key = None
+    if cache and key:
+        try:
+            kept = json.loads(Path(cache).read_text())
+            if kept.get("key") == key:
+                return kept.get("version")
+        except (OSError, ValueError, AttributeError):
+            pass
     try:
         out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=10).stdout
     except (OSError, subprocess.TimeoutExpired):
         return None
     m = re.search(r"version (\S+)", out)
-    return m.group(1) if m else None
+    found = m.group(1) if m else None
+    if cache and key and found:
+        try:
+            tmp = Path(f"{cache}.{os.getpid()}.tmp")
+            tmp.write_text(json.dumps({"key": key, "version": found}))
+            os.replace(tmp, cache)
+        except OSError:
+            pass
+    return found
 
 
 def is_ours(service, port):
@@ -141,7 +163,7 @@ def status(data_dir, port):
     }
     if not result["installed"]:
         return result
-    result["version"] = version()
+    result["version"] = version(cf_dir / "version.json" if cf_dir.is_dir() else None)
     result["running"] = job_active(UNIT)
     if not result["running"]:
         return result

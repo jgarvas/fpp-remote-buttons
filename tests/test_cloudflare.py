@@ -100,6 +100,17 @@ def test_status_never_returns_the_token(cf, monkeypatch):
     assert s["others"][0]["service"] == "http://localhost:80"
 
 
+def test_cloudflared_version_is_asked_once_until_the_program_changes(cf, monkeypatch):
+    exe = Path(cf.env["REMOTE_BUTTONS_CLOUDFLARED"])
+    monkeypatch.setenv("REMOTE_BUTTONS_CLOUDFLARED", str(exe))
+    cache = cf.cf_dir / "version.json"
+    asked = lambda: Path(cf.calls).read_text().count("cloudflared --version") if Path(cf.calls).exists() else 0
+    assert cfctl.version(cache) == "2026.12.0" and asked() == 1
+    assert cfctl.version(cache) == "2026.12.0" and asked() == 1        # kept
+    exe.write_text(exe.read_text().replace("2026.12.0", "2027.1.0") + "\n")   # an update replaces the program
+    assert cfctl.version(cache) == "2027.1.0" and asked() == 2
+
+
 def test_status_connected_without_a_route_is_not_public(cf, monkeypatch):
     cf.token()
     monkeypatch.setenv("REMOTE_BUTTONS_CLOUDFLARED", cf.env["REMOTE_BUTTONS_CLOUDFLARED"])

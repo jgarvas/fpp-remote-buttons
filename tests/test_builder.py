@@ -711,9 +711,10 @@ def test_settings_page_opens_on_buttons_once_everything_is_set_up():
     js = (ROOT / "assets" / "remote-buttons.js").read_text()
     start = js[js.index("function openOnButtons"):]
     start = start[:start.index("\n  }\n")]
-    for need in ("state.enabled", "state.settings.buttons", "state.links", "accessMode(r) !== 'home'", "tripped", "tabPicked"):
+    for need in ("state.enabled", "state.settings.buttons", "state.links", "state.access !== 'home'", "state.tripped", "tabPicked"):
         assert need in start, need
-    assert "refresh().then(loadRemote).then(openOnButtons)" in js
+    # decided as soon as the settings arrive, not after the slow remote status
+    assert "refresh().then(function () { openOnButtons(); return loadRemote(); })" in js
 
 
 def test_buttons_are_reordered_by_dragging_and_profiles_follow():

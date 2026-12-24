@@ -233,6 +233,16 @@ def test_choosing_the_way_in(media):
     assert r["want"]["access"] == "tailscale" and r["want"]["funnel"] is False      # nothing published by choosing
 
 
+def test_state_says_the_way_in_and_whether_the_safety_switch_tripped(media):
+    # The settings page picks its first tab from these, without waiting for the slow remote status.
+    s = call(media, "fppremotebuttonsState")
+    assert s["access"] == "home" and s["tripped"] is False
+    call(media, "fppremotebuttonsRemoteAction", {"action": "use-tailscale"})
+    (media / "plugindata/fpp-remote-buttons/breaker.json").write_text('{"tripped": true}')
+    s = call(media, "fppremotebuttonsState")
+    assert s["access"] == "tailscale" and s["tripped"] is True
+
+
 def test_examples_note_can_be_dismissed_for_good(media):
     assert call(media, "fppremotebuttonsState")["dismissed"] == {}
     assert call(media, "fppremotebuttonsDismiss", {"what": "examples"})["ok"]

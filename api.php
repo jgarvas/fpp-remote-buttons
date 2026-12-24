@@ -150,6 +150,39 @@ function fppremotebuttonsTool($command, $input, $module = 'remote_buttons.tool',
     return $out;
 }
 
+// Runs several read-only tools at once (each is its own Python start, slow on a Pi 3) and returns
+// their outputs by key. $jobs: key => array(command, module, args). Nothing goes on stdin.
+function fppremotebuttonsToolsAtOnce($jobs) {
+    $python = defined('FPPREMOTEBUTTONS_PYTHON') ? FPPREMOTEBUTTONS_PYTHON : '/usr/bin/python3';
+    $running = array();
+    foreach ($jobs as $key => $job) {
+        list($command, $module, $args) = $job;
+        $proc = proc_open(array_merge(array($python, '-m', $module, $command), $args),
+                          array(0 => array('pipe', 'r'), 1 => array('pipe', 'w'), 2 => array('pipe', 'w')),
+                          $pipes, fppremotebuttonsPath('plugin'));
+        if (is_resource($proc)) {
+            fclose($pipes[0]);
+            $running[$key] = array($proc, $pipes, "$module $command");
+        }
+    }
+    $outs = array();
+    foreach ($jobs as $key => $job) {
+        if (!isset($running[$key])) {
+            $outs[$key] = null;
+            continue;
+        }
+        list($proc, $pipes, $name) = $running[$key];
+        $outs[$key] = stream_get_contents($pipes[1]);    // the others keep running meanwhile
+        $err = stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        if (proc_close($proc) !== 0 && $err !== '') {
+            fppremotebuttonsLog("tool $name failed: " . substr(trim($err), -300));
+        }
+    }
+    return $outs;
+}
+
 function fppremotebuttonsToken() {
     return rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
 }
@@ -197,6 +230,7 @@ function fppremotebuttonsStateData() {
         $hasPin[$profile] = true;
     }
     $active = trim((string)shell_exec('systemctl is-active fpp-remote-buttons.service 2>/dev/null'));
+    $breaker = fppremotebuttonsRead('breaker.json', array());
     return array(
         'ok' => $settings !== null,
         'error' => $settings === null ? 'The settings file is missing or unreadable. Reinstall the plugin.' : null,
@@ -210,7 +244,24 @@ function fppremotebuttonsStateData() {
         'dismissed' => (object)fppremotebuttonsRead('ui.json', array()),
         // After a Reinstall or an FPP OS upgrade: waiting for "Turn back on" (scripts/apply.sh).
         'restore_pending' => file_exists(fppremotebuttonsPath('restore-pending')),
+        // Cheap facts about remote access, so the page can pick its first tab without waiting
+        // seconds for the full remote status (GET remote).
+        'access' => fppremotebuttonsAccessMode(),
+        'tripped' => !empty($breaker['tripped']),
     );
+}
+
+// The way in the owner chose ("home", "tailscale", "cloudflare" or "portforward"), from FPP's
+// settings alone; before the first choice, whatever was turned on (as the page's accessMode does).
+function fppremotebuttonsAccessMode() {
+    $access = fppremotebuttonsSetting('RemoteButtonsAccess', '');
+    if (in_array($access, array('home', 'tailscale', 'cloudflare', 'portforward'), true)) {
+        return $access;
+    }
+    if (fppremotebuttonsSetting('RemoteButtonsCloudflare', '') === '1') {
+        return 'cloudflare';
+    }
+    return fppremotebuttonsSetting('RemoteButtonsFunnel', '') === '1' ? 'tailscale' : 'home';
 }
 
 // POST dismiss {what}: hides one of the settings page's info boxes for good. Kept in ui.json, a
@@ -686,16 +737,22 @@ function fppremotebuttonsQr() {
 // GET remote: Tailscale's state for the Remote access tab (read as fpp; nothing is changed).
 function fppremotebuttonsRemote() {
     $port = intval(fppremotebuttonsSetting('RemoteButtonsPort', '8098'));
-    $out = fppremotebuttonsTool('status', '', 'remote_buttons.tsctl', array(fppremotebuttonsPath('data'), (string)$port));
-    $status = json_decode((string)$out, true);
+    $outside = intval(fppremotebuttonsSetting('RemoteButtonsPFExternal', fppremotebuttonsSetting('RemoteButtonsPFPort', '8443')));
+    $data = fppremotebuttonsPath('data');
+    // The three ways in are checked at the same time: one after another took 4-6 s.
+    $outs = fppremotebuttonsToolsAtOnce(array(
+        'ts' => array('status', 'remote_buttons.tsctl', array($data, (string)$port)),
+        'cf' => array('status', 'remote_buttons.cfctl', array($data, (string)$port)),
+        'pf' => array('status', 'remote_buttons.pfctl', array($data, (string)$outside)),
+    ));
+    $status = json_decode((string)$outs['ts'], true);
     if (!is_array($status)) {
         return fppremotebuttonsReply(array('ok' => false, 'error' => 'Could not read Tailscale\'s state. See the plugin log.'));
     }
     $status['ok'] = true;
-    $cf = json_decode((string)fppremotebuttonsTool('status', '', 'remote_buttons.cfctl', array(fppremotebuttonsPath('data'), (string)$port)), true);
+    $cf = json_decode((string)$outs['cf'], true);
     $status['cloudflare'] = is_array($cf) ? $cf : array('installed' => false, 'error' => 'Could not read the Cloudflare tunnel\'s state. See the plugin log.');
-    $outside = intval(fppremotebuttonsSetting('RemoteButtonsPFExternal', fppremotebuttonsSetting('RemoteButtonsPFPort', '8443')));
-    $pf = json_decode((string)fppremotebuttonsTool('status', '', 'remote_buttons.pfctl', array(fppremotebuttonsPath('data'), (string)$outside)), true);
+    $pf = json_decode((string)$outs['pf'], true);
     $status['portforward'] = is_array($pf) ? $pf : array('configured' => false, 'error' => 'Could not read the port forwarding state. See the plugin log.');
     $status['portforward']['port'] = intval(fppremotebuttonsSetting('RemoteButtonsPFPort', '8443'));
     $status['portforward']['outside_port'] = $outside;
