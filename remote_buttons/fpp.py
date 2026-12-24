@@ -35,6 +35,16 @@ class FPP:
             raise FPPError("unexpected status response")
         return s
 
+    def running_effects(self):
+        """Names of the effects (.eseq) FPP is running now, without the extension."""
+        r = self._json("/api/fppd/effects")
+        names = []
+        for e in (r.get("runningEffects") if isinstance(r, dict) else None) or []:
+            name = e.get("name") if isinstance(e, dict) else e
+            if isinstance(name, str):
+                names.append(name[:-5] if name.lower().endswith(".eseq") else name)
+        return names
+
     def setting(self, name):
         """One of FPP's settings, through its API (FPP plugin guidelines 3.4), or None."""
         try:

@@ -18,6 +18,7 @@ class FakeFPP:
         self.playlists = ["Main Show", "Neighbor_Pause", "Neighbor_Stop", "Emergency White"]
         self.audio = (0, 0)             # when the announcement starts and ends
         self.announcements_work = True
+        self.effects = set()            # effects running now
         self.media = {}                 # media slot -> (start, end) of audio we were told to play
         self.volume = {1: 100}          # media slot -> volume
         self.media_works = True
@@ -46,6 +47,10 @@ class FakeFPP:
                     return self.reply("broken", 500)
                 if self.path == "/api/fppd/status":
                     return self.reply(fake.status())
+                if self.path == "/api/fppd/effects":
+                    # FPP lists running effects by name (as started, without .eseq)
+                    return self.reply({"Status": "OK", "runningEffects": [
+                        {"id": i, "name": n} for i, n in enumerate(sorted(fake.effects))]})
                 if self.path == "/api/playlists":
                     return self.reply(fake.playlists)
                 if self.path == "/api/pipewire/audio/stream/volumes":
@@ -135,6 +140,10 @@ class FakeFPP:
             self.media[int(args[3])] = (now + 0.3, now + 0.3 + self.announcement_seconds)
         elif command == "Stop Media Slot":
             self.media.pop(int(args[0]), None)
+        elif command == "Effect Start":
+            self.effects.add(args[0])
+        elif command == "Effect Stop":
+            self.effects.discard(args[0])
         elif command == "Set Slot Volume":
             self.volume[int(args[0])] = int(args[1])
 

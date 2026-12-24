@@ -321,6 +321,37 @@ class Command(Action):
         return "ok", "Sent."
 
 
+class Effect(Action):
+    """Turns one of FPP's effects (an .eseq file in its effects folder) on, off, or the other way
+    from how it is now. On loops it in the background, over whatever else is playing."""
+    type = "effect"
+    risk = CAUTION
+    DOS = ("on", "off", "toggle")
+
+    def validate(self):
+        name = _need(self.spec, "effect", str, bool)
+        if "/" in name or name.startswith("."):
+            raise ValueError("effect is the name of an effect in FPP's effects folder")
+        if self.spec.get("do", "toggle") not in self.DOS:
+            raise ValueError("do is 'on', 'off' or 'toggle'")
+
+    def effect_name(self):
+        """As FPP names it while it runs: without .eseq."""
+        name = self.spec["effect"]
+        return name[:-5] if name.lower().endswith(".eseq") else name
+
+    def run(self, link):
+        name, do = self.effect_name(), self.spec.get("do", "toggle")
+        if do == "toggle":
+            do = "off" if name in self.fpp.running_effects() else "on"
+        if do == "on":
+            # effect, start channel (the file's own), loop, in the background, only if not running, model
+            self.fpp.command("Effect Start", name, "", "true", "true", "true", "")
+            return "ok", f"{name} is on."
+        self.fpp.command("Effect Stop", name)
+        return "ok", f"{name} is off."
+
+
 class Offline(Action):
     """Emergency off: takes the button page off the internet (every way in: Funnel, Cloudflare,
     port forwarding) until the owner clicks Make public. The show keeps running, and links keep
@@ -343,7 +374,7 @@ def is_allowed(command):
 
 
 TYPES = {cls.type: cls for cls in (AnnouncementAssistant, Announcement, Pause, Resume, Playlist, Stop, Command,
-                                       Offline)}
+                                       Effect, Offline)}
 
 
 def build(spec, relay):

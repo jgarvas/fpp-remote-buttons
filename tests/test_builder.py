@@ -169,6 +169,64 @@ def test_a_refused_command_written_by_hand_isnt_run(app, fpp):
     assert not r["ok"] and fpp.commands == []
 
 
+def with_effect(build, **action):
+    def change(cfg):
+        cfg["buttons"].append({"id": "sign", "label": "QR sign", "action": {"type": "effect", "effect": "QR Sign", **action}})
+        cfg["profiles"][0]["buttons"].append("sign")
+    return build(change)
+
+
+def test_effect_button_on_and_off(build, fpp):
+    on = with_effect(build, do="on")
+    r = press(on.test_client(), "sign").json
+    assert r["ok"] and r["message"] == "QR Sign is on."
+    assert fpp.commands == [("Effect Start", ["QR Sign", "", "true", "true", "true", ""])]
+    fpp.commands.clear()
+    off = with_effect(build, do="off")
+    assert press(off.test_client(), "sign").json["message"] == "QR Sign is off."
+    assert fpp.commands == [("Effect Stop", ["QR Sign"])]
+
+
+def test_effect_button_toggles_by_what_fpp_is_running(build, fpp):
+    app = with_effect(build)                       # toggle is the default
+    c = app.test_client()
+    assert press(c, "sign").json["message"] == "QR Sign is on."
+    assert "QR Sign" in fpp.effects
+    assert press(c, "sign").json["message"] == "QR Sign is off."
+    assert fpp.effects == set()
+    assert [n for n, _ in fpp.commands] == ["Effect Start", "Effect Stop"]
+
+
+def test_effect_toggle_matches_a_name_saved_with_its_extension(build, fpp):
+    fpp.effects.add("QR Sign")
+    app = with_effect(build, effect="QR Sign.eseq")
+    assert press(app.test_client(), "sign").json["message"] == "QR Sign is off."
+
+
+@pytest.mark.parametrize("action, problem", [
+    ({"effect": ""}, "effect"), ({"effect": "../x"}, "effects folder"), ({"do": "flip"}, "'on', 'off' or 'toggle'")])
+def test_bad_effect_buttons_are_refused(build, action, problem):
+    with pytest.raises(ValueError, match=problem):
+        with_effect(build, **action)
+
+
+def test_phone_status_lights_effect_buttons_while_their_effect_runs(build, fpp):
+    app = with_effect(build)
+    c = app.test_client()
+    assert status(c, OWNER)["lit"] == []
+    press(c, "sign")
+    assert status(c, OWNER)["lit"] == ["sign"]
+    fpp.effects.clear()                            # turned off from FPP itself
+    assert status(c, OWNER)["lit"] == []
+    assert status(c, NEIGHBOR)["lit"] == []        # not one of their buttons
+    page = c.get(f"/{OWNER}/").text
+    assert "showLit(s.lit" in page and "button.action.effect.lit::before" in page
+
+
+def test_effect_buttons_are_caution(build):
+    assert with_effect(build).relay.actions["sign"].risk == "caution"
+
+
 def test_settings_page_offers_exactly_the_allowed_commands():
     js = (ROOT / "assets" / "remote-buttons.js").read_text()
     block = js[js.index("var ALLOWED_COMMANDS = ["):js.index("];", js.index("var ALLOWED_COMMANDS"))]
@@ -476,7 +534,7 @@ def test_playlist_button_becomes_resume_only_for_people_who_can_start_it(app, fp
     c = app.test_client()
     assert press(c, "white").json["ok"]
     assert status(c, OWNER)["resume_with"] == "white"
-    assert status(c, NEIGHBOR) == {"announcing": False, "state": "lights", "can_resume": False, "resume_with": None}
+    assert status(c, NEIGHBOR) == {"announcing": False, "lit": [], "state": "lights", "can_resume": False, "resume_with": None}
     assert not resume(c, "pause", NEIGHBOR).json["ok"]      # Lee can't turn the owner's lights off
     assert resume(c, "white").json["ok"] and fpp.levels == 1
 

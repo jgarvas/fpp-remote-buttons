@@ -26,6 +26,9 @@
   button.action.resuming { background: #1f6b43 !important; color: #fff !important; }
   button.action.resuming::after { content: none; }
   button.action small { display: block; font-weight: 400; font-size: .8rem; opacity: .9; }
+  /* An effect button whose effect is on: a light bulb and a warm glow. */
+  button.action.effect.lit { box-shadow: 0 0 0 3px #ffd54a, 0 0 1.25rem rgba(255, 213, 74, .55); }
+  button.action.effect.lit::before { content: "💡 "; }
   {% for b in buttons %}
   button[data-id="{{ b.id }}"] { background: {{ b.bg }}; color: {{ b.fg }}; }
   {% endfor %}
@@ -109,6 +112,7 @@
       upNext = s.state === "playing" ? s.next || "" : "";
       tick();
       showResume(s);
+      showLit(s.lit || []);
       clearIfDone(s);
     } catch { stateEl.textContent = "Can't reach the server."; endsAt = 0; upNext = ""; tick(); clearIfDone(null); }
   }
@@ -143,6 +147,15 @@
       if (kind === "pause") b.hidden = s.state === "paused" && !resuming;
       // A separate Resume button (older settings) only when no pause/playlist button is doing the job.
       if (kind === "resume") b.hidden = !s.can_resume || !!resumeWith;
+    }
+  }
+  // Effect buttons: lit (bulb and glow) while FPP runs their effect; aria-pressed says so to screen readers.
+  function showLit(lit) {
+    for (const b of buttons) {
+      if (!b.classList.contains("effect")) continue;
+      const on = lit.includes(b.dataset.id);
+      b.classList.toggle("lit", on);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
     }
   }
   async function press(b, confirmed) {

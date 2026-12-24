@@ -50,6 +50,8 @@ are only examples. Each button can:
   **resume** it;
 - **play a playlist**, then carry on with the show;
 - **stop** the show, after the current song or right away, optionally with a tape stop first;
+- **turn an effect on or off**, or toggle it: one of FPP's effects, such as a sign or a "tune to"
+  message, loops over whatever else is playing until it's turned off;
 - **run an FPP show command** (effects, overlays, volume, outputs, playlists);
 - play an **Announcement Assistant** slot, if you use that plugin (it isn't required);
 - **take the buttons off the internet** in an emergency (see [Keeping the show safe](#keeping-the-show-safe)).

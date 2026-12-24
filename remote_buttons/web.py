@@ -24,7 +24,7 @@ from .relay import Relay, now_playing, up_next
 log = logging.getLogger("remote-buttons")
 
 DEFAULT_COLORS = {"aa": "#245c9c", "announce": "#245c9c", "pause": "#7a5200", "resume": "#1f6b43",
-                  "playlist": "#e8edf2", "stop": "#a32626", "command": "#4b5563",
+                  "playlist": "#e8edf2", "stop": "#a32626", "command": "#4b5563", "effect": "#5b3f99",
                   "offline": "#7f1d1d"}
 
 
@@ -276,8 +276,18 @@ def create_app(config_path=None, secrets_path=None, data_dir=None, alerts=None,
         announcing = relay.tapestop.running or any(
             x.get("slot", 1) > 1 and x.get("status") == "playing" for x in s.get("streamSlots") or [])
 
+        # lit: this person's effect buttons whose effect FPP is running now (the phone lights them).
+        lit = []
+        effects = [b["id"] for b in relay.visible(link) if relay.actions[b["id"]].type == "effect"]
+        if effects:
+            try:
+                running = set(relay.fpp.running_effects())
+                lit = [i for i in effects if relay.actions[i].effect_name() in running]
+            except FPPError:
+                pass
+
         def answer(**kw):
-            return jsonify(announcing=bool(announcing), **kw)
+            return jsonify(announcing=bool(announcing), lit=lit, **kw)
         # resume_with: which of this person's buttons shows "Resume show now" (see Relay.resume_button).
         if relay.tapestop.held(s):
             # Paused by a tape stop: it doesn't continue by itself.

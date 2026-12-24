@@ -7,7 +7,7 @@
   var state = null;      // the last reply from GET state
   var draft = null;      // the settings being edited
   var editing = null;    // {index, button} while the button editor is open
-  var lists = {playlists: [], music: [], commands: [], aaSlots: null};
+  var lists = {playlists: [], music: [], commands: [], effects: [], aaSlots: null};
 
   var TYPES = {
     announce: {name: 'Announcement', risk: 'safe', help: 'Plays an audio file over the show, ducking the show (turning it down) under it, or tape-stopping it.'},
@@ -16,6 +16,7 @@
     resume: {name: 'Resume the show (old)', risk: 'safe', help: 'No longer needed: pause and playlist buttons become "Resume show now" by themselves while they run.'},
     playlist: {name: 'Play a playlist', risk: 'caution', help: 'Interrupts the show with a playlist; the show continues when it ends. While it plays, this button becomes "Resume show now".'},
     stop: {name: 'Stop the show', risk: 'caution', help: 'Ends the show for tonight.'},
+    effect: {name: 'Turn an effect on or off', risk: 'caution', help: 'Turns one of FPP\'s effects on, off, or the other way from how it is now. An effect that is turned on loops in the background, over whatever else is playing, until it is turned off.'},
     command: {name: 'FPP command', risk: 'caution', help: 'Runs one FPP command. FPP does not report whether it worked.'},
     offline: {name: 'Emergency off: take buttons off the internet', risk: 'caution', help: 'Turns off remote access (Tailscale Funnel, Cloudflare Tunnel or port forwarding) until you click Make public on the Remote access tab. The show keeps running, and links still work on your home network. Always sends a high-priority alert. Only allowed in a profile that has a PIN.'}
   };
@@ -96,6 +97,9 @@
   }
   function loadLists() {
     $.getJSON('/api/playlists').done(function (r) { lists.playlists = r || []; });
+    $.getJSON('/api/effects').done(function (r) {
+      lists.effects = (r || []).map(function (e) { return String(e).replace(/\.eseq$/i, ''); });
+    });
     $.getJSON('/api/files/music').done(function (r) {
       lists.music = ((r && r.files) || []).map(function (f) { return f.name; });
       if (draft) { renderButtons(); renderChecklist(); }
@@ -272,6 +276,7 @@
         (a.mode === 'tapestop' ? 'Tape-stops the show, then stops it' : 'Stops now') + (a.playlist ? ', then plays ' + a.playlist : '') +
         (thenClip(a) ? (a.playlist ? ' and ' : ', then plays ') + thenClip(a) : '');
       case 'command': return 'Runs ' + a.command;
+      case 'effect': return {on: 'Turns on ', off: 'Turns off ', toggle: 'Turns on or off '}[a['do'] || 'toggle'] + a.effect;
       case 'offline': return 'Takes the buttons off the internet until you turn remote access back on';
     }
     return '';
@@ -316,7 +321,7 @@
   // Phone preview: the button page as someone with the chosen profile sees it. Same colors, order and
   // rules as remote_buttons/web.py and templates/index.html (keep them in step).
   var DEFAULT_COLORS = {aa: '#245c9c', announce: '#245c9c', pause: '#7a5200', resume: '#1f6b43',
-                        playlist: '#e8edf2', stop: '#a32626', command: '#4b5563', offline: '#7f1d1d'};
+                        playlist: '#e8edf2', stop: '#a32626', command: '#4b5563', effect: '#5b3f99', offline: '#7f1d1d'};
   // Who took the button page off the internet: the safety switch, or someone's emergency off button.
   function offBy(safe) { return safe.manual ? 'with the emergency off button' : 'by the safety switch'; }
   function textColor(bg) {
@@ -568,6 +573,13 @@
                 'Plays once the show has stopped, to explain why.', 6,
                 'An audio file from FPP\'s music folder, played right after the show stops, for example "The show is over for tonight." It plays over the silence, so it never talks over the music.')) +
         (a.mode === 'tapestop' ? tapestopTune(a, TAPESTOP_STOP_KEYS) : '');
+    } else if (a.type === 'effect') {
+      html += field('rb-e-effect', 'Effect', pick('rb-e-effect', lists.effects.slice(), a.effect),
+                    lists.effects.length ? '' : 'No effects found. Upload one in FPP\'s File Manager (Effects tab) first.', 6,
+                    'One of FPP\'s effects (.eseq files in the Effects tab of FPP\'s File Manager).') +
+        field('rb-e-do', 'Each press', '<select class="form-select" id="rb-e-do">' +
+              options(['toggle', 'on', 'off'], a['do'] || 'toggle', ['Turns it on or off (toggle)', 'Turns it on', 'Turns it off']) + '</select>', '', 6,
+              'Toggle turns the effect off if FPP is running it, otherwise on. Make separate On and Off buttons if you would rather people choose.');
     } else if (a.type === 'command') {
       html += field('rb-e-command', 'Command', pick('rb-e-command', lists.commands, a.command),
                     'Commands that reach beyond the show (reboot, scripts, settings, files…) are not offered.', 6,
@@ -630,6 +642,9 @@
       if (a.mode === 'tapestop') { a.tapestop = readTune(b.action.mode === 'tapestop' ? b.action.tapestop : undefined, TAPESTOP_STOP_KEYS); }
       var stopClip = $('#rb-e-stop-clip').length ? val('#rb-e-stop-clip') : thenClip(b.action || {});
       if (a.mode !== 'graceful' && stopClip) { a.then = {type: 'announce', file: stopClip, duck: 25}; }
+    } else if (type === 'effect') {
+      a.effect = val('#rb-e-effect');
+      a['do'] = val('#rb-e-do') || 'toggle';
     } else if (type === 'command') {
       a.command = val('#rb-e-command');
       a.args = (val('#rb-e-args') || '').split('\n').map(function (x) { return x.trim(); }).filter(Boolean);
