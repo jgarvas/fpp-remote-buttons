@@ -11,10 +11,13 @@ function rbAsset($file) {
     return '/plugin.php?plugin=fpp-remote-buttons&amp;file=assets/' . $file . '&amp;nopage=1&amp;v=' . intval($mtime);
 }
 
-// An (i) next to a setting: hover shows the explanation; click or tap shows it under the setting.
+// FPP's own help icon next to a setting, with the explanation in a tooltip on hover (or keyboard
+// focus), as FPP's settings pages do. The word joiner (U+2060) keeps it on the line of the label's
+// last word, so it never wraps onto a line by itself. Same markup as info() in remote-buttons.js.
 function rbInfo($id, $text) {
     $t = htmlspecialchars($text, ENT_QUOTES);
-    echo "<button type='button' class='btn btn-link p-0 align-baseline rb-info' title='$t' data-tip='$t' aria-label='About this setting'>ⓘ</button>";
+    echo "&#8288;<span class='rb-info' tabindex='0' role='img' aria-label='About this setting: $t' data-bs-toggle='tooltip' "
+        . "data-bs-placement='auto' data-bs-title='$t'><img src='/images/redesign/help-icon.svg' class='icon-help' alt=''></span>";
 }
 ?>
 <link rel="stylesheet" type="text/css" href="<?php echo rbAsset('remote-buttons.css'); ?>">
@@ -66,16 +69,16 @@ function rbInfo($id, $text) {
 
       <h5>Button page settings</h5>
       <div class="row g-3">
-        <div class="col-md-6"><label class="form-label" for="rb-title">Page title <?php rbInfo('rb-title', "The heading at the top of everyone's button page, e.g. the name of your show."); ?></label>
+        <div class="col-md-6"><label class="form-label" for="rb-title">Page title<?php rbInfo('rb-title', "The heading at the top of everyone's button page, e.g. the name of your show."); ?></label>
           <input type="text" class="form-control rb-field" id="rb-title" maxlength="60"></div>
-        <div class="col-md-6"><label class="form-label" for="rb-days">Keep the press log for (days) <?php rbInfo('rb-days', "How long each press (who, which button, when, and their internet address) is kept on this player. Older entries are deleted automatically. 1 to 365 days."); ?></label>
+        <div class="col-md-6"><label class="form-label" for="rb-days">Keep the press log for (days)<?php rbInfo('rb-days', "How long each press (who, which button, when, and their internet address) is kept on this player. Older entries are deleted automatically. 1 to 365 days."); ?></label>
           <input type="number" class="form-control rb-field" id="rb-days" min="1" max="365"></div>
-        <div class="col-12"><label class="form-label" for="rb-notice">Notice at the bottom of the page <?php rbInfo('rb-notice', "A short line of small print under the buttons."); ?></label>
+        <div class="col-12"><label class="form-label" for="rb-notice">Notice at the bottom of the page<?php rbInfo('rb-notice', "A short line of small print under the buttons."); ?></label>
           <input type="text" class="form-control rb-field" id="rb-notice" maxlength="200"></div>
         <div class="col-12">
           <div class="form-check mb-2"><input class="form-check-input rb-field" type="checkbox" id="rb-hours-on">
             <label class="form-check-label" for="rb-hours-on">Only allow announcements and pause between these times</label>
-            <?php rbInfo('rb-hours', "Outside these hours, announcement and pause buttons tell people the times they work. Stop, resume and other buttons work at any time."); ?></div>
+           <?php rbInfo('rb-hours', "Outside these hours, announcement and pause buttons tell people the times they work. Stop, resume and other buttons work at any time."); ?></div>
           <div class="row g-3 ms-1">
             <div class="col-auto"><label class="form-label small mb-1" for="rb-hours-start">From</label>
               <input type="time" class="form-control rb-field rb-time" id="rb-hours-start"></div>
@@ -117,7 +120,7 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
           <div class="d-flex align-items-center gap-2 mb-2">
             <label class="form-label mb-0 text-nowrap" for="rb-preview-profile">Phone preview for</label>
             <select class="form-select form-select-sm" id="rb-preview-profile"></select>
-            <?php rbInfo('rb-preview', "How the button page looks on the phone of someone with this profile, using your saved and unsaved changes. Tap a button here to edit it; nothing is pressed."); ?>
+           <?php rbInfo('rb-preview', "How the button page looks on the phone of someone with this profile, using your saved and unsaved changes. Tap a button here to edit it; nothing is pressed."); ?>
           </div>
           <div class="rb-phone"><div class="rb-phone-screen" id="rb-preview"></div></div>
         </div>
@@ -293,7 +296,7 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
       </div>
 
       <div class="card mt-3"><div class="card-body">
-        <h5 class="card-title">Port <?php rbInfo('rb-port', "The button page runs as its own small web server on this port, separate from FPP's own pages (port 80). Home-network links use it directly, for example http://fpp.local:8098/…, and Tailscale Funnel forwards only to it, so FPP's pages stay private. Keep 8098 unless another program on the player already uses it. Changing it changes every home-network link."); ?></h5>
+        <h5 class="card-title">Port<?php rbInfo('rb-port', "The button page runs as its own small web server on this port, separate from FPP's own pages (port 80). Home-network links use it directly, for example http://fpp.local:8098/…, and Tailscale Funnel forwards only to it, so FPP's pages stay private. Keep 8098 unless another program on the player already uses it. Changing it changes every home-network link."); ?></h5>
         <div class="d-flex flex-wrap align-items-end gap-2">
           <div><label class="form-label" for="rb-port">Button page port</label>
             <input type="number" class="form-control rb-narrow" id="rb-port" min="1025" max="65535"></div>
@@ -357,19 +360,19 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
       <p class="text-body-secondary">If the button page is flooded from the internet, it is taken off the internet (Tailscale Funnel turned off)
         and you get a Pushover alert, if alerts are on. People on your home network can still use their links.</p>
       <div class="row g-3 mb-4">
-        <div class="col-md-6"><label class="form-label" for="rb-prot-max_requests_per_minute"><i class='fas fa-fw fa-graduation-cap fa-nbsp ui-level-1' title='Advanced Level Setting'></i>Internet requests a minute <?php rbInfo('rb-prot-max_requests_per_minute', "How many requests a minute may arrive from the internet before the safety switch starts counting. Normal use is a handful a minute; a flood is hundreds or thousands. Default 300."); ?></label>
+        <div class="col-md-6"><label class="form-label" for="rb-prot-max_requests_per_minute"><i class='fas fa-fw fa-graduation-cap fa-nbsp ui-level-1' title='Advanced Level Setting'></i>Internet requests a minute<?php rbInfo('rb-prot-max_requests_per_minute', "How many requests a minute may arrive from the internet before the safety switch starts counting. Normal use is a handful a minute; a flood is hundreds or thousands. Default 300."); ?></label>
           <input type="number" class="form-control rb-narrow rb-prot" id="rb-prot-max_requests_per_minute" data-key="max_requests_per_minute" min="30" max="100000"></div>
-        <div class="col-md-6"><label class="form-label" for="rb-prot-requests_seconds"><i class='fas fa-fw fa-graduation-cap fa-nbsp ui-level-1' title='Advanced Level Setting'></i>…held for (seconds) <?php rbInfo('rb-prot-requests_seconds', "How long the request rate must stay above the limit before the switch trips, so a short burst from a scanner doesn't take the buttons offline. Default 60 seconds."); ?></label>
+        <div class="col-md-6"><label class="form-label" for="rb-prot-requests_seconds"><i class='fas fa-fw fa-graduation-cap fa-nbsp ui-level-1' title='Advanced Level Setting'></i>…held for (seconds)<?php rbInfo('rb-prot-requests_seconds', "How long the request rate must stay above the limit before the switch trips, so a short burst from a scanner doesn't take the buttons offline. Default 60 seconds."); ?></label>
           <input type="number" class="form-control rb-narrow rb-prot" id="rb-prot-requests_seconds" data-key="requests_seconds" min="10" max="3600"></div>
-        <div class="col-md-6"><label class="form-label" for="rb-prot-max_cpu_percent"><i class='fas fa-fw fa-graduation-cap fa-nbsp ui-level-1' title='Advanced Level Setting'></i>CPU limit (% of the player) <?php rbInfo('rb-prot-max_cpu_percent', "The share of the player's processor that Tailscale and the button page together may use while internet traffic is arriving. Above it, the safety switch starts counting, so the show keeps the power it needs. Default 50%."); ?></label>
+        <div class="col-md-6"><label class="form-label" for="rb-prot-max_cpu_percent"><i class='fas fa-fw fa-graduation-cap fa-nbsp ui-level-1' title='Advanced Level Setting'></i>CPU limit (% of the player)<?php rbInfo('rb-prot-max_cpu_percent', "The share of the player's processor that Tailscale and the button page together may use while internet traffic is arriving. Above it, the safety switch starts counting, so the show keeps the power it needs. Default 50%."); ?></label>
           <input type="number" class="form-control rb-narrow rb-prot" id="rb-prot-max_cpu_percent" data-key="max_cpu_percent" min="5" max="100"></div>
-        <div class="col-md-6"><label class="form-label" for="rb-prot-cpu_seconds"><i class='fas fa-fw fa-graduation-cap fa-nbsp ui-level-1' title='Advanced Level Setting'></i>…held for (seconds) <?php rbInfo('rb-prot-cpu_seconds', "How long the processor use must stay above the limit before the switch trips. Default 90 seconds."); ?></label>
+        <div class="col-md-6"><label class="form-label" for="rb-prot-cpu_seconds"><i class='fas fa-fw fa-graduation-cap fa-nbsp ui-level-1' title='Advanced Level Setting'></i>…held for (seconds)<?php rbInfo('rb-prot-cpu_seconds', "How long the processor use must stay above the limit before the switch trips. Default 90 seconds."); ?></label>
           <input type="number" class="form-control rb-narrow rb-prot" id="rb-prot-cpu_seconds" data-key="cpu_seconds" min="10" max="3600"></div>
-        <div class="col-md-6"><label class="form-label" for="rb-prot-retry_minutes"><i class='fas fa-fw fa-graduation-cap fa-nbsp ui-level-1' title='Advanced Level Setting'></i>Come back online after (minutes) <?php rbInfo('rb-prot-retry_minutes', "After tripping, the button page goes back on the internet by itself after this many minutes. 0 means it stays off until you click Make public. A second trip within 12 hours always stays off. Default 30."); ?></label>
+        <div class="col-md-6"><label class="form-label" for="rb-prot-retry_minutes"><i class='fas fa-fw fa-graduation-cap fa-nbsp ui-level-1' title='Advanced Level Setting'></i>Come back online after (minutes)<?php rbInfo('rb-prot-retry_minutes', "After tripping, the button page goes back on the internet by itself after this many minutes. 0 means it stays off until you click Make public. A second trip within 12 hours always stays off. Default 30."); ?></label>
           <input type="number" class="form-control rb-narrow rb-prot" id="rb-prot-retry_minutes" data-key="retry_minutes" min="0" max="1440"></div>
-        <div class="col-md-6"><label class="form-label" for="rb-prot-miss_limit"><i class='fas fa-fw fa-graduation-cap fa-nbsp ui-level-1' title='Advanced Level Setting'></i>Unknown links before blocking an address <?php rbInfo('rb-prot-miss_limit', "An internet address that asks for this many unknown links within 10 minutes is treated as someone guessing links, and gets nothing for a while. Default 20."); ?></label>
+        <div class="col-md-6"><label class="form-label" for="rb-prot-miss_limit"><i class='fas fa-fw fa-graduation-cap fa-nbsp ui-level-1' title='Advanced Level Setting'></i>Unknown links before blocking an address<?php rbInfo('rb-prot-miss_limit', "An internet address that asks for this many unknown links within 10 minutes is treated as someone guessing links, and gets nothing for a while. Default 20."); ?></label>
           <input type="number" class="form-control rb-narrow rb-prot" id="rb-prot-miss_limit" data-key="miss_limit" min="3" max="10000"></div>
-        <div class="col-md-6"><label class="form-label" for="rb-prot-block_minutes"><i class='fas fa-fw fa-graduation-cap fa-nbsp ui-level-1' title='Advanced Level Setting'></i>Block an address for (minutes) <?php rbInfo('rb-prot-block_minutes', "How long a guessing address is blocked. Default 15 minutes."); ?></label>
+        <div class="col-md-6"><label class="form-label" for="rb-prot-block_minutes"><i class='fas fa-fw fa-graduation-cap fa-nbsp ui-level-1' title='Advanced Level Setting'></i>Block an address for (minutes)<?php rbInfo('rb-prot-block_minutes', "How long a guessing address is blocked. Default 15 minutes."); ?></label>
           <input type="number" class="form-control rb-narrow rb-prot" id="rb-prot-block_minutes" data-key="block_minutes" min="1" max="1440"></div>
       </div>
       <button type="button" id="rb-prot-reset" class="buttons btn-outline-secondary">Reset to defaults</button>
@@ -378,7 +381,7 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
       <h5 class="mt-5">Tape stop</h5>
       <div class="form-check mb-1">
         <input class="form-check-input" type="checkbox" id="rb-warm">
-        <label class="form-check-label" for="rb-warm"><i class='fas fa-fw fa-graduation-cap fa-nbsp ui-level-1' title='Advanced Level Setting'></i>Keep ffmpeg ready for tape stops <?php rbInfo('rb-warm', "For slower players such as a Raspberry Pi 3. A tape stop reads the playing song with ffmpeg, and when ffmpeg hasn't run for a while it can take a few extra seconds to start. With this on, while the show plays and a button uses a tape stop, the plugin reads a fraction of a second of the song every 4 minutes so ffmpeg stays ready. Not needed on a Raspberry Pi 4 or faster. Off by default."); ?></label>
+        <label class="form-check-label" for="rb-warm"><i class='fas fa-fw fa-graduation-cap fa-nbsp ui-level-1' title='Advanced Level Setting'></i>Keep ffmpeg ready for tape stops<?php rbInfo('rb-warm', "For slower players such as a Raspberry Pi 3. A tape stop reads the playing song with ffmpeg, and when ffmpeg hasn't run for a while it can take a few extra seconds to start. With this on, while the show plays and a button uses a tape stop, the plugin reads a fraction of a second of the song every 4 minutes so ffmpeg stays ready. Not needed on a Raspberry Pi 4 or faster. Off by default."); ?></label>
       </div>
       <p class="small text-body-secondary">Off by default. Turn it on if the first tape stop after a quiet spell takes several seconds to start.
         Click <b>Save changes</b> to apply.</p>
@@ -430,7 +433,7 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
 
   <div class="modal fade" id="rb-editor" tabindex="-1" aria-labelledby="rb-editor-title" aria-hidden="true"
        data-bs-backdrop="static" data-bs-keyboard="false">
-    <div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable"><div class="modal-content">
       <div class="modal-header">
         <h5 class="modal-title" id="rb-editor-title">Button</h5>
         <button type="button" class="btn-close rb-editor-close" aria-label="Cancel"></button>

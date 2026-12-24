@@ -2,8 +2,8 @@
 
 *After years of running a show without issue, some spectators began blocking neighbors' driveways
 and refusing to move when they returned home or wanted to leave. I needed a way for neighbors to
-trigger an immediate public service announcement (fading the show music down under it rather
-than stopping the show), with a secondary option to temporarily shut it down if necessary.*
+trigger an immediate public service announcement (lowering the show music while the announcement
+plays rather than stopping the show), with a secondary option to temporarily shut it down if necessary.*
 
 ## Use cases
 
@@ -40,7 +40,8 @@ only during your show hours, and whether pressing it sends you a phone alert. Th
 are only examples. Each button can:
 
 - **play an announcement over the show** ("Please turn your radio down", "Please don't block
-  driveways"), fading the show music down while it plays and back up afterwards. Each one has
+  driveways"), lowering the show music while the announcement plays and bringing it back up
+  afterwards. Each one has
   its own volume slider, which you can move while a test plays through the show to hear the change;
 - or **tape-stop the show** for an announcement: the music slows to a stop, pitch dropping, like a
   tape machine switched off; the announcement plays, then the show spins back up where it
@@ -145,7 +146,7 @@ with its private code, opens their buttons.
 ## Tape stop
 
 An announcement button can stop the show like a tape machine switched off (also called a vinyl
-brake), instead of ducking it (turning the music down under it). In the button editor, set
+brake), instead of ducking it (lowering the show volume while the announcement plays). In the button editor, set
 **How the show makes room** to **Tape stop**, then choose what happens **after the announcement**:
 
 - **Spin back up and carry on**: the music speeds back up and the show continues where it stopped.

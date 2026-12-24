@@ -13,8 +13,10 @@
 /* Time fields wide enough for "10:30 PM" in every browser. */
 .rb-time { width: 9rem; }
 /* The (i) next to a setting, and the text it shows when clicked. */
-#rb .rb-info { text-decoration: none; line-height: 1; margin-left: 0.25rem; vertical-align: baseline; }
-#rb .rb-tip { max-width: 48rem; }
+/* Help icons: FPP's help-icon.svg (class icon-help), tooltip on hover or focus. */
+#rb .rb-info { display: inline-block; cursor: help; }
+#rb .rb-info .icon-help { vertical-align: middle; margin-top: -3px; }
+#rb .rb-info:focus-visible { outline: 2px solid var(--bs-focus-ring-color, #86b7fe); border-radius: 50%; }
 
 /* Way-in cards on the Remote access tab. Body text colour, not the button's blue, so they read well in
    FPP's dark theme, including the dimmed "Coming soon" ones; the chosen card keeps Bootstrap's filled look. */

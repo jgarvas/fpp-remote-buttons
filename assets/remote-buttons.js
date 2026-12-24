@@ -10,7 +10,7 @@
   var lists = {playlists: [], music: [], commands: [], effects: [], aaSlots: null};
 
   var TYPES = {
-    announce: {name: 'Announcement', risk: 'safe', help: 'Plays an audio file over the show, ducking the show (turning it down) under it, or tape-stopping it.'},
+    announce: {name: 'Announcement', risk: 'safe', help: 'Plays an audio file over the show. Either ducks the show (lowers the show volume while the announcement plays, so the announcement stands out) or tape-stops it.'},
     aa: {name: 'Announcement Assistant slot', risk: 'safe', help: 'Plays one of your Announcement Assistant slots.'},
     pause: {name: 'Pause the show', risk: 'safe', help: 'Lights and music go dark for some minutes, then the show continues where it left off. While paused, this button becomes "Resume show now".'},
     resume: {name: 'Resume the show (old)', risk: 'safe', help: 'No longer needed: pause and playlist buttons become "Resume show now" by themselves while they run.'},
@@ -73,9 +73,19 @@
     if (state) { renderChecklist(); }
   }
   // An (i) next to a setting, the same as rbInfo() in content.php.
+  // FPP's own help icon with the explanation in a tooltip on hover (or keyboard focus), like FPP's
+  // settings pages. The word joiner keeps it on the line of the label's last word. Same as rbInfo() in content.php.
   function info(text) {
-    return ' <button type="button" class="btn btn-link p-0 align-baseline rb-info" title="' + esc(text) + '" data-tip="' + esc(text) +
-      '" aria-label="About this setting">ⓘ</button>';
+    return '&#8288;<span class="rb-info" tabindex="0" role="img" aria-label="About this setting: ' + esc(text) +
+      '" data-bs-toggle="tooltip" data-bs-placement="auto" data-bs-title="' + esc(text) + '">' +
+      '<img src="/images/redesign/help-icon.svg" class="icon-help" alt=""></span>';
+  }
+  // Tooltips for icons drawn after the page loaded (FPP sets up only those there at load).
+  function dropTips(where) {
+    $(where).find('.rb-info').each(function () {
+      var t = window.bootstrap && bootstrap.Tooltip.getInstance(this);
+      if (t) { t.dispose(); }
+    });
   }
 
   // Loading
@@ -579,15 +589,15 @@
                                    : 'From FPP\'s music folder (Content Setup > File Manager).', 6,
                     'The recording to play. Upload it in FPP under Content Setup > File Manager > Audio. Short clips work best: 3 to 10 seconds.') +
         field('rb-e-room', 'How the show makes room', '<select class="form-select" id="rb-e-room">' +
-              options(['duck', 'tapestop'], isTapeStop(a) ? 'tapestop' : 'duck', ['Duck: turn the show down under it', 'Tape stop: slow the show to a stop']) + '</select>',
+              options(['duck', 'tapestop'], isTapeStop(a) ? 'tapestop' : 'duck', ['Duck: lower the show volume so the announcement stands out', 'Tape stop: slow the show to a stop']) + '</select>',
               isTapeStop(a) ? 'The show slows to a stop like a tape, the lights go dark, then the announcement plays. If no song is playing, it just plays the announcement.' : '', 6,
-              'Duck: the music keeps playing quietly under the announcement. Tape stop: the music slows down and stops like a tape machine (or a record player) switched off, with the pitch dropping, the announcement plays over the quiet, then the show carries on, stays paused or stops, as you choose.') +
+              'Duck: the music keeps playing, at a lower volume, while the announcement plays. Tape stop: the music slows down and stops like a tape machine (or a record player) switched off, with the pitch dropping, the announcement plays over the quiet, then the show carries on, stays paused or stops, as you choose.') +
         (isTapeStop(a) ?
           field('rb-e-after', 'After the announcement', '<select class="form-select" id="rb-e-after">' +
                 options(TAPESTOP_AFTER, a.after || 'spinup', TAPESTOP_AFTER_LABELS) + '</select>',
                 (a.after || 'spinup') === 'pause' ? 'While paused, this button becomes "Resume show now", which spins the show back up.' : '', 6,
                 'Spin back up: the music speeds back up and the show carries on where it stopped. Stay paused: the show waits, lights dark, until someone presses "Resume show now". Stop the show: the show ends, as a Stop button would.') :
-          field('rb-e-duck', 'Show volume during it',
+          field('rb-e-duck', 'Show volume while the announcement plays',
                 '<div class="d-flex align-items-center gap-3">' +
                 '<input type="range" class="form-range rb-vol-range" id="rb-e-duck" min="0" max="100" step="1" value="' + esc(a.duck === undefined ? 25 : a.duck) + '">' +
                 '<span class="fw-semibold rb-vol-num" id="rb-e-duck-num">' + esc(a.duck === undefined ? 25 : a.duck) + '%</span></div>', '', 6,
@@ -602,13 +612,13 @@
               '<span class="fw-semibold rb-vol-num" id="rb-e-volume-num">' + esc(vol) + '%</span>' +
               '<button type="button" class="btn btn-sm btn-outline-primary text-nowrap" id="rb-e-volume-test">' +
               '<i class="fas fa-volume-up me-1"></i>Play through FPP</button></div>',
-              '100% plays the clip as recorded; slide left to make it quieter. <b>You can adjust it while it plays:</b> click ' +
-              '<b>Play through FPP</b>: it plays through FPP\'s audio output (your speakers or FM transmitter, as a real press would), ' +
-              'with the show dipped if it\'s playing. Move the slider and listen, then click <b>Done</b> and <b>Save changes</b> to keep the level.', 12,
+              '', 12,
               'How loud this announcement plays, separate from the show\'s volume. 100% plays the clip as recorded, at the volume set on ' +
-              'FPP\'s Status page, the same volume the show uses; lower numbers make it quieter than that. FPP can\'t play a clip louder ' +
-              'than it was recorded, so 100% is the most; for a quieter recording, make a louder copy of the file. Play through FPP plays it through the show\'s audio at the slider\'s level, even before you save; ' +
-              'moving the slider while it plays changes it right away.') +
+              'FPP\'s Status page, the same volume the show uses; slide left to make it quieter than that. FPP can\'t play a clip louder ' +
+              'than it was recorded, so 100% is the most; for a quieter recording, make a louder copy of the file. ' +
+              'To find the right level, click Play through FPP: the clip plays through FPP\'s audio output (your speakers or FM ' +
+              'transmitter, as a real press would) at the slider\'s level, even before you save, with the show volume lowered (ducked) ' +
+              'if the show is playing. Move the slider while it plays to hear the change right away, then click Done and Save changes to keep the level.') +
         field('rb-e-busy', 'If one is already playing', '<select class="form-select" id="rb-e-busy">' +
               options(['ignore', 'interrupt'], a.busy || 'ignore', ['Ask to try later', 'Replace it']) + '</select>', '', 3,
               'What happens if this is pressed while another announcement is still playing: tell the person to try again shortly, or stop the other one and play this one.');
@@ -665,8 +675,9 @@
       field('rb-e-color', 'Color', '<div class="d-flex align-items-center gap-3">' +
             '<input type="color" class="form-control form-control-color" id="rb-e-color" value="' + esc(b.color || '#245c9c') + '">' +
             '<div class="form-check mb-0"><input class="form-check-input" type="checkbox" id="rb-e-color-auto"' + (b.color ? '' : ' checked') + '>' +
-            '<label class="form-check-label" for="rb-e-color-auto">Automatic</label></div></div>', '', 3,
-            'The button\'s color on the page. Automatic picks a color from the kind of button.') +
+            '<label class="form-check-label" for="rb-e-color-auto">Default color</label></div></div>', '', 3,
+            'The button\'s color on the phone page. With Default color ticked, it gets the standard color for its kind of button ' +
+            '(announcements blue, pause amber, stop red, playlists light gray, effects purple). Untick it to choose your own color.') +
       field('rb-e-cooldown', 'Wait between presses (s)', '<input type="number" class="form-control" id="rb-e-cooldown" min="0" value="' + esc(b.cooldown || 0) + '">', '', 3,
             'After this button is pressed, nobody can press it again for this many seconds, so the same announcement can\'t play over and over. 0 = no wait. 120 suits announcements.') +
       field('rb-e-confirm', 'Ask before pressing (optional)', '<input class="form-control" id="rb-e-confirm" maxlength="120" value="' + esc(b.confirm || '') + '">',
@@ -683,6 +694,7 @@
       html += '<div class="col-12"><div class="alert alert-warning mb-0">Anyone with a link to a profile that has this button can press it. ' +
               'Give it only to people you trust, or set a PIN for their profile.</div></div>';
     }
+    dropTips('#rb-editor-fields');      // a tooltip whose icon is redrawn would stay on screen
     $('#rb-editor-fields').html(html);
   }
   function readEditor() {
@@ -731,7 +743,7 @@
     if (type === 'stop' && !a.playlist) { delete b.action.playlist; }
     if (type === 'stop' && !a.tapestop) { delete b.action.tapestop; }
     if (type === 'announce' && (a.volume === undefined || a.volume === 100)) { delete b.action.volume; }   // 100 = as recorded
-    if (type === 'announce' && a.mode !== 'tapestop' && $('#rb-e-room').length) {      // back to turning the show down
+    if (type === 'announce' && a.mode !== 'tapestop' && $('#rb-e-room').length) {      // back to ducking (lowering the show volume)
       delete b.action.mode; delete b.action.after; delete b.action.tapestop;
     }
     if (type === 'announce' && a.mode === 'tapestop' && !a.tapestop) { delete b.action.tapestop; }
@@ -1564,14 +1576,13 @@
       if (!confirm('Change the port to ' + port + '? Every home-network link changes; send people their new links.')) { return; }
       setService(state.enabled, port, $(this));
     });
-    // (i): the title shows on hover; a click or tap shows the text under the setting.
-    $('#rb').on('click', '.rb-info', function (e) {
-      e.preventDefault();
-      var host = $(this).closest('.form-check, label, .form-label, .card-title, h5');
-      var tip = host.next('.rb-tip');
-      if (tip.length) { tip.remove(); return; }
-      $('<div class="form-text rb-tip mt-0 mb-2"></div>').text($(this).data('tip')).insertAfter(host);
+    // Help icons: hover (or keyboard focus) shows the tooltip; clicking does nothing, as in FPP.
+    $(document).on('mouseenter focusin', '#rb .rb-info', function () {
+      if (!window.bootstrap || bootstrap.Tooltip.getInstance(this)) { return; }
+      bootstrap.Tooltip.getOrCreateInstance(this, {trigger: 'hover focus'}).show();
     });
+    $(document).on('click', '#rb .rb-info', function (e) { e.preventDefault(); e.stopPropagation(); });
+    $('#rb').on('hide.bs.modal', '.modal', function () { dropTips(this); });
     $('#rb').on('change', '#rb-preview-profile', renderPreview);
     $('#rb').on('click', '#rb-restore-btn', function () {
       var btn = $(this).prop('disabled', true);
