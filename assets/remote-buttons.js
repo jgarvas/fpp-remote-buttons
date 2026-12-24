@@ -376,7 +376,8 @@
     if (!$.fn.sortable || draft.buttons.length < 2) { return; }
     if (list.data('ui-sortable')) { list.sortable('destroy'); }
     list.sortable({
-      handle: '.rb-drag', axis: 'y', items: '> li', placeholder: 'list-group-item rb-drop', tolerance: 'pointer',
+      // jQuery UI ignores drags that start on a button unless told otherwise; the grip is one.
+      handle: '.rb-drag', cancel: 'input, textarea, select, option, button:not(.rb-drag)', axis: 'y', items: '> li', placeholder: 'list-group-item rb-drop', tolerance: 'pointer',
       start: function (e, ui) { ui.placeholder.height(ui.item.outerHeight()); },
       stop: function (e, ui) {
         var from = ui.item.find('.rb-drag').data('i'), to = ui.item.index();

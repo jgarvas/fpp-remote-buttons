@@ -722,4 +722,4 @@ def test_buttons_are_reordered_by_dragging_and_profiles_follow():
     move = move[:move.index("\n  }\n")]
     # every profile's list (the phone page's order) follows the Buttons tab's order
     assert "draft.profiles.forEach" in move and "p.buttons = order.filter" in move
-    assert "handle: '.rb-drag'" in js and "ArrowUp" in js and "rb-up" not in js
+    assert "handle: '.rb-drag'" in js and "button:not(.rb-drag)" in js and "ArrowUp" in js and "rb-up" not in js
