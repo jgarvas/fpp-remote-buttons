@@ -1773,10 +1773,23 @@
     });
   }
 
+  // Once everything is set up (Remote Buttons on, a button, a person with a link, and remote access
+  // set up and not turned off by the safety switch), the page opens on Buttons, where an owner
+  // goes from then on. Only at page load, and never after the owner has picked a tab themselves.
+  var tabPicked = false;
+  function openOnButtons() {
+    if (tabPicked || !state || !remote) { return; }
+    var r = remote, ready = state.enabled && (state.settings.buttons || []).length && (state.links || []).length &&
+      accessMode(r) !== 'home' && !(r.safety || {}).tripped;
+    if (ready) { bootstrap.Tab.getOrCreateInstance(document.querySelector('[data-bs-target="#rb-tab-buttons"]')).show(); }
+  }
+
   $(function () {
     if (!document.getElementById('rb')) { return; }
     bind();
+    $('#rb [data-bs-toggle="tab"]').one('click', function () { tabPicked = true; });
+    $('#rb').on('click', '.rb-goto', function () { tabPicked = true; });
     loadLists();
-    refresh().then(loadRemote);
+    refresh().then(loadRemote).then(openOnButtons);
   });
 }());

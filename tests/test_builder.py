@@ -705,3 +705,12 @@ def test_no_time_zone_uses_local_time_not_utc(build, monkeypatch):
     app = build(lambda cfg: cfg.pop("timezone"))
     assert app.relay.tz is None
     assert app.relay.now().utcoffset() == datetime.now().astimezone().utcoffset()
+
+
+def test_settings_page_opens_on_buttons_once_everything_is_set_up():
+    js = (ROOT / "assets" / "remote-buttons.js").read_text()
+    start = js[js.index("function openOnButtons"):]
+    start = start[:start.index("\n  }\n")]
+    for need in ("state.enabled", "state.settings.buttons", "state.links", "accessMode(r) !== 'home'", "tripped", "tabPicked"):
+        assert need in start, need
+    assert "refresh().then(loadRemote).then(openOnButtons)" in js
