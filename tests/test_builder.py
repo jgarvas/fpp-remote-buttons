@@ -714,3 +714,12 @@ def test_settings_page_opens_on_buttons_once_everything_is_set_up():
     for need in ("state.enabled", "state.settings.buttons", "state.links", "accessMode(r) !== 'home'", "tripped", "tabPicked"):
         assert need in start, need
     assert "refresh().then(loadRemote).then(openOnButtons)" in js
+
+
+def test_buttons_are_reordered_by_dragging_and_profiles_follow():
+    js = (ROOT / "assets" / "remote-buttons.js").read_text()
+    move = js[js.index("function moveButton"):]
+    move = move[:move.index("\n  }\n")]
+    # every profile's list (the phone page's order) follows the Buttons tab's order
+    assert "draft.profiles.forEach" in move and "p.buttons = order.filter" in move
+    assert "handle: '.rb-drag'" in js and "ArrowUp" in js and "rb-up" not in js

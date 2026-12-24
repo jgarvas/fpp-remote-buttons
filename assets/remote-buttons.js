@@ -360,6 +360,31 @@
       this.style.color = $(this).attr('data-fg');
     });
   }
+  // Button order: the Buttons tab's order is the order on everyone's page, so each profile's list
+  // follows it (the phone page and the preview show a profile's buttons in its own list's order).
+  function moveButton(from, to) {
+    if (from === to || to < 0 || to >= draft.buttons.length) { return; }
+    draft.buttons.splice(to, 0, draft.buttons.splice(from, 1)[0]);
+    var order = draft.buttons.map(function (b) { return b.id; });
+    draft.profiles.forEach(function (p) {
+      p.buttons = order.filter(function (id) { return (p.buttons || []).indexOf(id) >= 0; });
+    });
+    dirty(true); renderButtons(); renderProfiles();
+  }
+  // Drag by the grip, with FPP's own jQuery UI (and touch-punch, so it works on a tablet too).
+  function makeSortable(list) {
+    if (!$.fn.sortable || draft.buttons.length < 2) { return; }
+    if (list.data('ui-sortable')) { list.sortable('destroy'); }
+    list.sortable({
+      handle: '.rb-drag', axis: 'y', items: '> li', placeholder: 'list-group-item rb-drop', tolerance: 'pointer',
+      start: function (e, ui) { ui.placeholder.height(ui.item.outerHeight()); },
+      stop: function (e, ui) {
+        var from = ui.item.find('.rb-drag').data('i'), to = ui.item.index();
+        list.sortable('cancel');          // put the list back; moveButton re-renders it from draft
+        setTimeout(function () { moveButton(from, to); }, 0);   // not while jQuery UI is still in its callback
+      }
+    });
+  }
   function renderButtons() {
     if (playerBtn && !$.contains(document.getElementById('rb-editor') || document.body, playerBtn)) { stopListening(); }
     renderPreview();
@@ -380,7 +405,7 @@
       }
       list.append(
         '<li class="list-group-item d-flex flex-wrap align-items-center gap-2">' +
-        '<button type="button" class="btn btn-sm btn-outline-secondary rb-up" data-i="' + i + '" title="Move up" aria-label="Move up"' + (i ? '' : ' disabled') + '>↑</button>' +
+        '<button type="button" class="btn btn-sm btn-outline-secondary rb-drag" data-i="' + i + '" title="Drag to move (or use the arrow keys)" aria-label="Move ' + esc(b.label) + ': drag, or press the up and down arrow keys"><i class="fas fa-grip-vertical" aria-hidden="true"></i></button>' +
         '<div class="me-auto rb-row-text">' + swatch + '<b>' + esc(b.label) + '</b>' + risk +
         '<div class="small text-body-secondary">' + esc(t.name) + ': ' + esc(describe(b)) + '</div></div>' +
         '<div class="d-flex gap-2 flex-shrink-0">' + (clipThere
@@ -389,6 +414,7 @@
         '<button type="button" class="btn btn-sm btn-outline-primary rb-edit" data-i="' + i + '">Edit</button>' +
         '<button type="button" class="btn btn-sm btn-outline-danger rb-del" data-i="' + i + '">Delete</button></div></li>');
     });
+    makeSortable(list);
     // Set from script: FPP's content policy blocks style attributes in markup.
     list.find('.rb-swatch').each(function () { this.style.backgroundColor = $(this).attr('data-color'); });
   }
@@ -1487,9 +1513,12 @@
     $('#rb-button-list').on('click', '.rb-edit', function () { openEditor($(this).data('i')); })
       .on('click', '.rb-del', function () { deleteButton($(this).data('i')); })
       .on('click', '.rb-trigger', function () { trigger($(this).data('i'), this); })
-      .on('click', '.rb-up', function () {
-        var i = $(this).data('i'), b = draft.buttons.splice(i, 1)[0];
-        draft.buttons.splice(i - 1, 0, b); dirty(true); renderButtons(); renderProfiles();
+      .on('keydown', '.rb-drag', function (e) {
+        var i = $(this).data('i'), to = e.key === 'ArrowUp' ? i - 1 : e.key === 'ArrowDown' ? i + 1 : null;
+        if (to === null) { return; }
+        e.preventDefault();
+        moveButton(i, to);
+        $('#rb-button-list .rb-drag').eq(Math.max(0, Math.min(to, draft.buttons.length - 1))).trigger('focus');
       });
     $('#rb-editor-fields').on('change', '#rb-e-type, #rb-e-mode, #rb-e-room, #rb-e-after', function () { readEditor(); renderEditor(); });
     $('#rb-editor-fields').on('toggle', '#rb-e-tune', function () { editing.tuneOpen = this.open; });
