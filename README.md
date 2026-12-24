@@ -52,6 +52,10 @@ are only examples. Each button can:
 - **stop** the show, after the current song or right away, optionally with a tape stop first;
 - **turn an effect on or off**, or toggle it: one of FPP's effects, such as a sign or a "tune to"
   message, loops over whatever else is playing until it's turned off;
+- **turn on an effect along with another button**: an announcement, pause, playlist or stop
+  button can also turn on one effect, while it runs (for example a sign during an announcement),
+  right away, or once it's over, optionally turning it off again after some minutes. It never
+  turns off an effect it didn't turn on;
 - **run an FPP show command** (effects, overlays, volume, outputs, playlists);
 - play an **Announcement Assistant** slot, if you use that plugin (it isn't required);
 - **take the buttons off the internet** in an emergency (see [Keeping the show safe](#keeping-the-show-safe)).

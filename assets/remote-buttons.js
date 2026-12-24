@@ -262,6 +262,10 @@
   }
 
   function describe(b) {
+    var text = describeAction(b), a = b.action || {};
+    return b.effect && effectWhens(a).length ? text + '; also turns on ' + effectSummary(b.effect, a) : text;
+  }
+  function describeAction(b) {
     var a = b.action || {};
     switch (a.type) {
       case 'announce':
@@ -457,6 +461,68 @@
     return '<select class="form-select" id="' + id + '">' + options([''].concat(values), selected || '', labels && ['(choose)'].concat(labels)) + '</select>';
   }
 
+  // "Also turn on an effect": one effect that goes with an announcement, pause, playlist or stop
+  // button (remote_buttons/effects.py). The choices of When depend on the kind of button.
+  function effectWhens(a) {
+    var t = a.type;
+    if (t === 'announce' || t === 'aa') {
+      return [['during', 'While the announcement plays'], ['now', 'Right away, and leave it on'], ['after', 'After the announcement, and leave it on']];
+    }
+    if (t === 'pause') {
+      return [['during', 'While the show is paused'], ['now', 'Right away, and leave it on'], ['after', 'When the show continues, and leave it on']];
+    }
+    if (t === 'playlist') {
+      return [['during', 'While the playlist plays'], ['now', 'Right away, and leave it on'], ['after', 'When the playlist ends, and leave it on']];
+    }
+    if (t === 'stop') {
+      return [['now', 'Right away, and leave it on'], ['after', 'Once the show has stopped, and leave it on']];
+    }
+    return [];
+  }
+  function effectSummary(fx, a) {
+    var w = effectWhens(a).filter(function (x) { return x[0] === fx.when; })[0];
+    return fx.name + (w ? ', ' + w[1].charAt(0).toLowerCase() + w[1].slice(1) : '') +
+      (fx.minutes ? ' (off after ' + fx.minutes + ' min)' : '');
+  }
+  function effectSection(b) {
+    var a = b.action || {}, whens = effectWhens(a);
+    if (!whens.length) { return ''; }
+    var fx = b.effect || {}, when = fx.when || whens[0][0];
+    var fxNames = fx.name && lists.effects.indexOf(fx.name) < 0 ? [fx.name].concat(lists.effects) : lists.effects.slice();
+    if (!whens.some(function (x) { return x[0] === when; })) { when = whens[0][0]; }
+    var open = editing.fxOpen === undefined ? !!fx.name : editing.fxOpen;
+    return '<div class="col-12"><details id="rb-e-fx"' + (open ? ' open' : '') + '><summary>Also turn on an effect' +
+      (fx.name ? ': <span class="text-body-secondary">' + esc(effectSummary(fx, a)) + '</span>' : ' (optional)') + '</summary>' +
+      '<div class="form-text mb-2">Turns on one of FPP\'s effects with this button, for example a sign while an announcement plays. ' +
+      'It only turns an effect off if it turned it on, so an effect your show already runs stays on. ' +
+      'For more than one effect, make an FPP playlist that starts them and use a Play a playlist button.</div>' +
+      '<div class="row g-3">' +
+      field('rb-e-fx-name', 'Effect', '<select class="form-select" id="rb-e-fx-name">' +
+            options([''].concat(fxNames), fx.name || '', ['(none)'].concat(fxNames)) + '</select>',
+            lists.effects.length ? '' : 'No effects found. Upload one in FPP\'s File Manager (Effects tab) first.', 5,
+            'One of FPP\'s effects (.eseq files in the Effects tab of FPP\'s File Manager). Choose (none) to turn none on.') +
+      field('rb-e-fx-when', 'When', '<select class="form-select" id="rb-e-fx-when">' +
+            options(whens.map(function (x) { return x[0]; }), when, whens.map(function (x) { return x[1]; })) + '</select>', '', 4,
+            'While: on when the button works, off again when that ends. Leave it on: stays on until someone turns it off, the show\'s playlist does, or the minutes below run out.') +
+      (when === 'during' ? '' :
+        field('rb-e-fx-minutes', 'Turn it off after (min)', '<input type="number" class="form-control" id="rb-e-fx-minutes" min="1" max="1440" placeholder="leave on" value="' +
+              (fx.minutes ? esc(fx.minutes) : '') + '">', '', 3, 'Optional. Turns the effect off again after this many minutes. Empty leaves it on.')) +
+      '</div></details></div>';
+  }
+  function readEffect(b) {
+    var whens = effectWhens(b.action || {});
+    if (!whens.length) { delete b.effect; return; }
+    var el = $('#rb-e-fx-name');
+    if (!el.length) { return; }          // section not on screen (type just changed): keep what was there
+    var name = el.val();
+    if (!name) { delete b.effect; return; }
+    var when = $('#rb-e-fx-when').val() || (b.effect || {}).when || whens[0][0];
+    if (!whens.some(function (x) { return x[0] === when; })) { when = whens[0][0]; }
+    var fx = {name: name, when: when}, m = parseInt($('#rb-e-fx-minutes').val(), 10);
+    if (when !== 'during' && m >= 1) { fx.minutes = Math.min(1440, m); }
+    b.effect = fx;
+  }
+
   // The closed "Fine-tune tape stop" section. Empty fields mean the default.
   function tuneKeys(keys) {
     return TAPESTOP_TUNE.filter(function (k) { return !keys || keys.indexOf(k.key) >= 0; });
@@ -587,6 +653,7 @@
         field('rb-e-args', 'Arguments, one per line', '<textarea class="form-control" id="rb-e-args" rows="3">' + esc((a.args || []).join('\n')) + '</textarea>', '', 6,
               'The command\'s settings, one per line, in the order FPP lists them for that command. Check them with FPP\'s Run FPP Command button first.');
     }
+    html += effectSection(b);
     html +=
       field('rb-e-color', 'Color', '<div class="d-flex align-items-center gap-3">' +
             '<input type="color" class="form-control form-control-color" id="rb-e-color" value="' + esc(b.color || '#245c9c') + '">' +
@@ -661,6 +728,7 @@
       delete b.action.mode; delete b.action.after; delete b.action.tapestop;
     }
     if (type === 'announce' && a.mode === 'tapestop' && !a.tapestop) { delete b.action.tapestop; }
+    readEffect(b);
     b.label = $('#rb-e-label').val().trim();
     if ($('#rb-e-color-auto').prop('checked')) { delete b.color; } else { b.color = $('#rb-e-color').val(); }
     var cooldown = parseInt($('#rb-e-cooldown').val(), 10);
@@ -1538,6 +1606,8 @@
       });
     $('#rb-editor-fields').on('change', '#rb-e-type, #rb-e-mode, #rb-e-room, #rb-e-after', function () { readEditor(); renderEditor(); });
     $('#rb-editor-fields').on('toggle', '#rb-e-tune', function () { editing.tuneOpen = this.open; });
+    $('#rb-editor-fields').on('toggle', '#rb-e-fx', function () { editing.fxOpen = this.open; });
+    $('#rb-editor-fields').on('change', '#rb-e-fx-when, #rb-e-fx-name', function () { readEditor(); renderEditor(); });
     $('#rb').on('click', '.rb-listen', function () {
       var from = $(this).data('from');
       listen(from ? $(from).val() : $(this).attr('data-file'), this);

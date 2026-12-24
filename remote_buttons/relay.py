@@ -14,6 +14,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import actions
 from .tapestop import TapeStop
+from .effects import EffectKeeper
+from . import effects as effects_mod
 from .fpp import FPP, IDLE, FPPError
 from .breaker import limits as breaker_limits
 from .pins import PinGuard, valid_hash
@@ -122,12 +124,15 @@ class Relay:
             self.ducker.relay = self
             self.tapestop = previous.tapestop
             self.tapestop.relay = self
+            self.effects = previous.effects
+            self.effects.relay = self
         else:
             self.last_press = {}
             self.recent = {}                    # link id -> times of that person's recent presses
             self.ducker = Ducker(self)
             self.tapestop = TapeStop(self)
             self.pins = PinGuard(self.data)
+            self.effects = EffectKeeper(self)
         self.tapestop.keep_warm()
 
     def _validate(self, cfg):
@@ -141,6 +146,11 @@ class Relay:
             cooldown = b.get("cooldown", 0)
             if not isinstance(cooldown, (int, float)) or isinstance(cooldown, bool) or cooldown < 0:
                 raise ValueError(f"button {bid}: cooldown is a number of seconds")
+            if "effect" in b:
+                try:
+                    effects_mod.check(b["effect"], self.actions[bid].type)
+                except ValueError as e:
+                    raise ValueError(f"button {bid}: {e}") from None
         if not self.profiles:
             raise ValueError("keep at least one profile")
         if len(self.profiles) != len(cfg["profiles"]):
@@ -251,6 +261,7 @@ class Relay:
                                  f"You can press again in {wait_text(recent[0] + 3600 - now)}.")
         result, message = action.run(link)
         if result == "ok":
+            self.effects.pressed(button_id)
             self.last_press[button_id] = now
             if per_hour:
                 self.recent[link["id"]].append(now)
@@ -267,8 +278,12 @@ class Relay:
                 and self.tapestop.held(self.fpp.status()):
             return self.resume(self.owner_link())       # it is "Resume show now" on the phone too
         if volume is not None and action.type == "announce":
-            return action.run(self.owner_link(), volume=volume)
-        return action.run(self.owner_link())
+            result, message = action.run(self.owner_link(), volume=volume)
+        else:
+            result, message = action.run(self.owner_link())
+        if result == "ok":
+            self.effects.pressed(button_id)
+        return result, message
 
     def audit(self, who, action, result, ip=None, detail=None, button=None, message=None,
               profile=None, alert=None):

@@ -782,3 +782,109 @@ def test_buttons_are_reordered_by_dragging_and_profiles_follow():
     # every profile's list (the phone page's order) follows the Buttons tab's order
     assert "draft.profiles.forEach" in move and "p.buttons = order.filter" in move
     assert "handle: '.rb-drag'" in js and "button:not(.rb-drag)" in js and "ArrowUp" in js and "rb-up" not in js
+
+
+# An effect that goes with another button ("effect" on the button)
+
+def with_button_effect(build, button, **effect):
+    def change(cfg):
+        if button == "stop-now":
+            cfg["buttons"].append({"id": "stop-now", "label": "Stop now", "action": {"type": "stop", "mode": "now"}})
+            cfg["profiles"][0]["buttons"].append("stop-now")
+        b = next(b for b in cfg["buttons"] if b["id"] == button)
+        b["effect"] = {"name": "QR Sign", **effect}
+        b.pop("cooldown", None)
+    return build(change)
+
+
+def test_effect_during_an_announcement(build, fpp):
+    app = with_button_effect(build, "radio", when="during")
+    assert press(app.test_client(), "radio").json["ok"]
+    assert "QR Sign" in fpp.effects
+    assert wait_for(lambda: "QR Sign" not in fpp.effects, 8)          # off once the clip has played
+    assert ("Effect Stop", ["QR Sign"]) in fpp.commands
+
+
+def test_effect_already_on_is_left_on(build, fpp):
+    fpp.effects.add("QR Sign")                                         # e.g. the show's lead-in started it
+    app = with_button_effect(build, "radio", when="during")
+    assert press(app.test_client(), "radio").json["ok"]
+    assert wait_for(lambda: not app.relay.effects.jobs, 8)
+    assert "QR Sign" in fpp.effects and not any(n == "Effect Start" for n, _ in fpp.commands)
+
+
+def test_effect_after_an_announcement(build, fpp):
+    app = with_button_effect(build, "radio", when="after")
+    assert press(app.test_client(), "radio").json["ok"]
+    assert "QR Sign" not in fpp.effects
+    assert wait_for(lambda: "QR Sign" in fpp.effects, 8)
+    assert wait_for(lambda: not app.relay.effects.jobs, 3)             # left on, nothing left to do
+
+
+def test_effect_now_turns_off_after_its_minutes(build, fpp):
+    app = with_button_effect(build, "radio", when="now", minutes=5)
+    assert press(app.test_client(), "radio").json["ok"]
+    assert "QR Sign" in fpp.effects
+    [job] = app.relay.effects.jobs
+    assert job["phase"] == "timer" and 290 < job["off_at"] - time.time() <= 300
+    job["off_at"] = 0                                                  # five minutes later
+    assert wait_for(lambda: "QR Sign" not in fpp.effects, 3)
+
+
+def test_effect_while_paused_goes_off_when_the_show_continues(build, fpp):
+    app = with_button_effect(build, "pause", when="during")
+    c = app.test_client()
+    assert press(c, "pause").json["ok"] and "QR Sign" in fpp.effects
+    time.sleep(1.5)
+    assert "QR Sign" in fpp.effects                                    # still paused
+    assert resume(c, "pause").json["ok"]
+    assert wait_for(lambda: "QR Sign" not in fpp.effects, 5)
+
+
+def test_effect_after_a_playlist_ends(build, fpp):
+    app = with_button_effect(build, "white", when="after", minutes=10)
+    c = app.test_client()
+    assert press(c, "white").json["ok"]
+    time.sleep(1.5)
+    assert "QR Sign" not in fpp.effects
+    assert resume(c, "white").json["ok"]
+    assert wait_for(lambda: "QR Sign" in fpp.effects, 5)
+    assert wait_for(lambda: [j["phase"] for j in app.relay.effects.jobs] == ["timer"], 3)
+
+
+def test_effect_once_the_show_has_stopped(build, fpp):
+    app = with_button_effect(build, "stop-now", when="after")
+    assert press(app.test_client(), "stop-now").json["ok"]
+    assert wait_for(lambda: "QR Sign" in fpp.effects, 5)
+
+
+def test_a_press_that_doesnt_work_turns_nothing_on(build, fpp):
+    app = with_button_effect(build, "white", when="now")
+    c = app.test_client()
+    assert press(c, "white").json["ok"]
+    fpp.effects.clear()
+    r = press(c, "white").json
+    assert not r["ok"] and "already on" in r["message"]
+    assert "QR Sign" not in fpp.effects
+
+
+def test_pending_effects_survive_a_restart(build, fpp, tmp_path):
+    app = with_button_effect(build, "radio", when="now", minutes=5)
+    press(app.test_client(), "radio")
+    saved = json.loads((app.relay.data / "effects.json").read_text())
+    assert saved[0]["phase"] == "timer" and saved[0]["effect"] == "QR Sign"
+    from remote_buttons.effects import EffectKeeper
+    again = EffectKeeper(app.relay)                                    # as after a restart
+    assert again.jobs == saved
+
+
+@pytest.mark.parametrize("button, effect, problem", [
+    ("effect", {"when": "now"}, "can't go with this kind of button"),
+    ("soft-stop", {"when": "during"}, "one of now, after"),
+    ("radio", {"when": "during", "minutes": 5}, "only go with 'now' or 'after'"),
+    ("radio", {"when": "now", "minutes": 0}, "1-1440"),
+    ("radio", {"when": "later"}, "one of during, now, after"),
+])
+def test_bad_button_effects_are_refused(build, button, effect, problem):
+    with pytest.raises(ValueError, match=problem):
+        with_button_effect(build, button, **effect)
