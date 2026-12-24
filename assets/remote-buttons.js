@@ -587,8 +587,14 @@
                 options(TAPESTOP_AFTER, a.after || 'spinup', TAPESTOP_AFTER_LABELS) + '</select>',
                 (a.after || 'spinup') === 'pause' ? 'While paused, this button becomes "Resume show now", which spins the show back up.' : '', 6,
                 'Spin back up: the music speeds back up and the show carries on where it stopped. Stay paused: the show waits, lights dark, until someone presses "Resume show now". Stop the show: the show ends, as a Stop button would.') :
-          field('rb-e-duck', 'Show volume during it (%)', '<input type="number" class="form-control" id="rb-e-duck" min="0" max="100" value="' + esc(a.duck === undefined ? 25 : a.duck) + '">', '', 3,
-                'How loud the show music plays while the announcement talks. 0 silences it; 100 leaves it as it is. Afterwards the music fades back up to the level set on FPP\'s mixer.')) +
+          field('rb-e-duck', 'Show volume during it',
+                '<div class="d-flex align-items-center gap-3">' +
+                '<input type="range" class="form-range rb-vol-range" id="rb-e-duck" min="0" max="100" step="1" value="' + esc(a.duck === undefined ? 25 : a.duck) + '">' +
+                '<span class="fw-semibold rb-vol-num" id="rb-e-duck-num">' + esc(a.duck === undefined ? 25 : a.duck) + '%</span></div>', '', 6,
+                'How loud the show music plays while the announcement talks. 100% leaves the music as loud as it normally is, which is ' +
+                'whatever the volume on FPP\'s Status page makes it; 25% plays it at about a quarter of that; 0% silences it. The Status ' +
+                'page volume still applies on top, so turning that up or down changes this too. Afterwards the music fades back up. ' +
+                '(If you\'ve set a level for the show\'s media slot in FPP\'s audio settings, the music never goes above that level.)')) +
         (isTapeStop(a) ? tapestopTune(a) : '') +
         field('rb-e-volume', 'Announcement volume',
               '<div class="d-flex flex-wrap align-items-center gap-3">' +
@@ -599,8 +605,9 @@
               '100% plays the clip as recorded; slide left to make it quieter. <b>You can adjust it while it plays:</b> click ' +
               '<b>Play through FPP</b>: it plays through FPP\'s audio output (your speakers or FM transmitter, as a real press would), ' +
               'with the show dipped if it\'s playing. Move the slider and listen, then click <b>Done</b> and <b>Save changes</b> to keep the level.', 12,
-              'How loud this announcement plays, separate from the show\'s volume. FPP can\'t play a clip louder than it was recorded, ' +
-              'so 100% is the most. Play through FPP plays it through the show\'s audio at the slider\'s level, even before you save; ' +
+              'How loud this announcement plays, separate from the show\'s volume. 100% plays the clip as recorded, at the volume set on ' +
+              'FPP\'s Status page, the same volume the show uses; lower numbers make it quieter than that. FPP can\'t play a clip louder ' +
+              'than it was recorded, so 100% is the most; for a quieter recording, make a louder copy of the file. Play through FPP plays it through the show\'s audio at the slider\'s level, even before you save; ' +
               'moving the slider while it plays changes it right away.') +
         field('rb-e-busy', 'If one is already playing', '<select class="form-select" id="rb-e-busy">' +
               options(['ignore', 'interrupt'], a.busy || 'ignore', ['Ask to try later', 'Replace it']) + '</select>', '', 3,
@@ -1623,6 +1630,7 @@
     // Announcement volume: the number follows the slider; while the editor's own test plays,
     // moving it changes the clip's level on FPP's audio output right away.
     var clipLive = false, clipTimer = null;
+    $(document).on('input', '#rb-e-duck', function () { $('#rb-e-duck-num').text(this.value + '%'); });
     $(document).on('input', '#rb-e-volume', function () {
       var v = parseInt(this.value, 10);
       $('#rb-e-volume-num').text(v + '%');
