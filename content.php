@@ -51,6 +51,8 @@ function rbInfo($id, $text) {
           cloudflared if the plugin had installed it, with the same address, so everyone's links keep working.</div>
         <button type="button" id="rb-restore-btn" class="buttons btn-primary">Turn back on</button>
       </div></div>
+      <!-- What's happening after Turn back on or the switch, step by step, until it's done (startup in the JS). -->
+      <div id="rb-progress" class="alert mb-3" role="status" aria-live="polite" hidden></div>
       <div class="card mb-4"><div class="card-body">
         <div class="d-flex flex-wrap align-items-center gap-3 mb-2">
           <div class="form-check form-switch fs-5 mb-0">

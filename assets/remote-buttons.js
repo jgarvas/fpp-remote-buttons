@@ -138,15 +138,20 @@
       badge.text('Running').attr('class', 'badge text-bg-success');
     } else if (state.enabled && state.fppd === false) {
       badge.text('Waiting for FPP to start').attr('class', 'badge text-bg-secondary');
+    } else if (state.enabled && startup && !startup.done) {
+      badge.text('Turning on…').attr('class', 'badge text-bg-info');
     } else if (state.enabled) {
       badge.text('Starting… or failed: see the plugin log').attr('class', 'badge text-bg-warning');
     } else {
       badge.text('Stopped').attr('class', 'badge text-bg-secondary');
     }
-    $('#rb-onoff').text(state.enabled ? 'on' : 'off');
-    $('#rb-restore').prop('hidden', !state.restore_pending);
-    if (state.restore_pending) { badge.text('Waiting: Turn back on').attr('class', 'badge text-bg-warning'); }
-    $('#rb-enabled').prop('checked', state.enabled);
+    // After a Reinstall or an FPP upgrade the page is off whatever the saved setting says: the switch
+    // shows that and waits, and Turn back on (above) is the one control until then.
+    var waiting = !!state.restore_pending;
+    $('#rb-onoff').text(waiting && state.enabled ? 'off until you click Turn back on' : state.enabled ? 'on' : 'off');
+    $('#rb-restore').prop('hidden', !waiting);
+    if (waiting) { badge.text('Waiting: Turn back on').attr('class', 'badge text-bg-warning'); }
+    $('#rb-enabled').prop('checked', state.enabled && !waiting).prop('disabled', waiting);
     renderChecklist();
     $('#rb-port').val(state.port);
     $('#rb-title').val(draft.title || '');
@@ -170,6 +175,8 @@
       add('todo', 'Remote Buttons is off. Turn it on with the switch above.');
     } else if (!state.running && state.fppd === false) {
       add('info', 'FPP is stopped, so the button page and remote access are off too. They come back when FPP starts.');
+    } else if (!state.running && startup && !startup.done) {
+      add('info', 'Remote Buttons is turning on (see the progress above).');
     } else if (!state.running) {
       add('warn', 'Remote Buttons is starting, or failed to start. If this stays, see the plugin log (Help &gt; Logs).');
     } else {
@@ -1001,6 +1008,82 @@
     return saved && saved.token;
   }
 
+  // Turning on, step by step: after Turn back on (which may reinstall Tailscale or cloudflared) or the
+  // switch, the Status tab shows what's happening until the button page and the chosen way in are up,
+  // then says so, or says what failed. Without it the page only knew after a reload.
+  var startup = null;      // {why, started, seen: {ts, cf}, done, timer}
+  var STARTUP_LIMIT = 5 * 60 * 1000;
+  function watchStartup(why) {
+    if (startup && startup.timer) { clearTimeout(startup.timer); }
+    startup = {why: why, started: Date.now(), seen: {}, done: false, timer: null};
+    renderStartup();
+    stepStartup();
+  }
+  function stepStartup() {
+    var s = startup;
+    $.when(call('GET', 'state').then(load), loadRemote()).always(function () {
+      if (s !== startup) { return; }
+      renderStartup();
+      if (!s.done) { s.timer = setTimeout(stepStartup, 3000); }
+    });
+  }
+  function renderStartup() {
+    var box = $('#rb-progress'), s = startup;
+    if (!s) { box.prop('hidden', true); return; }
+    var r = remote || {}, cf = r.cloudflare || {}, want = r.want || {}, mode = remote ? accessMode(r) : 'home';
+    if (r.installing) { s.seen.ts = true; }
+    if (cf.installing) { s.seen.cf = true; }
+    var steps = [], failed = null;
+    var step = function (label, state_, detail) { steps.push({label: label, state: state_, detail: detail}); };
+    step('Starting the button page', state.running ? 'done' : 'working');
+    if (s.seen.ts) {
+      step('Installing Tailscale (same address as before)', r.installing ? 'working' : r.installed ? 'done' : 'failed', r.installed ? '' : r.install_output);
+    }
+    if (s.seen.cf) {
+      step('Installing cloudflared', cf.installing ? 'working' : cf.installed ? 'done' : 'failed', cf.installed ? '' : cf.install_output);
+    }
+    var wayIn = {tailscale: ['Turning Tailscale Funnel back on', want.funnel], cloudflare: ['Connecting the Cloudflare tunnel', want.cloudflare],
+                 portforward: ['Opening the forwarded port', want.portforward]}[mode];
+    if (wayIn && wayIn[1] && !state.tripped) {
+      step(wayIn[0], publicUrl(r) ? 'done' : 'working');
+    }
+    steps.forEach(function (x) { if (x.state === 'failed' && !failed) { failed = x; } });
+    var allDone = steps.every(function (x) { return x.state === 'done'; });
+    var late = Date.now() - s.started > STARTUP_LIMIT;
+    if (!state.enabled) {
+      s.done = true; box.prop('hidden', true); return;
+    }
+    if (state.fppd === false) { s.done = true; }
+    var icon = {done: '<span class="text-success" aria-hidden="true">✓</span>', failed: '<span class="text-danger" aria-hidden="true">✗</span>',
+                working: '<span class="spinner-border spinner-border-sm text-secondary" aria-hidden="true"></span>'};
+    var list = '<ul class="list-unstyled mb-0 mt-2">' + steps.map(function (x) {
+      var still = x.state === 'working' && (failed || late);
+      return '<li class="d-flex gap-2 align-items-start"><span style="width:1.2em">' + (still ? icon.failed : icon[x.state]) + '</span><div>' +
+        esc(x.label) + (x.state === 'done' ? '' : still ? ': not finished' : x.state === 'failed' ? ': failed' : '…') +
+        (x.state === 'failed' && x.detail ? '<pre class="small border rounded p-2 mt-1 mb-0 rb-pre">' + esc(x.detail) + '</pre>' : '') + '</div></li>';
+    }).join('') + '</ul>';
+    var title, cls;
+    if (state.fppd === false) {
+      title = 'FPP is stopped, so Remote Buttons waits for it. Everything comes back when FPP starts.'; cls = 'alert-secondary';
+    } else if (allDone) {
+      s.done = true;
+      title = (s.why === 'restore' ? 'Remote Buttons is back on.' : 'Remote Buttons is on.') + ' People can use their links' +
+        (publicUrl(r) ? ', at home and from the internet.' : ' on your home network.');
+      cls = 'alert-success';
+    } else if (failed || late) {
+      s.done = true;
+      title = (failed ? 'Something didn\'t work.' : 'This is taking longer than it should.') +
+        ' See the steps below, the Remote access tab, and the plugin log (Help &gt; Logs).';
+      cls = 'alert-danger';
+    } else {
+      title = s.why === 'restore' ? 'Turning back on… this can take a few minutes when Tailscale or cloudflared is reinstalled.' :
+        'Turning on… this takes a few seconds.';
+      cls = 'alert-info';
+    }
+    box.attr('class', 'alert mb-3 ' + cls).html('<div class="d-flex align-items-start gap-2"><div class="flex-grow-1"><b>' + title + '</b>' + list +
+      '</div>' + (s.done ? '<button type="button" class="btn-close" id="rb-progress-close" aria-label="Close"></button>' : '') + '</div>').prop('hidden', false);
+  }
+
   // Remote access (Tailscale Funnel)
 
   var remoteTimer = null;
@@ -1676,7 +1759,7 @@
           state.enabled = r.enabled; state.running = r.running; state.port = r.port;
           renderPage(); renderLinks(); renderRemote();
           toast(r.running ? 'Remote Buttons is on.' : r.enabled ? 'Turning on… this takes a few seconds.' : 'Remote Buttons is off.');
-          if (r.enabled && !r.running && r.fppd !== false) { setTimeout(refresh, 4000); }
+          if (r.enabled && !r.running && r.fppd !== false) { watchStartup('on'); }
         }, function (msg) { fail(msg); renderPage(); })
         .always(function () { if (btn) { btn.prop('disabled', false); } });
     };
@@ -1703,9 +1786,10 @@
     $(document).on('click', '#rb .rb-info', function (e) { e.preventDefault(); e.stopPropagation(); });
     $('#rb').on('hide.bs.modal', '.modal', function () { dropTips(this); });
     $('#rb').on('change', '#rb-preview-profile', renderPreview);
+    $('#rb').on('click', '#rb-progress-close', function () { startup = null; renderStartup(); });
     $('#rb').on('click', '#rb-restore-btn', function () {
       var btn = $(this).prop('disabled', true);
-      call('POST', 'restore').then(function (r) { load(r); toast('Turning back on…'); },
+      call('POST', 'restore').then(function (r) { load(r); watchStartup('restore'); },
         function (msg) { toast(msg, true); }).always(function () { btn.prop('disabled', false); });
     });
     // Copy buttons next to the policy snippets in the tailnet lockdown guide.
@@ -2042,12 +2126,13 @@
 
   // Once everything is set up (Remote Buttons on, a button, a person with a link, and remote access
   // set up and not turned off by the safety switch), the page opens on Buttons, where an owner
-  // goes from then on. Only at page load, and never after the owner has picked a tab themselves.
+  // goes from then on. Waiting for Turn back on (after a Reinstall or an FPP upgrade), it stays on
+  // Status, where that button is. Only at page load, and never after the owner has picked a tab themselves.
   // Decided from GET state alone (access, tripped), which answers at once; GET remote takes seconds.
   var tabPicked = false;
   function openOnButtons() {
     if (tabPicked || !state || !state.settings) { return; }
-    var ready = state.enabled && (state.settings.buttons || []).length && (state.links || []).length &&
+    var ready = state.enabled && !state.restore_pending && (state.settings.buttons || []).length && (state.links || []).length &&
       state.access && state.access !== 'home' && !state.tripped;
     if (ready) { bootstrap.Tab.getOrCreateInstance(document.querySelector('[data-bs-target="#rb-tab-buttons"]')).show(); }
   }
