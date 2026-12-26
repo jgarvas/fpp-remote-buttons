@@ -302,15 +302,6 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
           </ul>
         </details>
       </div>
-
-      <div class="card mt-3"><div class="card-body">
-        <h5 class="card-title">Port<?php rbInfo('rb-port', "The button page runs as its own small web server on this port, separate from FPP's own pages (port 80). Home-network links use it directly, for example http://fpp.local:8098/…, and Tailscale Funnel forwards only to it, so FPP's pages stay private. Keep 8098 unless another program on the player already uses it. Changing it changes every home-network link."); ?></h5>
-        <div class="d-flex flex-wrap align-items-end gap-2">
-          <div><label class="form-label" for="rb-port">Button page port</label>
-            <input type="number" class="form-control rb-narrow" id="rb-port" min="1025" max="65535"></div>
-          <button type="button" id="rb-apply" class="buttons btn-outline-primary">Change port</button>
-        </div>
-      </div></div>
     </div>
 
     <div class="tab-pane fade" id="rb-tab-activity" role="tabpanel">
@@ -393,6 +384,15 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
       </div>
       <p class="small text-body-secondary">Off by default. Turn it on if the first tape stop after a quiet spell takes several seconds to start.
         Click <b>Save changes</b> to apply.</p>
+
+      <h5 class="mt-5">Button page port<?php rbInfo('rb-port', "The button page runs as its own small web server on this port, separate from FPP's own pages (port 80). Home-network links use it directly, for example http://fpp.local:8098/…, and Tailscale Funnel and Cloudflare Tunnel reach it from the player itself, so FPP's pages stay private. Keep 8098 unless another program on the player already uses it."); ?></h5>
+      <p class="text-body-secondary">Change it only if another program on this player already uses port 8098. Every home-network link changes
+        with it, so you'd need to send people their new links. Takes effect at once (no need to click Save changes).</p>
+      <div class="d-flex flex-wrap align-items-end gap-2">
+        <div><label class="form-label" for="rb-port">Port</label>
+          <input type="number" class="form-control rb-narrow" id="rb-port" min="1025" max="65535"></div>
+        <button type="button" id="rb-apply" class="buttons btn-outline-primary">Change port</button>
+      </div>
 
       <h5 class="mt-5">Back up and restore</h5>
       <p class="text-body-secondary">FPP's own settings backup doesn't include Remote Buttons' buttons, profiles and people. Export them to a file
