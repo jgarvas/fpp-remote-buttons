@@ -78,6 +78,23 @@ def test_reload_keeps_pin_lockouts(setup):
     assert c.post(f"/{FAMILY}/api/pin", json={"pin": "4321"}).status_code == 429
 
 
+def test_a_removed_link_takes_its_lockout_with_it(setup):
+    # A new person whose link gets the same id (ids come from names) must not start out locked.
+    app, cfg, tmp = setup
+    c = app.test_client()
+    for _ in range(5):
+        c.post(f"/{FAMILY}/api/pin", json={"pin": "0000"})
+    assert "kim" in json.loads((tmp / "data/pin-lockouts.json").read_text())
+    kim = next(link for link in cfg["links"] if link["id"] == "kim")
+    cfg["links"].remove(kim)
+    write(tmp / "settings.json", cfg)
+    assert c.get(f"/{NEIGHBOR}/").status_code == 200                   # loads the new settings
+    assert "kim" not in json.loads((tmp / "data/pin-lockouts.json").read_text())
+    cfg["links"].append(kim)
+    write(tmp / "settings.json", cfg)
+    assert c.post(f"/{FAMILY}/api/pin", json={"pin": "4321"}).status_code == 200
+
+
 def test_revoked_link_stops_working(setup):
     app, cfg, tmp = setup
     cfg["links"] = [link for link in cfg["links"] if link["id"] != "lee"]

@@ -73,6 +73,17 @@ class PinGuard:
         except OSError:
             pass                 # still enforced in memory until the next restart
 
+    def forget_others(self, link_ids):
+        """Drops wrong tries and lockouts of links that no longer exist."""
+        with self.lock:
+            for gone in set(self.fails) - set(link_ids):
+                del self.fails[gone]
+            gone = set(self.lockouts) - set(link_ids)
+            for link_id in gone:
+                del self.lockouts[link_id]
+            if gone:
+                self._save()
+
     def locked_for(self, link_id):
         """Seconds left on a lockout, or 0."""
         until = (self.lockouts.get(link_id) or {}).get("until", 0)

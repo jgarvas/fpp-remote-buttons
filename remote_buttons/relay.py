@@ -145,6 +145,12 @@ class Relay:
             self.tapestop = TapeStop(self)
             self.pins = PinGuard(self.data)
             self.effects = EffectKeeper(self)
+        # A removed person's lockout and hourly count go with them, so a new person whose link gets
+        # the same id (ids come from names) doesn't start out locked or capped.
+        known = {link.get("id") for link in self.links}
+        self.pins.forget_others(known)
+        for gone in set(self.recent) - known:
+            del self.recent[gone]
         self.tapestop.keep_warm()
 
     def _validate(self, cfg):
