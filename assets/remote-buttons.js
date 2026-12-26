@@ -247,6 +247,12 @@
     if (notice) { draft.notice = notice; } else { delete draft.notice; }
     renderPreview();
     draft.log_days = parseInt($('#rb-days').val(), 10) || 30;
+    // The plugin's own wording of the visitors' note follows the days (remote_buttons/relay.py does the same).
+    if (draft.notice && /^(Button presses are logged with your name|Page openings, button presses and PIN attempts are logged with your name) and kept for \d+ days?\.$/.test(draft.notice)) {
+      draft.notice = 'Page openings, button presses and PIN attempts are logged with your name and kept for ' + draft.log_days +
+        (draft.log_days === 1 ? ' day.' : ' days.');
+      $('#rb-notice').val(draft.notice);
+    }
     var on = $('#rb-hours-on').prop('checked');
     $('#rb-hours-start, #rb-hours-end').prop('disabled', !on);
     if (on) { draft.hours = {start: $('#rb-hours-start').val(), end: $('#rb-hours-end').val()}; } else { delete draft.hours; }
@@ -965,7 +971,7 @@
     if (!draft.links.length) { body.append('<tr><td colspan="5" class="text-body-secondary">No one yet. Add a person below.</td></tr>'); }
     draft.links.forEach(function (l, i) {
       var saved = state.links.filter(function (s) { return s.id === l.id; })[0];
-      var two = !!publicUrl(remote);
+      var two = !!publicUrl(remote) && !homeClosed(remote);
       // One line per address, as plain text with small actions; with a public address, the home one goes second.
       function line(label, url, home) {
         return '<div class="rb-link-line">' + (label ? '<span class="text-body-secondary">' + label + '</span> ' : '') +
@@ -1104,7 +1110,27 @@
     if (mode === 'tailscale') { renderTailscale(r); }
     if (mode === 'cloudflare') { renderCloudflare(r); }
     if (mode === 'portforward') { renderPortForward(r); }
+    renderHomeNet(mode);
     renderChecklist();
+  }
+  // Review item 26: with a tunnel, the button page can stop answering on the home network (port 8098):
+  // people then reach it only through the tunnel's address. Open by default.
+  function homeClosed(r, setting) {     // setting: the owner's choice, whatever the way in
+    var closed = !!(r && r.want && r.want.home === 'closed');
+    return setting ? closed : closed && ['tailscale', 'cloudflare'].indexOf(accessMode(r)) >= 0;
+  }
+  function renderHomeNet(mode) {
+    var tunnel = mode === 'tailscale' || mode === 'cloudflare', closed = homeClosed(remote, true);
+    $('#rb-home-net').prop('hidden', !tunnel).html(!tunnel ? '' :
+      '<details class="border rounded p-3"' + (closed ? ' open' : '') + '><summary class="fw-semibold">Home network access: ' +
+      (closed ? 'closed' : 'open') + '</summary><p class="mt-2">' + (closed ?
+        'The button page answers only through the tunnel. Phones on your home network use the same links as everyone else, ' +
+        'over the internet. If the tunnel is down (or the safety switch or emergency off takes the buttons off the internet), ' +
+        'nobody can press buttons, at home either.' :
+        'The button page also answers on your home network (port ' + esc(state.port) + '), so the home network links keep working ' +
+        'while the internet or the tunnel is down. Anyone on your home network who has a link can use it that way.') + '</p>' +
+      '<button type="button" class="buttons btn-outline-secondary btn-sm rb-home-do" data-action="' + (closed ? 'home-open' : 'home-close') + '">' +
+      (closed ? 'Open it to the home network again' : 'Close it to the home network') + '</button></details>');
   }
   // Tailscale as four steps. Done steps show a tick and one line; the current step shows what to do.
   function renderTailscale(r) {
@@ -1906,6 +1932,12 @@
       };
       reader.readAsText(f);
     });
+    $(document).on('click', '#rb-home-net .rb-home-do', function () {
+      var action = $(this).data('action');
+      if (action === 'home-close' && !confirm('Close the button page to your home network? It then answers only through the tunnel: ' +
+          'home network links stop working, and if the tunnel is down nobody can press buttons, at home either.')) { return; }
+      remoteAction(action);
+    });
     $(document).on('click', '#rb-ts-steps .rb-ts-do, #rb-ts-extra .rb-ts-do, #rb-ts-elsewhere .rb-ts-do', function () {
       var action = $(this).data('action'), shared = remote && (remote.fpp_tailscale_plugin || !remote.installed_by_plugin);
       if (action === 'funnel-on' && !confirm('Publish the button page on the internet? Anyone with a person\'s link can then press their buttons from anywhere.')) { return; }
@@ -1977,8 +2009,8 @@
     $('#rb-activity-refresh').on('click', renderActivity);
     $('#rb-activity-who').on('change', showActivity);
     $('#rb-activity-clear').on('click', function () {
-      if (!confirm('Delete the whole press log? This cannot be undone.')) { return; }
-      call('POST', 'activity-clear', {}).then(function () { renderActivity(); toast('Press log deleted.'); }, fail);
+      if (!confirm('Delete the whole activity log? This cannot be undone.')) { return; }
+      call('POST', 'activity-clear', {}).then(function () { renderActivity(); toast('Activity log deleted.'); }, fail);
     });
 
     $('#rb-po-save').on('click', function () {

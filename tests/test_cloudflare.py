@@ -364,3 +364,17 @@ def test_uninstall_keeps_cloudflared_with_the_owners_settings(cf, tmp_path):
     r = cf.run("fpp_uninstall.sh", REMOTE_BUTTONS_CF_ETC=str(local))
     assert cf.calls_of("apt-get") == [] and "Left cloudflared installed" in r.stdout
     assert (local / "config.yml").exists()
+
+
+def test_closing_the_home_network_restarts_the_page(cf):
+    cf.conf(RemoteButtonsEnabled="1", RemoteButtonsAccess="cloudflare")
+    cf.run("apply.sh")
+    cf.active.touch()
+    before = cf.systemctl().count("systemctl restart fpp-remote-buttons.service")
+    cf.conf(RemoteButtonsEnabled="1", RemoteButtonsAccess="cloudflare", RemoteButtonsHomeNetwork="closed")
+    cf.run("apply.sh")
+    assert cf.systemctl().count("systemctl restart fpp-remote-buttons.service") == before + 1
+    assert "closed to the home network" in cf.log()
+    cf.conf(RemoteButtonsEnabled="1", RemoteButtonsAccess="home", RemoteButtonsHomeNetwork="closed")
+    cf.run("apply.sh")                                   # no tunnel: the setting doesn't apply, open again
+    assert cf.systemctl().count("systemctl restart fpp-remote-buttons.service") == before + 2

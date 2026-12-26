@@ -16,6 +16,7 @@
 #   RemoteButtonsPF = 1 / 0, RemoteButtonsPFPort   port forwarding: the button page serves HTTPS on that port
 #   RemoteButtonsPFSetup = <number>            new port forwarding settings: check the address and certificate now
 #   RemoteButtonsRestore = <number>            "Turn back on" after a Reinstall or FPP OS upgrade
+#   RemoteButtonsHomeNetwork = open / closed  with a tunnel chosen: whether the page answers on the home network
 #   RemoteButtonsTailnetFPP = block / allow    whether other Tailscale devices may open FPP on this player
 #   RemoteButtonsTailscaleDisconnect = <number> disconnect this player from Tailscale (tailscale down)
 #   (and plugindata/.../breaker.json)          the safety switch: off while "tripped" is true
@@ -132,11 +133,15 @@ if [ "$(enabled)" = "1" ] && ! fppd_up; then
     fi
     systemctl enable "$SERVICE" 2>/dev/null
 elif [ "$(enabled)" = "1" ]; then
-    want="on $PORT${pf_port:+ https $pf_port}"
+    # Closed to the home network only with a tunnel chosen; it then listens on 127.0.0.1 (serve.py decides
+    # the same way). In the "applied" state, so changing it restarts the page.
+    closed=""
+    case "$ACCESS" in tailscale|cloudflare) [ "$(setting RemoteButtonsHomeNetwork)" = closed ] && closed=" tunnel-only" ;; esac
+    want="on $PORT${pf_port:+ https $pf_port}${closed}"
     if [ "$(cat "$applied" 2>/dev/null)" != "$want" ] || ! systemctl is-active --quiet "$SERVICE"; then
         systemctl enable "$SERVICE" 2>/dev/null
         if systemctl restart "$SERVICE"; then
-            log "button page on (port $PORT)"
+            log "button page on (port $PORT${closed:+, closed to the home network})"
         else
             log "button page failed to start; see this log and: journalctl -u $SERVICE"
         fi

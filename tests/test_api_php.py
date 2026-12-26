@@ -198,13 +198,15 @@ def test_remote_status_without_tailscale(media, monkeypatch):
     r = call(media, "fppremotebuttonsRemote")
     assert r["ok"] and r["installed"] in (True, False) and r["funnel"]["on"] is False
     assert r["want"] == {"install": False, "funnel": False, "cf_install": False, "cloudflare": False,
-                         "portforward": False, "access": ""}
+                         "portforward": False, "access": "", "home": "open"}
     assert r["portforward"]["configured"] is False and r["portforward"]["port"] == 8443
     assert r["cloudflare"]["on"] is False and r["cloudflare"]["token"]["saved"] is False
 
 
 def test_remote_actions_write_only_known_settings(media):
-    for action, line in (("funnel-on", 'RemoteButtonsFunnel = "1"'),
+    for action, line in (("home-close", 'RemoteButtonsHomeNetwork = "closed"'),
+                         ("home-open", 'RemoteButtonsHomeNetwork = "open"'),
+                         ("funnel-on", 'RemoteButtonsFunnel = "1"'),
                          ("funnel-off", 'RemoteButtonsFunnel = "0"')):
         assert call(media, "fppremotebuttonsRemoteAction", {"action": action})["ok"]
         assert line in (media / "config/plugin.fpp-remote-buttons").read_text()

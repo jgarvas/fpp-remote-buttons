@@ -71,7 +71,7 @@ function rbInfo($id, $text) {
       <div class="row g-3">
         <div class="col-md-6"><label class="form-label" for="rb-title">Page title<?php rbInfo('rb-title', "The heading at the top of everyone's button page, e.g. the name of your show."); ?></label>
           <input type="text" class="form-control rb-field" id="rb-title" maxlength="60"></div>
-        <div class="col-md-6"><label class="form-label" for="rb-days">Keep the press log for (days)<?php rbInfo('rb-days', "How long each press (who, which button, when, and their internet address) is kept on this player. Older entries are deleted automatically. 1 to 365 days."); ?></label>
+        <div class="col-md-6"><label class="form-label" for="rb-days">Keep the activity log for (days)<?php rbInfo('rb-days', "How long the activity log keeps each entry: who opened their page, pressed a button or tried a PIN, when, and their device's internet address. It is kept on this player, and anyone who can open FPP can read it. Older entries are deleted automatically. 1 to 365 days, 30 by default."); ?></label>
           <input type="number" class="form-control rb-field" id="rb-days" min="1" max="365"></div>
         <div class="col-12"><label class="form-label" for="rb-notice">Notice at the bottom of the page<?php rbInfo('rb-notice', "A short line of small print under the buttons."); ?></label>
           <input type="text" class="form-control rb-field" id="rb-notice" maxlength="200"></div>
@@ -216,6 +216,7 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
 
       <!-- Tailscale still connected while another way in (or none) is chosen: the owner may disconnect it. -->
       <div id="rb-ts-elsewhere" class="mb-3" hidden></div>
+      <div id="rb-home-net" class="mb-3" hidden></div>
 
       <div class="rb-access" data-mode="home" hidden>
         <div class="card"><div class="card-body">

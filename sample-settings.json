@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "title": "Remote Buttons",
-  "notice": "Button presses are logged with your name and kept for 30 days.",
+  "notice": "Page openings, button presses and PIN attempts are logged with your name and kept for 30 days.",
   "log_days": 30,
   "fpp": {"url": "http://127.0.0.1"},
   "hours": {"start": "17:00", "end": "23:00"},

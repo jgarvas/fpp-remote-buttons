@@ -739,6 +739,8 @@ function fppremotebuttonsRemote() {
         'portforward' => fppremotebuttonsSetting('RemoteButtonsPF', '') === '1',
         // The way in chosen on the Remote access tab: "home", "tailscale", "cloudflare" or "portforward" ("" before the first choice).
         'access' => fppremotebuttonsSetting('RemoteButtonsAccess', ''),
+        // Review item 26: "closed" = the button page answers only the tunnel (with Tailscale or Cloudflare chosen).
+        'home' => fppremotebuttonsSetting('RemoteButtonsHomeNetwork', 'open') === 'closed' ? 'closed' : 'open',
     );
     return fppremotebuttonsReply($status);
 }
@@ -838,6 +840,12 @@ function fppremotebuttonsRemoteAction() {
             break;
         case 'funnel-off':
             WriteSettingToFile('RemoteButtonsFunnel', '0', FPPREMOTEBUTTONS_REPO);
+            break;
+        case 'home-close':       // only takes effect with a tunnel chosen (apply.sh and serve.py check)
+            WriteSettingToFile('RemoteButtonsHomeNetwork', 'closed', FPPREMOTEBUTTONS_REPO);
+            break;
+        case 'home-open':
+            WriteSettingToFile('RemoteButtonsHomeNetwork', 'open', FPPREMOTEBUTTONS_REPO);
             break;
         case 'use-home':
             // Home network only: turn the public address off. Tailscale and cloudflared stay installed (and signed in).

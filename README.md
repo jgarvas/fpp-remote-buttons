@@ -81,6 +81,10 @@ buttons on their link.
   Cloudflare) name pointed at your home's internet address and gets a free HTTPS certificate
   from Let's Encrypt, renewing it by itself. See
   [How remote access works](#how-remote-access-works) for a picture of each.
+- Runs on single-core players too. Tested on a BeagleBone Black (FPP 10.4, 32-bit): the button
+  page uses about 35 MB of memory and 1% of the processor while idle, and Tailscale and
+  `cloudflared` install and run there. Only [tape stop](#tape-stop) is noticeably slower on such a
+  player: the music starts winding down 7 to 9 seconds after the press instead of about one.
 - The plugin installs Tailscale or `cloudflared` itself on FPP OS images based on Debian 12 or 13,
   64-bit or 32-bit (Raspberry Pi 2 and newer, BeagleBone). It can't on a Raspberry Pi Zero or 1
   (ARMv6 processor); there, use port forwarding, or install Tailscale yourself.
@@ -286,8 +290,8 @@ Verizon home internet). If you can, prefer Tailscale Funnel or Cloudflare Tunnel
 
   If either goes over its limit, the plugin tears down the way in you chose: it removes the
   Tailscale Funnel, stops the Cloudflare Tunnel, or closes the forwarded port. The show keeps
-  running, and links still work on your home network, whose requests never count toward the
-  limits. It tries again after 30 minutes, and if it trips twice in 12 hours it stays off until you
+  running, and links still work on your home network (unless you closed the button page to it,
+  below), whose requests never count toward the limits. It tries again after 30 minutes, and if it trips twice in 12 hours it stays off until you
   turn remote access back on. It sends a phone alert each time, if you've set up alerts.
   Addresses that keep trying wrong links are blocked for 15 minutes. With FPP's interface level set
   to Advanced, these limits can be changed on the Advanced tab.
@@ -300,8 +304,14 @@ Verizon home internet). If you can, prefer Tailscale Funnel or Cloudflare Tunnel
   the internet" to a trusted profile, such as yours or a helper's. It only goes in a profile with a
   PIN, and asks for that PIN when pressed. It turns off remote access (Tailscale Funnel, Cloudflare
   Tunnel or port forwarding) a few seconds later, and always sends a high-priority phone alert. The
-  show keeps running, and links still work on your home network. Remote access stays off until
-  you click **Make public** (or **Open the port**) on the Remote access tab.
+  show keeps running, and links still work on your home network (unless you closed the button page
+  to it, below). Remote access stays off until you click **Make public** (or **Open the port**) on
+  the Remote access tab.
+- **Closing the button page to your home network** (optional, with Tailscale Funnel or Cloudflare
+  Tunnel). The button page normally also answers on your home network (port 8098), so home links
+  keep working while the internet or the tunnel is down. **Home network access** on the Remote
+  access tab closes that: the page then answers only through the tunnel, phones at home use the
+  same links as everyone else, and if the tunnel is down nobody can press buttons.
 - **Only the plugin's own page can change its settings.** Its settings endpoints refuse requests
   that don't carry the plugin page's own header, so another web site you visit can't change them
   from your browser.
@@ -312,13 +322,16 @@ Verizon home internet). If you can, prefer Tailscale Funnel or Cloudflare Tunnel
 
 ## Privacy
 
-- **Kept on this player:** the names you give people, and a log of who pressed what, when, the
-  result and their IP address. The log is kept 30 days (you can change this) and can be
-  deleted from the Activity tab.
+- **Kept on this player:** the names you give people, and an activity log of who opened their
+  page, pressed a button or tried a PIN, when, the result and their IP address. The log is kept
+  30 days by default (you can change it, up to 365) and can be deleted from the Activity tab.
+  Anyone who can open FPP can read people's links and the activity log.
 - **Pushover** (only if you set it up): the person's name, the button and the result, sent to
   your phone.
 - **Tailscale** or **Cloudflare** (only the one you turn on): visitors' requests reach this
-  player through that company's servers. A Cloudflare tunnel token you paste stays on the player.
+  player through that company's servers. Tailscale is also sent this player's model, operating
+  system and software versions, and can change its DNS settings. Your Cloudflare account decides
+  what the tunnel publishes (see [Cloudflare Tunnel](#cloudflare-tunnel)). A Cloudflare tunnel token you paste stays on the player.
   If the plugin installs Tailscale, it turns off Tailscale's log upload, and keeps a root-only copy
   of the player's Tailscale identity in its data folder so a Reinstall brings back the same address.
   Installing either one downloads it from that company's package server (pkgs.tailscale.com or

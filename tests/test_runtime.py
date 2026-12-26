@@ -343,3 +343,26 @@ def test_big_uploads_and_headers_are_refused_before_they_are_read():
         assert seen == []
     finally:
         server.close()
+
+
+# Review item 26: with a tunnel, the button page can be closed to the home network.
+
+def test_the_page_closes_to_the_home_network_only_with_a_tunnel():
+    from remote_buttons.serve import listen_host, waitress_options
+    assert listen_host({}) == "0.0.0.0"
+    assert listen_host({"RemoteButtonsHomeNetwork": "closed", "RemoteButtonsAccess": "cloudflare"}) == "127.0.0.1"
+    assert listen_host({"RemoteButtonsHomeNetwork": "closed", "RemoteButtonsAccess": "tailscale"}) == "127.0.0.1"
+    for access in ("home", "portforward", ""):        # those need the home network listener
+        assert listen_host({"RemoteButtonsHomeNetwork": "closed", "RemoteButtonsAccess": access}) == "0.0.0.0"
+    assert waitress_options(8098, "127.0.0.1")["listen"] == "127.0.0.1:8098"
+
+
+# Review item 13: the plugin's own visitors' note follows the days setting; the owner's own is left alone.
+
+def test_the_default_notice_follows_the_days_setting():
+    from remote_buttons.relay import default_notice
+    old = "Button presses are logged with your name and kept for 30 days."
+    assert default_notice(old, 14) == "Page openings, button presses and PIN attempts are logged with your name and kept for 14 days."
+    assert default_notice(default_notice(old, 14), 1).endswith("kept for 1 day.")
+    mine = "We keep a log of presses. Be nice!"
+    assert default_notice(mine, 14) == mine and default_notice("", 14) == ""

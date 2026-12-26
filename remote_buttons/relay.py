@@ -51,6 +51,18 @@ def local_zone(fpp=None):
     return None
 
 
+
+# The visitors' note the plugin writes, in its old and current wording. Only these follow the owner's
+# "keep the log for" setting; a note the owner wrote is shown as written.
+DEFAULT_NOTICE = re.compile(r"^(Button presses are logged with your name|"
+                            r"Page openings, button presses and PIN attempts are logged with your name) and kept for \d+ days?\.$")
+
+
+def default_notice(notice, days):
+    if isinstance(notice, str) and DEFAULT_NOTICE.match(notice.strip()) and isinstance(days, int):
+        return f"Page openings, button presses and PIN attempts are logged with your name and kept for {days} day{'s' if days != 1 else ''}."
+    return notice
+
 class Relay:
     log = log
 
@@ -58,9 +70,9 @@ class Relay:
         """previous: the Relay these settings replace, so locks, PIN lockouts, an announcement's
         volume restore and cooldowns carry over a settings reload."""
         self.title = cfg.get("title", "Remote Buttons")
-        self.notice = cfg.get("notice", "")
         self.protect = breaker_limits(cfg)      # safety switch and link-guessing limits
         self.log_days = cfg.get("log_days", 30)
+        self.notice = default_notice(cfg.get("notice", ""), self.log_days)
         self.playlist_cache = {}                # playlist name -> (fetched at, file), for up_next
         if not isinstance(self.log_days, int) or isinstance(self.log_days, bool) or not 1 <= self.log_days <= 365:
             raise ValueError("log_days is 1-365")

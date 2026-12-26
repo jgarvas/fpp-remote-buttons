@@ -76,7 +76,9 @@ def main(argv=None):
     except (ValueError, KeyError, TypeError, OSError) as e:
         log.error("settings can't be used, so the guest pages are off: %s", e)
         return 3
-    log.info("guest pages listening on port %d", port)
+    host = listen_host(conf)
+    log.info("guest pages listening on port %d%s", port,
+             "" if host == "0.0.0.0" else ", for the tunnel only (closed to the home network)")
     if getattr(app, "breaker", None) is not None:
         app.breaker.port = port              # lets the safety switch check the Cloudflare tunnel's routes
     threading.Thread(target=https_listener, args=(app, data, log), daemon=True).start()
@@ -84,8 +86,16 @@ def main(argv=None):
         (data / "page-started").write_text(f"{time.time():.0f}\n")
     except OSError as e:
         log.warning("couldn't write page-started (%s)", e)
-    serve(app, **waitress_options(port))
+    serve(app, **waitress_options(port, host))
     return 0
+
+
+def listen_host(conf):
+    """Review item 26: with a tunnel on this player (Tailscale Funnel, cloudflared), both of which reach
+    the page at 127.0.0.1, the owner can close the page to the home network. Any other way in needs it."""
+    if conf.get("RemoteButtonsHomeNetwork") == "closed" and conf.get("RemoteButtonsAccess") in ("tailscale", "cloudflare"):
+        return "127.0.0.1"
+    return "0.0.0.0"
 
 
 def https_listener(app, data, log, wait=30):
@@ -157,14 +167,14 @@ def quick_tls(base):
     return QuickTLS
 
 
-def waitress_options(port):
+def waitress_options(port, host="0.0.0.0"):
     """A tunnel on this player (Tailscale Funnel, cloudflared) connects from 127.0.0.1 and says who
     the visitor is in X-Forwarded-*. Those headers are believed only from 127.0.0.1; from anyone
     else (e.g. a phone on the home network) they are removed, so nobody can fake an address."""
     # Small limits, applied before anything is stored: waitress would otherwise spool a 1 GB upload
     # to a temporary file. Idle connections are dropped after 15 seconds, so a pile of them can't
     # keep everyone else out for long.
-    return dict(listen=f"0.0.0.0:{port}", threads=8, ident=None,
+    return dict(listen=f"{host}:{port}", threads=8, ident=None,
                 max_request_header_size=MAX_HEADER, max_request_body_size=MAX_BODY,
                 channel_timeout=15, cleanup_interval=5, connection_limit=200,
                 trusted_proxy="127.0.0.1", trusted_proxy_count=1,

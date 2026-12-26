@@ -2,7 +2,7 @@
 	"repoName": "fpp-remote-buttons",
 	"name": "Remote Buttons",
 	"author": "Jeff Garvas",
-	"description": "Allow your neighbors to play courtesy messages for your visitors if they block a driveway or play music too loudly. Remote Buttons lets you create internet-accessible, one-click show control buttons to share with neighbors and family—or just use yourself. Play an announcement over the show, pause, resume, start a playlist, stop, or run specific FPP commands, all without exposing the FPP web UI to the internet. Remote access uses Tailscale Funnel, Cloudflare Tunnel, or a port you forward on your router, with dynamic DNS & a Let's Encrypt certificate. Only when you click Install, Tailscale comes from pkgs.tailscale.com and cloudflared from pkg.cloudflare.com; you sign Tailscale in at login.tailscale.com in your own browser.\n\nYou choose which buttons each person sees, with an optional PIN for risky functions. Button presses are logged on this player for 30 days, and optional phone alerts can be sent via Pushover. Works with the Announcement Assistant plugin if installed, though it isn't required.",
+	"description": "Allow your neighbors to play courtesy messages for your visitors if they block a driveway or play music too loudly. Remote Buttons lets you create internet-accessible, one-click show control buttons to share with neighbors and family—or just use yourself. Play an announcement over the show, pause, resume, start a playlist, stop, or run specific FPP commands, all without exposing the FPP web UI to the internet. Remote access uses Tailscale Funnel, Cloudflare Tunnel, or a port you forward on your router, with dynamic DNS (DuckDNS or Cloudflare) & a Let's Encrypt certificate. Only when you click Install, Tailscale comes from pkgs.tailscale.com and cloudflared from pkg.cloudflare.com; you sign Tailscale in at login.tailscale.com in your own browser.\n\nYou choose which buttons each person sees, with an optional PIN for risky functions. The names you give the people you invite are kept on this player. Page openings, button presses and PIN attempts are logged on this player, with the person's name and IP address, for 30 days by default, and optional phone alerts can be sent via Pushover. Works with the Announcement Assistant plugin if installed, though it isn't required.",
 	"homeURL": "https://github.com/jgarvas/fpp-remote-buttons",
 	"srcURL": "https://github.com/jgarvas/fpp-remote-buttons.git",
 	"bugURL": "https://github.com/jgarvas/fpp-remote-buttons/issues",
@@ -20,8 +20,8 @@
 			},
 			{
 				"to": "Tailscale (tailscale.com)",
-				"what": "visitors' button page requests, and this player's tailnet link (log upload off if we install it)",
-				"why": "to reach the button page from anywhere, if you turn on Tailscale Funnel",
+				"what": "visitors' page requests, your tailnet link, and this player's model, OS and software versions",
+				"why": "to reach the button page from anywhere, if you connect Tailscale",
 				"alwaysOn": false
 			},
 			{
@@ -45,19 +45,19 @@
 			{
 				"to": "pkgs.tailscale.com",
 				"what": "this player's IP address, when downloading the tailscale package",
-				"why": "to install Tailscale when you click Install, or Turn back on after a Reinstall or OS upgrade",
+				"why": "to install Tailscale when you click Install (or Turn back on), and when you check for updates",
 				"alwaysOn": false
 			},
 			{
 				"to": "pkg.cloudflare.com",
 				"what": "this player's IP address, when downloading the cloudflared package",
-				"why": "to install cloudflared when you click Install, or Turn back on after a Reinstall or OS upgrade",
+				"why": "to install cloudflared when you click Install (or Turn back on), and when you check for updates",
 				"alwaysOn": false
 			}
 		],
 		"collects": [
 			{
-				"what": "who pressed which button and when, and their device's IP address",
+				"what": "who opened their page, pressed a button or tried a PIN, when, and their device's IP address",
 				"about": "visitors",
 				"keptDays": 30,
 				"canDelete": true,
@@ -69,6 +69,13 @@
 				"keptDays": null,
 				"canDelete": false,
 				"where": "plugindata/fpp-remote-buttons/tailscale/identity/ (root only; deleted on uninstall)"
+			},
+			{
+				"what": "which links entered too many wrong PINs, and until when they are locked",
+				"about": "visitors",
+				"keptDays": null,
+				"canDelete": false,
+				"where": "plugindata/fpp-remote-buttons/pin-lockouts.json (cleared by the right PIN; deleted on uninstall)"
 			}
 		],
 		"sensors": [],
@@ -76,7 +83,7 @@
 		"systemChanges": [
 			{
 				"kind": "service",
-				"what": "fpp-remote-buttons.service: the button page; while you have it on, it starts at boot and runs while FPP is stopped; removed on uninstall"
+				"what": "fpp-remote-buttons.service: the button page; while you have it on, it runs whenever FPP does and stops with it; removed on uninstall"
 			},
 			{
 				"kind": "service",
@@ -84,31 +91,31 @@
 			},
 			{
 				"kind": "service",
-				"what": "fpp-remote-buttons-apply.service: applies your on/off, port, Tailscale and Cloudflare choices; removed on uninstall"
+				"what": "fpp-remote-buttons-apply.service: applies your choices when you change them and once at boot (Tailscale firewall rule); removed on uninstall"
 			},
 			{
 				"kind": "service",
-				"what": "only during a Tailscale step: fpp-remote-buttons-ts-install.service, fpp-remote-buttons-ts-up.service, fpp-remote-buttons-ts-funnel.service"
+				"what": "only while a step runs: fpp-remote-buttons-ts-install, -ts-up, -ts-funnel, -cf-install, -tailscale-update, -cloudflared-update, -apply-retry"
 			},
 			{
 				"kind": "service",
-				"what": "only if you click Install Tailscale: tailscaled (log upload off); starts at every boot and runs while FPP is stopped, until uninstall"
+				"what": "only if you click Install Tailscale: tailscaled (log upload off); runs from boot, even with FPP stopped, until uninstall; can change DNS settings"
 			},
 			{
 				"kind": "service",
-				"what": "fpp-remote-buttons-cloudflared.service: your Cloudflare tunnel; while on, it starts at boot and runs while FPP is stopped; removed on uninstall"
-			},
-			{
-				"kind": "service",
-				"what": "only while installing cloudflared: fpp-remote-buttons-cf-install.service"
+				"what": "fpp-remote-buttons-cloudflared.service: your Cloudflare tunnel; while on, it runs whenever FPP does and stops with it; removed on uninstall"
 			},
 			{
 				"kind": "network",
-				"what": "when you turn it on, the button page listens on your network on port 8098 (you can change the port)"
+				"what": "when you turn it on, the button page listens on your network on port 8098 (changeable); with a tunnel you can close it to the home network"
 			},
 			{
 				"kind": "network",
 				"what": "if you choose port forwarding: the button page (only) listens for the internet with HTTPS on port 8443 (changeable); you add the router rule"
+			},
+			{
+				"kind": "network",
+				"what": "if the plugin installed Tailscale, or you choose it: a firewall rule keeping other Tailscale devices out of FPP (SSH, ping, Funnel open)"
 			},
 			{
 				"kind": "service",
@@ -120,23 +127,23 @@
 			},
 			{
 				"kind": "tunnel",
-				"what": "if you turn it on, your own Cloudflare tunnel publishes the button page at the hostname you set in Cloudflare; the plugin warns if it publishes more"
+				"what": "if you turn it on, your Cloudflare tunnel publishes the button page at your hostname; the plugin stops it if it publishes more"
 			},
 			{
 				"kind": "package-source",
-				"what": "only if you click Install Tailscale: pkgs.tailscale.com, pinned to the tailscale package; removed on uninstall"
+				"what": "only if you click Install Tailscale: pkgs.tailscale.com, pinned to the tailscale package (or one already there); removed on uninstall"
 			},
 			{
 				"kind": "download",
-				"what": "only if you click Install Tailscale: the tailscale package and its tailscaled service, from pkgs.tailscale.com; purged on uninstall"
+				"what": "only if you click Install Tailscale, or Check for updates: the tailscale package, from pkgs.tailscale.com; purged on uninstall"
 			},
 			{
 				"kind": "package-source",
-				"what": "only if you click Install cloudflared: pkg.cloudflare.com, pinned to the cloudflared package; removed on uninstall"
+				"what": "only if you click Install cloudflared: pkg.cloudflare.com, pinned to the cloudflared package (or one already there); removed on uninstall"
 			},
 			{
 				"kind": "download",
-				"what": "only if you click Install cloudflared: the cloudflared package, from pkg.cloudflare.com; purged on uninstall"
+				"what": "only if you click Install cloudflared, or Check for updates: the cloudflared package, from pkg.cloudflare.com; purged on uninstall"
 			},
 			{
 				"kind": "service",
@@ -148,7 +155,7 @@
 			}
 		],
 		"closedCode": false,
-		"other": "Anyone who has a person's link can press that person's buttons without a password; links can be revoked at any time. The plugin's settings endpoints under /api/plugin/fpp-remote-buttons are reachable like FPP's own pages (no password by default): they can create links, turn the button page and remote access on or off, and press a button (the Buttons tab's Trigger test, which can stop the show or take the buttons off the internet). They refuse requests without the plugin page's own header, so other web sites can't call them from a visitor's browser. A Cloudflare tunnel token, or a DuckDNS or Cloudflare API token for port forwarding, that you paste is kept in the plugin's data folder, readable only by the fpp user, and deleted on uninstall. Names you give the people you invite are kept with the plugin's settings until you remove them. Pause buttons use small dark playlists named RemoteButtons_Pause_<minutes>, which the plugin creates and removes on uninstall. Install copies three sample announcement clips into the music folder (music/RemoteButtons/); it never overwrites a file you put there, and uninstall removes only the clips you haven't changed. With port forwarding, your home's public IP address is in public DNS under the name you chose, and uninstall leaves that DNS record at your provider for you to delete. A Reinstall keeps only the plugin's settings and data folder; Tailscale or cloudflared, if the plugin installed them, are removed and come back (same Tailscale identity) when you click Turn back on, which is also needed after an FPP OS upgrade. Until then the button page and remote access stay off. Every device on your Tailscale tailnet can reach this player, FPP's own pages included; the Remote access tab explains how to lock that down in Tailscale's access policy."
+		"other": "Activity is kept for 30 days unless you change it (up to 365). Anyone who can open FPP can read people's links and the activity log. Anyone who has a person's link can press that person's buttons without a password; links can be revoked at any time. The plugin's settings endpoints under /api/plugin/fpp-remote-buttons are reachable like FPP's own pages (no password by default): they can create links, turn the button page and remote access on or off, and press a button (the Buttons tab's Trigger test, which can stop the show or take the buttons off the internet). They refuse requests without the plugin page's own header, so other web sites can't call them from a visitor's browser. A Cloudflare tunnel token, or a DuckDNS or Cloudflare API token for port forwarding, that you paste is kept in the plugin's data folder, readable only by the fpp user, and deleted on uninstall. Names you give the people you invite are kept with the plugin's settings until you remove them. Your Cloudflare account decides what your tunnel publishes; anyone who can sign in to it could publish FPP or your home network, so the plugin stops the tunnel if it publishes more than the button page. Use two-factor sign-in. Pause buttons use small dark playlists named fpp-remote-buttons_Pause_<minutes>, which the plugin creates; uninstall removes those you haven't edited. Install copies three sample announcement clips into the music folder (music/fpp-remote-buttons-*.mp3); it never overwrites a file you put there, and uninstall removes only the clips you haven't changed. With port forwarding, your home's public IP address is in public DNS under the name you chose, and uninstall leaves that DNS record at your provider for you to delete. A Reinstall keeps only the plugin's settings and data folder; Tailscale or cloudflared, if the plugin installed them, are removed and come back (same Tailscale identity) when you click Turn back on, which is also needed after an FPP OS upgrade. Until then the button page and remote access stay off. Uninstall leaves Tailscale or cloudflared installed if something else on the player uses them. Other Tailscale devices can reach this player unless you keep them out of FPP; the plugin does that by default when it installs Tailscale."
 	},
 	"dependencies": {
 		"packages": [
