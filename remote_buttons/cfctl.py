@@ -4,9 +4,11 @@
 
 The owner creates a tunnel in their Cloudflare dashboard and pastes its token; the plugin runs
 cloudflared with it (fpp-remote-buttons-cloudflared.service, started by scripts/apply.sh as root).
-The tunnel's routes ("public hostnames") live in the owner's Cloudflare account. cloudflared logs
-them, as JSON, each time they change, so this module reads the public address from that log
-instead of asking for it, and warns about any route that leads somewhere other than the button page.
+The tunnel's routes ("public hostnames") live in the owner's Cloudflare account. cloudflared reports
+its connections and its current routes on a local address only this player can reach (--metrics,
+below), so this module reads the public address from there, and reports any route that leads
+somewhere other than the button page. The button page's safety switch (breaker.py) reads the same,
+every 30 seconds, and stops the tunnel if it publishes anything else.
 
 This module never changes anything and never returns the token.
 """
@@ -23,6 +25,9 @@ UNIT = "fpp-remote-buttons-cloudflared.service"
 INSTALL_JOB = "fpp-remote-buttons-cf-install.service"
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "[::1]")
 TOKEN = re.compile(r"eyJ[A-Za-z0-9+/_=-]{40,}")
+# cloudflared's local status address (its --metrics flag in the unit): 127.0.0.1 only, outside the
+# 20241-20245 range a cloudflared of the owner's own picks by default.
+METRICS = os.environ.get("REMOTE_BUTTONS_CF_METRICS", "127.0.0.1:20249")
 
 
 def cloudflared_bin():
@@ -100,32 +105,47 @@ def routes(config, port):
     return url, others
 
 
-def parse_log(text):
-    """cloudflared's JSON log (one object a line) -> connections, the last configuration, last error."""
-    connected, config, error = 0, None, None
-    for line in text.splitlines():
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            if line.strip():
-                error = line.strip()[-300:]     # e.g. a fatal message printed before logging starts
-            continue
-        if not isinstance(entry, dict):
-            continue
-        msg, level = entry.get("message", ""), entry.get("level", "")
-        if msg == "Registered tunnel connection":
-            connected += 1
-            error = None
-        elif msg in ("Unregistered tunnel connection", "Connection terminated") and connected:
-            connected -= 1
-        elif msg == "Updated to new configuration":
-            try:
-                config = json.loads(entry.get("config") or "{}")
-            except ValueError:
-                pass
-        elif level in ("error", "fatal"):
-            error = (msg + (": " + entry["error"] if entry.get("error") else ""))[-300:]
-    return max(connected, 0), config, error
+def metrics(path):
+    """One JSON answer from cloudflared's local status address, or None (not running, not ready)."""
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"http://{METRICS}{path}", timeout=3) as r:
+            return json.loads(r.read(500000))
+    except Exception:
+        return None
+
+
+def live():
+    """(connections, configuration) from the running tunnel: its /ready and /config answers."""
+    ready = metrics("/ready") or {}
+    conf = metrics("/config")
+    if isinstance(conf, dict) and isinstance(conf.get("config"), dict):
+        conf = conf["config"]                  # {"version": n, "config": {"ingress": [...], ...}}
+    try:
+        connections = int(ready.get("readyConnections") or 0) if isinstance(ready, dict) else 0
+    except (TypeError, ValueError):
+        connections = 0
+    return connections, (conf if isinstance(conf, dict) else None)
+
+
+def published(config, port):
+    """Our public URL (or None) and everything else the tunnel publishes, private networks included."""
+    url, others = routes(config, port)
+    if ((config or {}).get("warp-routing") or {}).get("enabled"):
+        others.append({"hostname": "(private network routes)", "path": "",
+                       "service": "your home network, through Cloudflare WARP"})
+    return url, others
+
+
+def last_problem():
+    """cloudflared's last warning or error, from the system journal (fpp may read it: group adm)."""
+    try:
+        out = subprocess.run(["journalctl", "-u", UNIT, "-n", "30", "-o", "cat", "-p", "warning", "--no-pager"],
+                             capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    lines = [line.strip() for line in out.splitlines() if line.strip() and not line.startswith("-- ")]
+    return lines[-1][-300:] if lines else None
 
 
 def decode_token(raw):
@@ -167,9 +187,9 @@ def status(data_dir, port):
     result["running"] = job_active(UNIT)
     if not result["running"]:
         return result
-    connected, config, error = parse_log(read(cf_dir / "tunnel.log", 200000))
-    url, others = routes(config, port)
-    result.update(connections=connected, error=error if not connected else None,
+    connected, config = live()
+    url, others = published(config, port)
+    result.update(connections=connected, error=last_problem() if not connected else None,
                   configured=config is not None, url=url, others=others,
                   on=bool(connected and url))
     return result

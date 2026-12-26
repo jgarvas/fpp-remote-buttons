@@ -136,6 +136,8 @@
     var badge = $('#rb-status');
     if (state.running) {
       badge.text('Running').attr('class', 'badge text-bg-success');
+    } else if (state.enabled && state.fppd === false) {
+      badge.text('Waiting for FPP to start').attr('class', 'badge text-bg-secondary');
     } else if (state.enabled) {
       badge.text('Starting… or failed: see the plugin log').attr('class', 'badge text-bg-warning');
     } else {
@@ -166,6 +168,8 @@
       add('todo', 'Waiting for you to click <b>Turn back on</b> (above), after a Reinstall or an FPP upgrade.');
     } else if (!state.enabled) {
       add('todo', 'Remote Buttons is off. Turn it on with the switch above.');
+    } else if (!state.running && state.fppd === false) {
+      add('info', 'FPP is stopped, so the button page and remote access are off too. They come back when FPP starts.');
     } else if (!state.running) {
       add('warn', 'Remote Buttons is starting, or failed to start. If this stays, see the plugin log (Help &gt; Logs).');
     } else {
@@ -1061,6 +1065,14 @@
     if (r.cloudflare && r.cloudflare.token && r.cloudflare.token.saved) { kept.push('your Cloudflare tunnel token is kept'); }
     if (r.portforward && r.portforward.configured) { kept.push('your port forwarding name and certificate are kept'); }
     $('#rb-home-note').text(kept.length ? kept.join('; ') + ' on this player; only the button page\'s public address is off.' : '');
+    // Moved away from Tailscale but still connected: FPP can still be opened from the tailnet; offer to disconnect.
+    var tsOn = r.installed && r.state === 'Running' && mode !== 'tailscale';
+    $('#rb-ts-elsewhere').prop('hidden', !tsOn).html(tsOn ? '<div class="alert alert-secondary mb-0"><p class="mb-2"><b>This player is still ' +
+      'connected to Tailscale.</b> ' + (r.firewall === 'block' ? 'Your other Tailscale devices can\'t open FPP here (SSH still works).' :
+      'Your other Tailscale devices can still open FPP\'s pages here without a password.') + ' Disconnect it if you no longer need it' +
+      (r.fpp_tailscale_plugin || !r.installed_by_plugin ? '; other things on this player may use it, such as ' +
+        (r.fpp_tailscale_plugin ? 'the Tailscale plugin.' : 'your own access over Tailscale.') : '.') + '</p>' +
+      '<button type="button" class="buttons btn-outline-secondary btn-sm rb-ts-do" data-action="ts-disconnect">Disconnect from Tailscale</button></div>' : '');
     if (mode === 'tailscale') { renderTailscale(r); }
     if (mode === 'cloudflare') { renderCloudflare(r); }
     if (mode === 'portforward') { renderPortForward(r); }
@@ -1168,21 +1180,53 @@
     // What being on a tailnet means, and the optional lockdown (content.php, #rb-ts-lock).
     var extra = '';
     if (connected) {
-      var locked = (r.tags || []).indexOf('tag:remote-buttons') >= 0;
-      extra = locked ?
-        '<div class="alert alert-success mt-3 mb-0"><b>Locked down.</b> This player is tagged <code>tag:remote-buttons</code>. If your ' +
-          'access policy follows the guide, only what you chose in it can reach this player, and Funnel still publishes the button page. ' +
-          '<button type="button" class="btn btn-link p-0 align-baseline" data-bs-toggle="modal" data-bs-target="#rb-ts-lock">See the steps</button></div>' :
-        '<div class="alert alert-secondary mt-3 mb-0"><p class="mb-2"><b>Your tailnet can reach this whole player.</b> Funnel publishes only ' +
-          'the button page to the internet, but every device on your tailnet, and anyone you share this player with, can open FPP\'s own ' +
-          'pages here without a password, as someone on your home network can.</p>' +
-          '<button type="button" class="buttons btn-outline-primary" data-bs-toggle="modal" data-bs-target="#rb-ts-lock">' +
-          'Lock this player down on your tailnet</button></div>';
+      extra = tailnetBox(r, button);
       extra += '<p class="small text-body-secondary mt-2 mb-0">' + (r.installed_by_plugin ?
         (r.logs_off ? 'Log upload to Tailscale is turned off on this player.' : 'Turning off log upload to Tailscale…') :
         'You installed Tailscale yourself, so its settings, including log upload to Tailscale, stay as you set them.') + '</p>';
+      // One Tailscale connection for everything on this player: say so when something else uses it too.
+      if (r.fpp_tailscale_plugin || !r.installed_by_plugin) {
+        extra += '<div class="alert alert-warning mt-3 mb-0"><b>This Tailscale connection is shared.</b> ' +
+          (r.fpp_tailscale_plugin ? 'The Tailscale plugin uses it too. ' : 'It was set up outside Remote Buttons, and other things may use it. ') +
+          'Signing this player out, disconnecting it or renaming it there also breaks people\'s links here. Remote Buttons only ' +
+          'turns its own Funnel link on and off, and leaves Tailscale installed when it is uninstalled.</div>';
+      }
     }
     $('#rb-ts-extra').html(extra);
+  }
+
+  // Other Tailscale devices and FPP. "Locked down" only when the plugin's own block is in place, which it
+  // checks; a tag alone can't be confirmed from here (the access policy lives in the owner's account).
+  function tailnetBox(r, button) {
+    var fw = r.firewall, tagged = (r.tags || []).indexOf('tag:remote-buttons') >= 0;
+    var guide = '<button type="button" class="btn btn-link p-0 align-baseline" data-bs-toggle="modal" data-bs-target="#rb-ts-lock">';
+    if (r.userspace) {
+      return '<div class="alert alert-danger mt-3 mb-0"><b>Tailscale runs in userspace networking mode here.</b> In this mode your other ' +
+        'Tailscale devices reach FPP as if from the player itself, so FPP\'s UI password doesn\'t apply and no firewall rule can keep them out. ' +
+        'Remote Buttons doesn\'t connect or turn on Funnel in this mode. Change tailscaled\'s settings (remove ' +
+        '<code>--tun=userspace-networking</code>) to use it.</div>';
+    }
+    if (fw === 'block') {
+      return '<div class="alert alert-success mt-3 mb-0"><p class="mb-2"><b>Locked down.</b> Your other Tailscale devices can\'t open FPP\'s ' +
+        'pages or fppd on this player. SSH still works, and Funnel still publishes the button page.</p>' +
+        button('ts-fpp-allow', 'Let my Tailscale devices open FPP', 'btn-outline-secondary btn-sm') + '</div>';
+    }
+    if (fw === 'ask') {
+      return '<div class="alert alert-warning mt-3 mb-0"><p class="mb-2"><b>Should your other Tailscale devices be able to open FPP here?</b> ' +
+        'Right now every device on your tailnet can open FPP\'s pages on this player without a password. This Tailscale was set up outside ' +
+        'Remote Buttons, so nothing changes until you choose. Blocking keeps SSH working, but you can no longer manage FPP from those devices.</p>' +
+        button('ts-fpp-block', 'Block FPP from them (recommended)', 'btn-primary btn-sm') + ' ' +
+        button('ts-fpp-allow', 'Let them open FPP', 'btn-outline-secondary btn-sm') + '</div>';
+    }
+    var why = fw === 'unavailable' ? '<p class="mb-2">Remote Buttons couldn\'t add its block on this player (iptables isn\'t available). ' +
+      'Use Tailscale\'s access policy instead: ' + guide + 'see the steps</button>.</p>' : '';
+    return '<div class="alert alert-secondary mt-3 mb-0"><p class="mb-2"><b>Your tailnet can reach this whole player.</b> Funnel publishes only ' +
+      'the button page to the internet, but every device on your tailnet, and anyone you share this player with, can open FPP\'s own ' +
+      'pages here without a password, as someone on your home network can.</p>' + why +
+      (tagged ? '<p class="mb-2">This player is tagged <code>tag:remote-buttons</code>, but Remote Buttons can\'t read your access policy ' +
+        'from here, so it can\'t tell whether the tag keeps other devices out.</p>' : '') +
+      (fw === 'unavailable' ? '' : button('ts-fpp-block', 'Block FPP from my Tailscale devices', 'btn-outline-primary btn-sm') + ' ') +
+      guide + 'Or lock it down in Tailscale\'s access policy</button></div>';
   }
 
   // Cloudflare Tunnel as four steps, like Tailscale's: account, install, the tunnel's token, publish.
@@ -1568,7 +1612,7 @@
           state.enabled = r.enabled; state.running = r.running; state.port = r.port;
           renderPage(); renderLinks(); renderRemote();
           toast(r.running ? 'Remote Buttons is on.' : r.enabled ? 'Turning on… this takes a few seconds.' : 'Remote Buttons is off.');
-          if (r.enabled && !r.running) { setTimeout(refresh, 4000); }
+          if (r.enabled && !r.running && r.fppd !== false) { setTimeout(refresh, 4000); }
         }, function (msg) { fail(msg); renderPage(); })
         .always(function () { if (btn) { btn.prop('disabled', false); } });
     };
@@ -1832,9 +1876,16 @@
       };
       reader.readAsText(f);
     });
-    $('#rb-ts-steps').on('click', '.rb-ts-do', function () {
-      var action = $(this).data('action');
+    $(document).on('click', '#rb-ts-steps .rb-ts-do, #rb-ts-extra .rb-ts-do, #rb-ts-elsewhere .rb-ts-do', function () {
+      var action = $(this).data('action'), shared = remote && (remote.fpp_tailscale_plugin || !remote.installed_by_plugin);
       if (action === 'funnel-on' && !confirm('Publish the button page on the internet? Anyone with a person\'s link can then press their buttons from anywhere.')) { return; }
+      if (action === 'ts-fpp-block' && !confirm('Block FPP from your other Tailscale devices? You won\'t be able to open FPP\'s pages here from them ' +
+          'any more (SSH still works, and people\'s links still work).')) { return; }
+      if (action === 'ts-fpp-allow' && !confirm('Let your other Tailscale devices open FPP here? They can then use FPP\'s pages and settings ' +
+          'without a password, as someone on your home network can.')) { return; }
+      if (action === 'ts-disconnect' && !confirm('Disconnect this player from Tailscale? ' + (shared ? 'Everything else on this player that uses ' +
+          'Tailscale (' + (remote.fpp_tailscale_plugin ? 'the Tailscale plugin, ' : '') + 'and your own access over Tailscale) loses it too. ' : '') +
+          'It stays signed in; Connect brings it back.')) { return; }
       remoteAction(action);
     });
     $('.rb-risk').on('change', function () {

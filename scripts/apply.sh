@@ -14,6 +14,8 @@
 #   RemoteButtonsPF = 1 / 0, RemoteButtonsPFPort   port forwarding: the button page serves HTTPS on that port
 #   RemoteButtonsPFSetup = <number>            new port forwarding settings: check the address and certificate now
 #   RemoteButtonsRestore = <number>            "Turn back on" after a Reinstall or FPP OS upgrade
+#   RemoteButtonsTailnetFPP = block / allow    whether other Tailscale devices may open FPP on this player
+#   RemoteButtonsTailscaleDisconnect = <number> disconnect this player from Tailscale (tailscale down)
 #   (and plugindata/.../breaker.json)          the safety switch: off while "tripped" is true
 #   (and plugindata/.../restore-pending)       after a Reinstall or OS upgrade: everything that faces the
 #                                              network stays off until the owner clicks "Turn back on"
@@ -64,6 +66,9 @@ fi
 paused=""
 if [ -f "$DATA/restore-pending" ]; then paused=1; fi
 enabled() { if [ -z "$paused" ] && [ "$(setting RemoteButtonsEnabled)" = "1" ]; then echo 1; else echo 0; fi; }
+# The button page, its public ways in and the tunnel run only while FPP does (their units are part of
+# fppd.service, so they stop and start with it). While FPP is stopped they're stopped but stay enabled.
+fppd_up() { systemctl is-active --quiet fppd.service; }
 t() { if command -v timeout >/dev/null; then timeout "$@"; else shift; "$@"; fi; }   # bounded: a hung daemon can't hang this script
 
 # systemd ignores a change to a watched file while this script runs, and doesn't start it again
@@ -117,7 +122,14 @@ fi
 
 # --- The button page ---------------------------------------------------------------------
 applied="${DATA}/.applied"          # what was last applied; fpp_install.sh removes it to force a restart
-if [ "$(enabled)" = "1" ]; then
+if [ "$(enabled)" = "1" ] && ! fppd_up; then
+    # Waits for FPP: stopped, but left enabled, so it starts again with fppd.
+    if systemctl is-active --quiet "$SERVICE"; then
+        systemctl stop "$SERVICE" 2>/dev/null
+        log "button page stopped while FPP is stopped; it starts again with FPP"
+    fi
+    systemctl enable "$SERVICE" 2>/dev/null
+elif [ "$(enabled)" = "1" ]; then
     want="on $PORT${pf_port:+ https $pf_port}"
     if [ "$(cat "$applied" 2>/dev/null)" != "$want" ] || ! systemctl is-active --quiet "$SERVICE"; then
         systemctl enable "$SERVICE" 2>/dev/null
@@ -157,9 +169,44 @@ supported_debian() {   # the releases the plugin installs Tailscale or cloudflar
 # --- Tailscale ------------------------------------------------------------------------------
 py() { (cd "$HERE" && python3 -m remote_buttons.tsctl "$@"); }
 ts_state() { t 20 tailscale status --json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("BackendState",""))' 2>/dev/null; }
+# Userspace networking (tailscaled --tun=userspace-networking): tailnet devices then reach FPP as if
+# from the player itself, so FPP's UI password doesn't apply and no firewall rule can tell them apart.
+ts_userspace() { [ "$(t 20 tailscale status --json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("TUN"))' 2>/dev/null)" = "False" ]; }
+
+# Other Tailscale devices and FPP. Tailscale's own rules accept everything from tailscale0 in the
+# filter table, so the block sits earlier, in the mangle table's INPUT (which Tailscale leaves alone).
+# It drops new connections from tailnet devices except SSH, ping and Funnel's HTTPS ports (Funnel's
+# visitors arrive over tailscale0 to tailscaled itself, which serves only the button page there).
+TS_FW=fpp-rb-tailnet
+tailnet_fw() {   # tailnet_fw on|off|check
+    local ipt icmp ok=0
+    for ipt in iptables ip6tables; do
+        command -v "$ipt" >/dev/null || continue
+        icmp=icmp; [ "$ipt" = ip6tables ] && icmp=ipv6-icmp
+        case "$1" in
+            on)
+                "$ipt" -w 5 -t mangle -N "$TS_FW" 2>/dev/null || "$ipt" -w 5 -t mangle -F "$TS_FW"
+                "$ipt" -w 5 -t mangle -A "$TS_FW" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+                "$ipt" -w 5 -t mangle -A "$TS_FW" -p tcp -m multiport --dports 22,443,8443,10000 -j RETURN
+                "$ipt" -w 5 -t mangle -A "$TS_FW" -p "$icmp" -j RETURN
+                "$ipt" -w 5 -t mangle -A "$TS_FW" -j DROP
+                "$ipt" -w 5 -t mangle -C INPUT -i tailscale0 -j "$TS_FW" 2>/dev/null \
+                    || "$ipt" -w 5 -t mangle -I INPUT -i tailscale0 -j "$TS_FW" ;;
+            off)
+                while "$ipt" -w 5 -t mangle -D INPUT -i tailscale0 -j "$TS_FW" 2>/dev/null; do :; done
+                "$ipt" -w 5 -t mangle -F "$TS_FW" 2>/dev/null; "$ipt" -w 5 -t mangle -X "$TS_FW" 2>/dev/null ;;
+            check)
+                "$ipt" -w 5 -t mangle -C INPUT -i tailscale0 -j "$TS_FW" 2>/dev/null || return 1 ;;
+        esac
+        ok=1
+    done
+    [ "$ok" = 1 ]
+}
 
 # Install, only when asked and only if missing. Never part of fpp_install.sh (guidelines 4.4, 14.14).
-if [ -z "$paused" ] && [ "$(setting RemoteButtonsTailscaleInstall)" = "1" ] && ! command -v tailscale >/dev/null \
+# (removed-by-reinstall: a Reinstall took away the Tailscale the plugin had installed; it comes back.)
+if [ -z "$paused" ] && { [ "$(setting RemoteButtonsTailscaleInstall)" = "1" ] || [ -f "$TS_DIR/removed-by-reinstall" ]; } \
+        && ! command -v tailscale >/dev/null \
         && ! systemctl is-active --quiet fpp-remote-buttons-ts-install.service; then
     if supported_debian; then
         log "installing Tailscale from pkgs.tailscale.com"
@@ -193,7 +240,34 @@ if command -v tailscale >/dev/null && [ -f "$TS_DIR/installed-by-plugin" ]; then
     fi
 fi
 
+# Other Tailscale devices and FPP: blocked by default on a Tailscale the plugin installed. On one the
+# owner (or another plugin) set up, nothing changes until the owner chooses on the Remote access tab.
+tailnet_choice="$(setting RemoteButtonsTailnetFPP)"
+case "$tailnet_choice" in block|allow) ;; *) tailnet_choice="" ;; esac
+if [ -z "$tailnet_choice" ] && [ -f "$TS_DIR/installed-by-plugin" ]; then tailnet_choice=block; fi
+if command -v tailscale >/dev/null && [ "$tailnet_choice" = block ]; then
+    if ! tailnet_fw check; then
+        if tailnet_fw on && tailnet_fw check; then
+            log "Tailscale: other Tailscale devices can no longer open FPP on this player (SSH still can)"
+        fi
+    fi
+    if tailnet_fw check; then put "$TS_DIR/firewall.state" "block"; else put "$TS_DIR/firewall.state" "unavailable"; fi
+elif tailnet_fw check 2>/dev/null; then
+    tailnet_fw off && log "Tailscale: other Tailscale devices can open FPP on this player again"
+    put "$TS_DIR/firewall.state" "${tailnet_choice:-ask}"
+elif command -v tailscale >/dev/null; then
+    put "$TS_DIR/firewall.state" "${tailnet_choice:-ask}"
+fi
+
 if command -v tailscale >/dev/null; then
+    # Disconnect: once per click. "tailscale down" keeps the sign-in, so Connect brings it back.
+    want_down="$(setting RemoteButtonsTailscaleDisconnect)"
+    case "$want_down" in *[!0-9]*) want_down="" ;; esac
+    if [ -n "$want_down" ] && [ "$want_down" != "$(cat "$TS_DIR/disconnect.done" 2>/dev/null)" ]; then
+        put "$TS_DIR/disconnect.done" "$want_down"
+        t 20 tailscale down >/dev/null 2>&1 && log "Tailscale: disconnected this player"
+    fi
+
     # Log in: each click on Connect writes a new number; act once per number, only if needed.
     want_connect="$(setting RemoteButtonsTailscaleConnect)"
     case "$want_connect" in *[!0-9]*) want_connect="" ;; esac
@@ -210,6 +284,9 @@ if command -v tailscale >/dev/null; then
                 fi
                 if [ "$(ts_state)" = "Running" ]; then
                     log "Tailscale already signed in"
+                elif ts_userspace; then
+                    put "$TS_DIR/up.out" "Not connecting: this player's Tailscale runs in userspace networking mode, where your other Tailscale devices reach FPP as if from the player itself, without FPP's password. Change tailscaled's settings first."
+                    log "Tailscale: not connecting in userspace networking mode"
                 else
                     job fpp-remote-buttons-ts-up "$TS_DIR" up.out /usr/bin/timeout 900 tailscale up
                 fi
@@ -232,6 +309,15 @@ if command -v tailscale >/dev/null; then
     if [ "$want_funnel" = "1" ] && [ "$(enabled)" != "1" ]; then
         want_funnel=0
         safety=" because Remote Buttons is off"
+    fi
+    if [ "$want_funnel" = "1" ] && ! fppd_up; then
+        want_funnel=0
+        safety=" while FPP is stopped"
+    fi
+    if [ "$want_funnel" = "1" ] && ts_userspace; then
+        want_funnel=0
+        safety=" (userspace networking mode)"
+        put "$TS_DIR/funnel.out" "Funnel stays off: this player's Tailscale runs in userspace networking mode, where your other Tailscale devices reach FPP as if from the player itself, without FPP's password."
     fi
     if [ "$want_funnel" = "1" ] && [ "$(ts_state)" = "Running" ]; then
         mine="$(py ours "$PORT")"
@@ -280,7 +366,8 @@ fi
 
 # --- Cloudflare Tunnel ----------------------------------------------------------------------
 # Install, only when asked and only if missing. Never part of fpp_install.sh (guidelines 4.4, 14.14).
-if [ -z "$paused" ] && [ "$(setting RemoteButtonsCloudflareInstall)" = "1" ] && ! command -v cloudflared >/dev/null \
+if [ -z "$paused" ] && { [ "$(setting RemoteButtonsCloudflareInstall)" = "1" ] || [ -f "$CF_DIR/removed-by-reinstall" ]; } \
+        && ! command -v cloudflared >/dev/null \
         && ! systemctl is-active --quiet fpp-remote-buttons-cf-install.service; then
     if supported_debian; then
         log "installing cloudflared from pkg.cloudflare.com"
@@ -298,10 +385,15 @@ if [ "$want_cf" = "1" ] && [ "$ACCESS" != "cloudflare" ]; then want_cf=0; cf_why
 if [ "$want_cf" = "1" ] && [ "$tripped" = "1" ]; then want_cf=0; cf_why=" by the safety switch"; fi
 if [ "$want_cf" = "1" ] && [ "$(enabled)" != "1" ]; then want_cf=0; cf_why=" because Remote Buttons is off"; fi
 cf_applied="$CF_DIR/.applied"       # the token last started with (its checksum), so a new one restarts it
-if [ "$want_cf" = "1" ] && command -v cloudflared >/dev/null && [ -s "$CF_DIR/token.env" ]; then
+if [ "$want_cf" = "1" ] && ! fppd_up; then
+    # Waits for FPP, like the button page: stopped but left enabled, so it starts again with fppd.
+    if systemctl is-active --quiet "$CF_UNIT"; then
+        systemctl stop "$CF_UNIT" 2>/dev/null
+        log "Cloudflare tunnel stopped while FPP is stopped; it starts again with FPP"
+    fi
+elif [ "$want_cf" = "1" ] && command -v cloudflared >/dev/null && [ -s "$CF_DIR/token.env" ]; then
     sum="$(cksum < "$CF_DIR/token.env")"
     if [ "$(cat "$cf_applied" 2>/dev/null)" != "$sum" ] || ! systemctl is-active --quiet "$CF_UNIT"; then
-        out_file "$CF_DIR" tunnel.log
         systemctl enable "$CF_UNIT" 2>/dev/null
         if systemctl restart "$CF_UNIT"; then
             log "Cloudflare tunnel on"

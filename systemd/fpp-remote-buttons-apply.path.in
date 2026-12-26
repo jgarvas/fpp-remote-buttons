@@ -6,6 +6,8 @@ Description=Remote Buttons for FPP: watch the on/off settings and the safety swi
 PathChanged=@MEDIADIR@/config/plugin.fpp-remote-buttons
 # The safety switch writes this when it takes the button page off the internet, and again when it clears.
 PathChanged=@MEDIADIR@/plugindata/fpp-remote-buttons/breaker.json
+# The button page writes this each time it starts (for example with FPP), so Funnel comes back.
+PathChanged=@MEDIADIR@/plugindata/fpp-remote-buttons/page-started
 Unit=fpp-remote-buttons-apply.service
 
 [Install]

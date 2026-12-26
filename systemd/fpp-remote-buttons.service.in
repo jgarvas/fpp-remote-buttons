@@ -1,9 +1,12 @@
 # Installed by scripts/fpp_install.sh from systemd/fpp-remote-buttons.service.in.
 # Enabled and started only by scripts/apply.sh, after the owner turns the button page on.
+# Part of FPP: it stops when fppd stops and, while enabled, starts again with it (the show buttons
+# can't work without the show). No ordering against fppd, so FPP's own stop never waits for it.
 [Unit]
 Description=Remote Buttons for FPP: the button page for invited people
-After=network-online.target fppd.service
+After=network-online.target
 Wants=network-online.target
+PartOf=fppd.service
 
 [Service]
 User=fpp
@@ -13,6 +16,10 @@ Environment=LOGDIR=@LOGDIR@ PYTHONDONTWRITEBYTECODE=1
 ExecStart=/usr/bin/python3 -m remote_buttons.serve --data @MEDIADIR@/plugindata/fpp-remote-buttons --plugin-config @MEDIADIR@/config/plugin.fpp-remote-buttons
 Restart=on-failure
 RestartSec=5
+# Whenever the button page stops (FPP stopped, turned off, restarting), its Tailscale Funnel entry
+# goes too; as root ("+"), quickly. When it starts again, it tells the apply service
+# (plugindata/.../page-started), which turns Funnel back on if that's still allowed.
+ExecStopPost=+/bin/bash @PLUGINDIR@/scripts/public-off.sh
 # Low priority, so it never competes with the show.
 Nice=10
 # Never more than one CPU core, whatever arrives from the internet. A whole core rather than half:
@@ -36,4 +43,4 @@ RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 CapabilityBoundingSet=
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=fppd.service

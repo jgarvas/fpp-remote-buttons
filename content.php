@@ -214,6 +214,9 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
       <div id="rb-remote-warn" class="alert alert-warning" hidden><b>Remote Buttons is off</b> (Status tab), so nothing is reachable, from home or from the internet.
         Your choices here are kept and take effect when you turn it back on.</div>
 
+      <!-- Tailscale still connected while another way in (or none) is chosen: the owner may disconnect it. -->
+      <div id="rb-ts-elsewhere" class="mb-3" hidden></div>
+
       <div class="rb-access" data-mode="home" hidden>
         <div class="card"><div class="card-body">
           <h5 class="card-title">Home network only</h5>
@@ -261,7 +264,11 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
             <li>The tunnel itself is yours: you create it in your Cloudflare account and paste its token here. The token stays on this player,
               readable only by FPP's user, and is deleted when you uninstall the plugin. The tunnel stays in your Cloudflare account until you delete it there.</li>
             <li><b>Connect the tunnel</b> runs it as its own locked-down service. It connects out to Cloudflare; nothing is opened on your router.
-              While it's on, it starts at every boot and keeps running while FPP is stopped.</li>
+              While it's on, it runs whenever FPP does, and stops when FPP stops.</li>
+            <li><b>Your Cloudflare account decides what the tunnel publishes.</b> Anyone who can sign in to it could add a route to FPP's own pages,
+              SSH or your home network, and FPP's UI password wouldn't help, because the tunnel runs on this player. Remote Buttons checks the routes
+              every 30 seconds and stops the tunnel, with an alert, if it publishes anything but the button page. Use two-factor sign-in on your
+              Cloudflare account.</li>
             <li>After a Reinstall or an FPP OS upgrade, <b>Turn back on</b> (Status tab) reinstalls cloudflared, if the plugin had installed it,
               and reconnects with the token you saved.</li>
             <li>Which address leads where is set in Cloudflare (the tunnel's public hostname). This page shows those routes and warns you if the

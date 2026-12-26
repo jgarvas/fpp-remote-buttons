@@ -16,13 +16,16 @@ TOKEN = base64.b64encode(json.dumps({"a": "0123abcd", "t": TUNNEL, "s": "c2VjcmV
 UNIT = "fpp-remote-buttons-cloudflared.service"
 
 
-def log_line(message, **fields):
-    return json.dumps({"level": fields.pop("level", "info"), "message": message, **fields})
+def config(*rules, warp=False):
+    """What cloudflared's local /config answers: its current remotely managed configuration."""
+    return {"ingress": list(rules) + [{"service": "http_status:404"}], "warp-routing": {"enabled": warp}}
 
 
-def config_line(*rules):
-    config = {"ingress": list(rules) + [{"service": "http_status:404"}], "warp-routing": {"enabled": False}}
-    return log_line("Updated to new configuration", version=3, config=json.dumps(config))
+def tunnel(monkeypatch, connections, conf):
+    """Stands in for cloudflared's local status address (/ready and /config)."""
+    answers = {"/ready": {"status": 200, "readyConnections": connections},
+               "/config": {"version": 3, "config": conf} if conf is not None else None}
+    monkeypatch.setattr(cfctl, "metrics", lambda path: answers.get(path))
 
 
 OURS = {"hostname": "lights.example.com", "service": "http://127.0.0.1:8098", "originRequest": {}}
@@ -46,14 +49,17 @@ def test_routes_finds_our_address_and_flags_everything_else():
     assert url is None and others[0]["path"] == "/admin"
 
 
-def test_parse_log():
-    text = "\n".join([log_line("Starting tunnel"), log_line("Registered tunnel connection", connIndex=0),
-                      log_line("Registered tunnel connection", connIndex=1), config_line(OURS)])
-    connected, config, error = cfctl.parse_log(text)
-    assert connected == 2 and config["ingress"][0]["hostname"] == "lights.example.com" and error is None
-    bad = log_line("Couldn't start tunnel", level="error", error="Unauthorized: Invalid tunnel secret")
-    assert cfctl.parse_log(bad)[2] == "Couldn't start tunnel: Unauthorized: Invalid tunnel secret"
-    assert cfctl.parse_log("Provided Tunnel token is not valid.")[2] == "Provided Tunnel token is not valid."
+def test_live_reads_cloudflareds_local_status(monkeypatch):
+    tunnel(monkeypatch, 4, config(OURS))
+    connections, conf = cfctl.live()
+    assert connections == 4 and conf["ingress"][0]["hostname"] == "lights.example.com"
+    monkeypatch.setattr(cfctl, "metrics", lambda path: None)              # not running
+    assert cfctl.live() == (0, None)
+
+
+def test_private_network_routes_count_as_more_than_the_button_page():
+    url, others = cfctl.published(config(OURS, warp=True), 8098)
+    assert url == "https://lights.example.com/" and others[0]["hostname"] == "(private network routes)"
 
 
 def test_decode_token():
@@ -93,7 +99,7 @@ def test_status_never_returns_the_token(cf, monkeypatch):
     cf.token()
     monkeypatch.setenv("REMOTE_BUTTONS_CLOUDFLARED", cf.env["REMOTE_BUTTONS_CLOUDFLARED"])
     monkeypatch.setattr(cfctl, "job_active", lambda name: name == UNIT)
-    (cf.cf_dir / "tunnel.log").write_text("\n".join([log_line("Registered tunnel connection"), config_line(OURS, FPP_UI)]))
+    tunnel(monkeypatch, 1, config(OURS, FPP_UI))
     s = cfctl.status(cf.data, 8098)
     assert s["token"] == {"saved": True, "tunnel": TUNNEL} and TOKEN not in json.dumps(s)
     assert s["on"] and s["url"] == "https://lights.example.com/" and s["version"] == "2026.12.0"
@@ -115,7 +121,7 @@ def test_status_connected_without_a_route_is_not_public(cf, monkeypatch):
     cf.token()
     monkeypatch.setenv("REMOTE_BUTTONS_CLOUDFLARED", cf.env["REMOTE_BUTTONS_CLOUDFLARED"])
     monkeypatch.setattr(cfctl, "job_active", lambda name: name == UNIT)
-    (cf.cf_dir / "tunnel.log").write_text(log_line("Registered tunnel connection"))
+    tunnel(monkeypatch, 1, None)
     s = cfctl.status(cf.data, 8098)
     assert s["connections"] == 1 and not s["on"] and s["url"] is None
 
@@ -156,7 +162,7 @@ def test_tunnel_starts_only_with_a_token_and_remote_buttons_on(cf):
     cf.token()
     cf.run("apply.sh")
     assert f"systemctl enable {UNIT}" in cf.systemctl() and f"systemctl restart {UNIT}" in cf.systemctl()
-    assert (cf.cf_dir / "tunnel.log").exists() and "Cloudflare tunnel on" in cf.log()
+    assert "Cloudflare tunnel on" in cf.log()
 
 
 def test_tunnel_restarts_only_for_a_new_token(cf):
@@ -223,7 +229,8 @@ def test_reinstall_removes_cloudflared_but_keeps_the_token(cf):
     (cf.cf_dir / "installed-by-plugin").touch()
     assert cf.run("fpp_uninstall.sh", FPP_PLUGIN_REINSTALL="1").returncode == 0
     assert cf.calls_of("apt-get") == ["apt-get purge -y -qq cloudflared"]
-    assert (cf.cf_dir / "token.env").exists() and (cf.cf_dir / "installed-by-plugin").exists()
+    assert (cf.cf_dir / "token.env").exists() and (cf.cf_dir / "removed-by-reinstall").exists()
+    assert not (cf.cf_dir / "installed-by-plugin").exists()           # goes with the package (item 11)
     assert (cf.data / "restore-pending").exists()
 
 
@@ -246,3 +253,66 @@ def test_a_tunnel_that_wont_stop_is_reported_and_tried_again(cf, tmp_path):
     Path(f"{cf.active}.stop-fails").unlink()
     cf.run("apply.sh")
     assert not (cf.cf_dir / "stop.err").exists() and "Cloudflare tunnel off by the safety switch" in cf.log()
+
+
+def test_uninstall_leaves_cloudflared_that_has_a_service_of_its_own(cf, tmp_path):
+    # The plugin-list review (FalconChristmas/fpp-data#335), item 11.
+    cf.token()
+    (cf.cf_dir / "installed-by-plugin").touch()
+    real = (tmp_path / "bin/systemctl").read_text()
+    (tmp_path / "bin/systemctl").write_text(real.replace(
+        'echo "systemctl $*" >>', 'if [ "$1" = list-unit-files ]; then echo "cloudflared.service enabled"; exit 0; fi\necho "systemctl $*" >>', 1))
+    r = cf.run("fpp_uninstall.sh")
+    assert "Left cloudflared installed, because a cloudflared service of its own is set up" in r.stdout
+    assert "apt-get purge -y -qq cloudflared" not in cf.calls_of("apt-get")
+
+
+def test_the_tunnel_has_its_own_settings_file():
+    unit = (Path(__file__).parents[1] / "systemd/fpp-remote-buttons-cloudflared.service.in").read_text()
+    assert "--config /run/fpp-remote-buttons-cloudflared.yml" in unit
+    assert "BindReadOnlyPaths=@PLUGINDIR@/cloudflare/cloudflared.yml:" in unit
+    assert (Path(__file__).parents[1] / "cloudflare/cloudflared.yml").read_text().strip().endswith("no-autoupdate: true")
+
+
+# The plugin-list review (FalconChristmas/fpp-data#335), items 3 and 4: the routes are watched all the
+# time, from cloudflared's own status, however long the tunnel has been up.
+
+def _breaker(tmp_path):
+    from remote_buttons.breaker import Breaker
+    sent = []
+    b = Breaker(tmp_path, lambda: {}, alert=lambda title, message, *a: sent.append(title))
+    b.port = 8098
+    return b, sent
+
+
+def test_watchdog_stops_a_tunnel_that_publishes_fpp(tmp_path, monkeypatch, caplog):
+    import logging
+    caplog.set_level(logging.INFO)
+    b, sent = _breaker(tmp_path)
+    tunnel(monkeypatch, 4, config(OURS))
+    assert b.check_tunnel() is None and not b.state().get("tripped")
+    assert "Cloudflare tunnel connected (4 connections), button page at https://lights.example.com/" in caplog.text
+    tunnel(monkeypatch, 4, config(OURS, FPP_UI))                   # someone adds FPP in Cloudflare
+    assert b.check_tunnel() == "tripped"
+    st = b.state()
+    assert st["tripped"] and st["until"] is None and "fpp.example.com" in st["reason"]
+    assert sent == ["Cloudflare tunnel stopped"]
+    assert b.check_tunnel() is None and sent == ["Cloudflare tunnel stopped"]     # once
+
+
+def test_watchdog_stops_private_network_routing(tmp_path, monkeypatch):
+    b, sent = _breaker(tmp_path)
+    tunnel(monkeypatch, 2, config(OURS, warp=True))
+    assert b.check_tunnel() == "tripped" and "private network" in b.state()["reason"]
+
+
+def test_watchdog_is_quiet_when_there_is_no_tunnel(tmp_path, monkeypatch, caplog):
+    b, sent = _breaker(tmp_path)
+    monkeypatch.setattr(cfctl, "metrics", lambda path: None)
+    assert b.check_tunnel() is None and caplog.text == "" and not b.state()
+
+
+def test_the_tunnel_logs_only_warnings_to_the_journal():
+    unit = (Path(__file__).parents[1] / "systemd/fpp-remote-buttons-cloudflared.service.in").read_text()
+    assert "--metrics 127.0.0.1:20249" in unit and "--loglevel warn" in unit
+    assert "tunnel.log" not in unit and "StandardError=journal" in unit

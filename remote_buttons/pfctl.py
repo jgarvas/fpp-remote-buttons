@@ -242,7 +242,12 @@ def get_certificate(data_dir, host):
         out = subprocess.run(certbot_command(data_dir, host), capture_output=True, text=True, timeout=600,
                              env=env, cwd=str(Path(__file__).resolve().parents[1]))
     except (OSError, subprocess.TimeoutExpired) as e:
-        return f"certbot couldn't run: {e}"
+        return f"certbot couldn't run: {type(e).__name__}"
+    finally:
+        # One log for the plugin (FPP plugin guidelines 1.1): what matters from certbot's output is
+        # kept in state.json and shown; its own log folder isn't kept between runs.
+        import shutil
+        shutil.rmtree(pf_dir(data_dir) / "le-logs", ignore_errors=True)
     if out.returncode == 0:
         return None
     text = (out.stderr or out.stdout).strip()

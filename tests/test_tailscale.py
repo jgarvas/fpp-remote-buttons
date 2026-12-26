@@ -65,6 +65,18 @@ done
 exit 0
 ''')
     (bin_ / "sleep").write_text("#!/bin/bash\nexit 0\n")        # apply.sh's waits: none in tests
+    # iptables/ip6tables: only the jump from mangle INPUT is tracked (a file per family).
+    for ipt in ("iptables", "ip6tables"):
+        (bin_ / ipt).write_text(f'''#!/bin/bash
+echo "{ipt} $*" >> "{calls}"
+on="{fake}/{ipt}-on"
+case " $* " in
+  *" -C INPUT "*) [ -f "$on" ] ;;
+  *" -I INPUT "*) touch "$on" ;;
+  *" -D INPUT "*) [ -f "$on" ] && rm -f "$on" ;;
+  *) exit 0 ;;
+esac
+''')
     for name in ("systemd-run", "apt-get"):
         (bin_ / name).write_text(f'#!/bin/bash\necho "{name} $*" >> "{calls}"\n')
     for f in bin_.iterdir():
@@ -294,7 +306,10 @@ def test_reinstall_removes_tailscale_but_keeps_its_identity(ts):
     assert "tailscale logout" not in ts.calls_of("tailscale")            # same device afterwards
     assert ts.calls_of("apt-get") == ["apt-get purge -y -qq tailscale"] and not state.exists()
     assert (ts.ts_dir / "identity/tailscaled.state").read_text() == '{"key": "machine"}'
-    assert (ts.ts_dir / "installed-by-plugin").exists() and (ts.data / "restore-pending").exists()
+    assert (ts.data / "restore-pending").exists()
+    # The marker goes with the package, so a Tailscale the owner installs later is never taken for
+    # ours; removed-by-reinstall tells "Turn back on" to install it again.
+    assert not (ts.ts_dir / "installed-by-plugin").exists() and (ts.ts_dir / "removed-by-reinstall").exists()
 
 
 def test_after_a_reinstall_tailscale_waits_for_turn_back_on(ts):
@@ -394,3 +409,147 @@ def test_only_the_chosen_way_in_is_turned_on(ts):
     ts.run("apply.sh")
     assert [c for c in ts.calls_of("tailscale") if c.endswith(" off")] == ["tailscale funnel --https=443 off"]
     assert "Tailscale Funnel off because another way in is chosen" in (ts.media / "logs/plugin-fpp-remote-buttons.log").read_text()
+
+
+def test_while_fpp_is_stopped_the_page_and_funnel_wait_for_it(ts, tmp_path):
+    # Item 10: the public page doesn't outlive the show. Units are part of fppd; apply.sh never
+    # starts them while FPP is stopped, and turns Funnel off, but leaves the page enabled.
+    ts.state(RUNNING, OURS_443)
+    ts.active.touch()
+    Path(f"{ts.active}.fppd-down").touch()
+    ts.conf(RemoteButtonsAccess="tailscale", RemoteButtonsFunnel="1", RemoteButtonsEnabled="1")
+    ts.run("apply.sh")
+    calls = ts.systemctl()
+    assert "systemctl stop fpp-remote-buttons.service" in calls
+    assert "systemctl restart fpp-remote-buttons.service" not in calls
+    assert not any(c.startswith("systemctl disable") and "fpp-remote-buttons.service" in c for c in calls)
+    assert "Tailscale Funnel off while FPP is stopped" in (ts.media / "logs/plugin-fpp-remote-buttons.log").read_text()
+    Path(f"{ts.active}.fppd-down").unlink()                       # FPP starts: Funnel comes back
+    ts.state(RUNNING)
+    ts.run("apply.sh")
+    assert any("--unit=fpp-remote-buttons-ts-funnel" in c for c in ts.calls_of("systemd-run"))
+
+
+def test_public_off_removes_only_our_funnel_entry(ts):
+    serve = {"TCP": {"443": {}, "8443": {}},
+             "Web": {f"{DNS}:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3000"}}},
+                     f"{DNS}:8443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8098"}}}}}
+    ts.state(RUNNING, serve)
+    ts.conf(RemoteButtonsPort="8098")
+    assert ts.run("public-off.sh").returncode == 0
+    assert [c for c in ts.calls_of("tailscale") if c.endswith(" off")] == ["tailscale funnel --https=8443 off"]
+
+
+def test_units_are_part_of_fppd():
+    root = Path(__file__).parents[1] / "systemd"
+    for unit in ("fpp-remote-buttons.service.in", "fpp-remote-buttons-cloudflared.service.in"):
+        text = (root / unit).read_text()
+        assert "PartOf=fppd.service" in text and "WantedBy=fppd.service" in text
+        assert "After=network-online.target\n" in text and "fppd.service\n" not in text.split("PartOf=")[0]
+    assert "page-started" in (root / "fpp-remote-buttons-apply.path.in").read_text()
+
+
+# Item 11: a Tailscale something else uses is left alone, even if the plugin installed it
+
+def _ours_installed(ts):
+    ts.ts_dir.mkdir(parents=True, exist_ok=True)
+    (ts.ts_dir / "installed-by-plugin").touch()
+    state = ts.ts_dir.parent.parent / "var-lib-tailscale"
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "tailscaled.state").write_text("{}")
+    return state
+
+
+def test_uninstall_leaves_tailscale_when_the_tailscale_plugin_is_there(ts):
+    state = _ours_installed(ts)
+    ts.state(RUNNING, OURS_443)
+    (ts.media / "plugins/fpp-tailscale").mkdir(parents=True)
+    r = ts.run("fpp_uninstall.sh", TS_STATE_DIR=str(state))
+    assert r.returncode == 0 and "Left Tailscale installed, because the Tailscale plugin" in r.stdout
+    assert ts.calls_of("apt-get") == [] and "tailscale logout" not in ts.calls_of("tailscale")
+    assert (state / "tailscaled.state").exists()
+    assert "tailscale funnel --https=443 off" in ts.calls_of("tailscale")      # our own link still goes
+
+
+def test_uninstall_leaves_tailscale_that_publishes_something_else(ts):
+    state = _ours_installed(ts)
+    ts.state(RUNNING, dict(THEIRS_443))
+    r = ts.run("fpp_uninstall.sh", TS_STATE_DIR=str(state))
+    assert "it also publishes something else (port 443)" in r.stdout and ts.calls_of("apt-get") == []
+
+
+def test_uninstall_leaves_tailscale_when_it_cant_tell(ts, tmp_path):
+    state = _ours_installed(ts)
+    (tmp_path / "ts/serve.json").write_text("not json")                    # Tailscale says nothing useful
+    (tmp_path / "ts/status.json").write_text(json.dumps(RUNNING))
+    r = ts.run("fpp_uninstall.sh", TS_STATE_DIR=str(state))
+    assert "Left Tailscale installed" in r.stdout and ts.calls_of("apt-get") == []
+
+
+def test_turn_back_on_reinstalls_only_what_a_reinstall_removed(ts, tmp_path):
+    (tmp_path / "bin/tailscale").rename(tmp_path / "tailscale-hidden")      # removed by the Reinstall
+    ts.ts_dir.mkdir(parents=True)
+    (ts.ts_dir / "removed-by-reinstall").touch()
+    ts.conf(RemoteButtonsEnabled="1")                                       # no Install setting
+    ts.run("apply.sh")
+    assert any("--unit=fpp-remote-buttons-ts-install" in c for c in ts.calls_of("systemd-run"))
+
+
+def test_status_says_when_the_connection_is_shared(ts, tmp_path):
+    ts.state(RUNNING, OURS_443)
+    (ts.media / "plugins/fpp-tailscale").mkdir(parents=True)
+    assert run_status(ts, tmp_path)["fpp_tailscale_plugin"] is True
+
+
+# Item 17: other Tailscale devices and FPP
+
+def test_a_tailscale_the_plugin_installed_blocks_fpp_by_default(ts, tmp_path):
+    ts.ts_dir.mkdir(parents=True)
+    (ts.ts_dir / "installed-by-plugin").touch()
+    ts.state(RUNNING)
+    ts.conf(RemoteButtonsEnabled="1")
+    ts.run("apply.sh")
+    ipt = ts.calls_of("iptables")
+    assert any("-t mangle -I INPUT -i tailscale0 -j fpp-rb-tailnet" in c for c in ipt)
+    assert any("--dports 22,443,8443,10000 -j RETURN" in c for c in ipt) and any(c.endswith("-j DROP") for c in ipt)
+    assert (tmp_path / "ts/ip6tables-on").exists()
+    assert (ts.ts_dir / "firewall.state").read_text().strip() == "block"
+    assert run_status(ts, tmp_path)["firewall"] == "block"
+    ts.conf(RemoteButtonsEnabled="1", RemoteButtonsTailnetFPP="allow")       # the owner lets them in
+    ts.run("apply.sh")
+    assert not (tmp_path / "ts/iptables-on").exists() and (ts.ts_dir / "firewall.state").read_text().strip() == "allow"
+
+
+def test_someone_elses_tailscale_is_unchanged_until_the_owner_chooses(ts, tmp_path):
+    ts.state(RUNNING)
+    ts.conf(RemoteButtonsEnabled="1")
+    ts.run("apply.sh")
+    assert not any(" -I INPUT " in c for c in ts.calls_of("iptables"))
+    assert (ts.ts_dir / "firewall.state").read_text().strip() == "ask"
+    ts.conf(RemoteButtonsEnabled="1", RemoteButtonsTailnetFPP="block")
+    ts.run("apply.sh")
+    assert (tmp_path / "ts/iptables-on").exists()
+
+
+def test_disconnect_once_per_click(ts):
+    ts.state(RUNNING)
+    ts.conf(RemoteButtonsTailscaleDisconnect="1001")
+    ts.run("apply.sh")
+    ts.run("apply.sh")
+    assert ts.calls_of("tailscale down") == ["tailscale down"]
+
+
+def test_userspace_networking_gets_no_funnel(ts, tmp_path):
+    # Item 5: tailnet devices would reach FPP as the player itself, past its password.
+    ts.state(dict(RUNNING, TUN=False))
+    ts.conf(RemoteButtonsAccess="tailscale", RemoteButtonsFunnel="1", RemoteButtonsEnabled="1")
+    ts.run("apply.sh")
+    assert not any("--unit=fpp-remote-buttons-ts-funnel" in c for c in ts.calls_of("systemd-run"))
+    assert "userspace networking" in (ts.ts_dir / "funnel.out").read_text()
+    assert run_status(ts, tmp_path)["userspace"] is True
+
+
+def test_uninstall_removes_the_block(ts, tmp_path):
+    (tmp_path / "ts/iptables-on").touch()
+    ts.run("fpp_uninstall.sh")
+    assert not (tmp_path / "ts/iptables-on").exists()

@@ -3,6 +3,8 @@
     python3 -m remote_buttons.tsctl status <data dir> <button page port>   -> JSON for the page
     python3 -m remote_buttons.tsctl funnel-port <button page port>          -> HTTPS port to use
     python3 -m remote_buttons.tsctl ours <button page port>                 -> our Funnel's HTTPS port(s)
+    python3 -m remote_buttons.tsctl sharing <data dir> <button page port>   -> why it isn't ours alone
+        (exit 0: only the plugin uses it; 1: shared, reason printed; 3: can't tell, reason printed)
 
 Changes (install, log in, Funnel on/off) are made by scripts/apply.sh as root. This module never
 changes anything, and it only ever calls the plugin's own Funnel entry "ours": the one whose "/"
@@ -52,6 +54,29 @@ def ours(serve, port):
     return sorted(found)
 
 
+def others(serve, port):
+    """HTTPS/TCP ports in Tailscale's serve and Funnel setup that aren't the plugin's own entry."""
+    mine = set(ours(serve, port))
+    return sorted(int(p) for p in ((serve or {}).get("TCP") or {}) if int(p) not in mine)
+
+
+def sharing(data_dir, port):
+    """(shared, reason). shared is True, False, or None when it can't tell. Something else uses this
+    player's Tailscale if the Tailscale plugin is installed, if the owner (or another plugin)
+    installed it, or if its serve/Funnel setup has entries that aren't the button page's."""
+    data_dir = Path(data_dir)
+    if (data_dir.parent.parent / "plugins" / "fpp-tailscale").is_dir():
+        return True, "the Tailscale plugin (fpp-tailscale) uses it too"
+    if not (data_dir / "tailscale" / "installed-by-plugin").exists():
+        return True, "it wasn't installed by Remote Buttons"
+    serve = run_json("serve", "status", "--json")
+    if serve is None:
+        return None, "Tailscale didn't say what else it publishes"
+    if others(serve, port):
+        return True, "it also publishes something else (port " + ", ".join(map(str, others(serve, port))) + ")"
+    return False, ""
+
+
 def funnel_port(serve, port):
     """Our existing port, else the first Funnel port nothing else uses; None if all are taken."""
     mine = ours(serve, port)
@@ -93,6 +118,9 @@ def status(data_dir, port):
         "install_output": read(ts_dir / "install.out", 1500),
         "state": None, "auth_url": None, "dns_name": None, "tailnet": None, "version": None,
         "account": None, "tags": [], "logs_off": logs_off(),
+        "fpp_tailscale_plugin": (Path(data_dir).parent.parent / "plugins" / "fpp-tailscale").is_dir(),
+        # Other Tailscale devices and FPP (apply.sh): block, allow, ask (owner's choice pending), unavailable.
+        "firewall": read(ts_dir / "firewall.state", 40).strip() or None, "userspace": False,
         "funnel": {"on": False, "https_port": None, "url": None, "pending": False,
                    "enable_url": None, "output": "", "off_error": read(ts_dir / "funnel-off.err", 400).strip() or None},
     }
@@ -108,7 +136,8 @@ def status(data_dir, port):
     result.update(state=st.get("BackendState"), auth_url=st.get("AuthURL") or None,
                   dns_name=(me.get("DNSName") or "").rstrip(".") or None,
                   tailnet=(st.get("CurrentTailnet") or {}).get("Name"), version=st.get("Version"),
-                  tags=[t for t in me.get("Tags") or [] if isinstance(t, str)])
+                  tags=[t for t in me.get("Tags") or [] if isinstance(t, str)],
+                  userspace=st.get("TUN") is False)
     # Who signed this player in, so the owner can tell it joined their own tailnet. A tagged
     # player belongs to no one ("tagged-devices"), which the page shows as tagged instead.
     if not result["tags"]:
@@ -146,6 +175,10 @@ def main(argv=None):
         print(p if p else "")
     elif argv[:1] == ["ours"] and len(argv) == 2:
         print(" ".join(str(p) for p in ours(run_json("serve", "status", "--json"), int(argv[1]))))
+    elif argv[:1] == ["sharing"] and len(argv) == 3:
+        shared, reason = sharing(argv[1], int(argv[2]))
+        print(reason)
+        return {False: 0, True: 1, None: 3}[shared]
     else:
         print(__doc__, file=sys.stderr)
         return 2

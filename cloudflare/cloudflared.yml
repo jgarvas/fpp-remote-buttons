@@ -1,0 +1,4 @@
+# cloudflared's settings for the plugin's tunnel (fpp-remote-buttons-cloudflared.service). Named on
+# its command line so cloudflared never reads a shared settings file (/etc/cloudflared, ~/.cloudflared)
+# meant for another tunnel on this player. The tunnel's routes come from the owner's Cloudflare account.
+no-autoupdate: true

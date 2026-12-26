@@ -222,12 +222,20 @@ guide's note first, because the access policy covers your whole tailnet.
    reconnects it whenever it drops.
 2. A neighbor opens their link, a name on your own domain such as `https://lights.example.com/`.
    Cloudflare provides the HTTPS certificate.
-3. Cloudflare sends the request back down the connection the player opened, and only to the
-   button page the Remote Buttons plugin serves.
+3. Cloudflare sends the request back down the connection the player opened, to the button page
+   the Remote Buttons plugin serves.
 
 Nothing is opened on your router, and it works with any internet provider, including ones that
 share one address among many homes. You need a free Cloudflare account and a domain that uses
 Cloudflare.
+
+**Your Cloudflare account decides what the tunnel publishes.** Anyone who can sign in to it can add
+a route at any time, to FPP's own pages, SSH or other devices on your home network, and FPP's UI
+password doesn't help: the tunnel runs on the player, and FPP doesn't ask for its password from the
+player itself. Remote Buttons checks the tunnel's routes every 30 seconds, whether or not its page is
+open. If the tunnel publishes anything but the button page, including private network routes, it
+stops the tunnel and alerts you, until you fix the routes and click **Make public** again. Protect
+your Cloudflare account with two-factor sign-in.
 
 ### Port forwarding
 

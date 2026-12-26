@@ -113,6 +113,8 @@ class Breaker:
         self.hits = deque(maxlen=200000)        # times of recent internet requests
         self.over_requests = self.over_cpu = None
         self.last_cpu = self.last_time = None
+        self.port = None                        # the button page's port, set by serve.py: turns on the tunnel check
+        self.tunnel_seen = None                 # the tunnel's last state, logged when it changes
 
     # Counting
 
@@ -214,10 +216,53 @@ class Breaker:
                      "trips": state.get("trips", []), "manual": True})
         log.warning("taken off the internet with the emergency button")
 
+    def check_tunnel(self, live=None):
+        """The Cloudflare tunnel's routes live in the owner's Cloudflare account and can change at any
+        time. If the running tunnel publishes anything but the button page (FPP's pages, SSH, another
+        device, private network routes), take it off the internet until the owner fixes the routes and
+        clicks Make public, and alert them. Changes in its state go to the plugin's log."""
+        from . import cfctl
+        if self.port is None:
+            return None
+        connections, config = (live or cfctl.live)()
+        url, others = cfctl.published(config, self.port) if config is not None else (None, [])
+        seen = (connections > 0, url, tuple(sorted(f"{o['hostname']}{o['path']} -> {o['service']}" for o in others)))
+        if seen != self.tunnel_seen and (connections or self.tunnel_seen):
+            if connections:
+                log.info("Cloudflare tunnel connected (%d connections)%s%s", connections,
+                         f", button page at {url}" if url else ", no route to the button page yet",
+                         f"; also publishes: {', '.join(seen[2])}" if others else "")
+            else:
+                log.info("Cloudflare tunnel not connected")
+            self.tunnel_seen = seen
+        if not others:
+            return None
+        state = self.state()
+        if state.get("tripped"):
+            return None
+        what = "; ".join(seen[2])[:300]
+        reason = f"The Cloudflare tunnel publishes more than the button page ({what})"
+        self._write({"tripped": True, "since": self.clock(), "reason": reason, "until": None,
+                     "trips": state.get("trips", []), "tunnel": True})
+        log.warning("safety switch: took the Cloudflare tunnel off the internet: it publishes more than the button page: %s", what)
+        if self.alert:
+            self.alert("Cloudflare tunnel stopped",
+                       f"Your Cloudflare tunnel published more than the button page ({what}), which could expose FPP "
+                       "or your home network. Remote Buttons stopped it. Fix the routes in your Cloudflare dashboard, "
+                       "then click Make public on the Remote access tab.")
+        return "tripped"
+
     def run(self, stop=None):
+        n = 0
         while not (stop and stop.is_set()):
             time.sleep(SAMPLE)
             try:
                 self.sample()
             except Exception:       # never let the safety switch take the button page down
                 log.exception("safety switch check failed")
+            n += 1
+            if n % 3 == 0:          # the tunnel's routes, every 30 seconds
+                try:
+                    self.check_tunnel()
+                except Exception:
+                    log.exception("Cloudflare tunnel check failed")

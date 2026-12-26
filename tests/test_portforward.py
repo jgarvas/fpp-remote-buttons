@@ -472,3 +472,16 @@ def test_https_listener_isnt_held_up_by_connections_that_never_start_tls(data):
     assert time.time() - start < 4                     # was about 20 seconds (2 x the 10 s socket timeout)
     for s in idle:
         s.close()
+
+
+def test_certbots_own_logs_are_not_kept(data, monkeypatch):
+    # Item 9: one log file for the plugin.
+    configure(data, DUCK)
+    logs = data / "portforward/le-logs"
+
+    def certbot(*a, **k):
+        logs.mkdir(parents=True, exist_ok=True)
+        (logs / "letsencrypt.log").write_text("debug")
+        return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})
+    monkeypatch.setattr(pfctl.subprocess, "run", certbot)
+    assert pfctl.get_certificate(data, "myshow.duckdns.org") is None and not logs.exists()

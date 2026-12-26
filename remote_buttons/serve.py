@@ -77,7 +77,13 @@ def main(argv=None):
         log.error("settings can't be used, so the guest pages are off: %s", e)
         return 3
     log.info("guest pages listening on port %d", port)
+    if getattr(app, "breaker", None) is not None:
+        app.breaker.port = port              # lets the safety switch check the Cloudflare tunnel's routes
     threading.Thread(target=https_listener, args=(app, data, log), daemon=True).start()
+    try:     # tells the apply service the page is back (e.g. with FPP), so it can put Funnel back
+        (data / "page-started").write_text(f"{time.time():.0f}\n")
+    except OSError as e:
+        log.warning("couldn't write page-started (%s)", e)
     serve(app, **waitress_options(port))
     return 0
 

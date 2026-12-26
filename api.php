@@ -241,6 +241,8 @@ function fppremotebuttonsStateData() {
         'enabled' => fppremotebuttonsSetting('RemoteButtonsEnabled', '0') === '1',
         'port' => intval(fppremotebuttonsSetting('RemoteButtonsPort', '8098')),
         'running' => $active === 'active',
+        // The button page runs only while FPP does (its unit is part of fppd.service).
+        'fppd' => trim((string)shell_exec('systemctl is-active fppd.service 2>/dev/null')) === 'active',
         'dismissed' => (object)fppremotebuttonsRead('ui.json', array()),
         // After a Reinstall or an FPP OS upgrade: waiting for "Turn back on" (scripts/apply.sh).
         'restore_pending' => file_exists(fppremotebuttonsPath('restore-pending')),
@@ -850,6 +852,15 @@ function fppremotebuttonsRemoteAction() {
             break;
         case 'connect':
             WriteSettingToFile('RemoteButtonsTailscaleConnect', (string)time(), FPPREMOTEBUTTONS_REPO);
+            break;
+        case 'ts-disconnect':
+            WriteSettingToFile('RemoteButtonsTailscaleDisconnect', (string)time(), FPPREMOTEBUTTONS_REPO);
+            break;
+        case 'ts-fpp-block':
+            WriteSettingToFile('RemoteButtonsTailnetFPP', 'block', FPPREMOTEBUTTONS_REPO);
+            break;
+        case 'ts-fpp-allow':
+            WriteSettingToFile('RemoteButtonsTailnetFPP', 'allow', FPPREMOTEBUTTONS_REPO);
             break;
         case 'funnel-on':
             // The owner's click also resets the safety switch, including a "stay off" second trip.

@@ -32,6 +32,8 @@ case "$1" in
   disable) if [ "$2" = --now ] && [ ! -f "{active}.stop-fails" ]; then touch "{active}.stopped.${{last}}"; fi ;;
   start|restart|enable) rm -f "{active}.stopped.${{last}}" ;;
 esac
+# fppd runs unless a test stops FPP (active.fppd-down).
+if [ "$1" = is-active ] && [ "$last" = fppd.service ]; then [ ! -f "{active}.fppd-down" ]; exit; fi
 case "$1" in is-active|is-enabled) [ -f "{active}" ] && [ ! -f "{active}.stopped.${{last}}" ] ;; *) exit 0 ;; esac
 ''')
     # install(1) with owner flags needs root; keep the copy and the mode, drop the owner.
@@ -76,7 +78,7 @@ def test_install_sets_up_but_starts_nothing(fpp):
     calls = fpp.systemctl()
     assert "systemctl enable --now fpp-remote-buttons-apply.path" in calls
     assert not any("fpp-remote-buttons.service" in c and ("start" in c or "enable" in c) for c in calls
-                   if "apply" not in c)
+                   if "apply" not in c and "is-enabled" not in c)
 
 
 def test_install_again_keeps_settings(fpp):

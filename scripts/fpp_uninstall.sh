@@ -11,6 +11,12 @@ for unit in fpp-remote-buttons-apply.path fpp-remote-buttons-apply.service fpp-r
     rm -f "${UNITDIR}/${unit}"
 done
 systemctl daemon-reload 2>/dev/null || true
+# The Tailscale firewall block (apply.sh), if it was on: other Tailscale devices can open FPP again.
+for ipt in iptables ip6tables; do
+    command -v "$ipt" >/dev/null || continue
+    while "$ipt" -w 5 -t mangle -D INPUT -i tailscale0 -j fpp-rb-tailnet 2>/dev/null; do :; done
+    "$ipt" -w 5 -t mangle -F fpp-rb-tailnet 2>/dev/null; "$ipt" -w 5 -t mangle -X fpp-rb-tailnet 2>/dev/null
+done
 
 # Stop any Tailscale or Cloudflare step the settings page started (install, login, waiting for Funnel approval).
 for job in fpp-remote-buttons-ts-install fpp-remote-buttons-ts-up fpp-remote-buttons-ts-funnel fpp-remote-buttons-cf-install; do
@@ -36,7 +42,21 @@ if command -v tailscale >/dev/null; then
         t 20 tailscale funnel --https="$https" off >/dev/null 2>&1 || true
     done
 fi
-if [ -f "${TS_DIR}/installed-by-plugin" ]; then
+say() { echo "$*"; printf '%s uninstall: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "${LOGDIR}/plugin-${REPO}.log" 2>/dev/null || true; }
+# Even a Tailscale the plugin installed is left alone if something else now uses it, or if that
+# can't be told: the Tailscale plugin (fpp-tailscale), or serve/Funnel entries that aren't ours.
+ts_keep=""
+if [ -f "${TS_DIR}/installed-by-plugin" ] && command -v tailscale >/dev/null; then
+    why="$( (cd "$HERE" && t 20 python3 -m remote_buttons.tsctl sharing "$DATA" "${PORT:-8098}") 2>/dev/null)"
+    case $? in
+        0) ;;
+        1) ts_keep="$why" ;;
+        *) ts_keep="$why"; [ -n "$ts_keep" ] || ts_keep="it couldn't be told whether anything else uses it" ;;
+    esac
+fi
+if [ -n "$ts_keep" ]; then
+    say "Left Tailscale installed, because ${ts_keep}. Remove it yourself if nothing needs it (apt purge tailscale)."
+elif [ -f "${TS_DIR}/installed-by-plugin" ]; then
     # The plugin installed Tailscale, so leave nothing of it behind: purge (package and its
     # configuration) rather than remove, and delete its saved state, which holds this player's
     # machine key. A Tailscale the owner installed is never touched (no marker: a second run of this
@@ -60,16 +80,40 @@ if [ -f "${TS_DIR}/installed-by-plugin" ]; then
     rm -f /etc/apt/keyrings/fpp-remote-buttons-tailscale.gpg \
           /etc/apt/sources.list.d/fpp-remote-buttons-tailscale.list \
           /etc/apt/preferences.d/fpp-remote-buttons-tailscale
+    # The marker goes with the package, so a Tailscale the owner installs later is never taken for
+    # ours. After a Reinstall, "Turn back on" installs it again (same identity): removed-by-reinstall.
+    rm -f "${TS_DIR}/installed-by-plugin"
+    if [ "$REINSTALL" = "1" ] && [ -d "$TS_DIR" ] && [ ! -L "$TS_DIR" ]; then
+        touch "${TS_DIR}/removed-by-reinstall" && chown -h fpp:fpp "${TS_DIR}/removed-by-reinstall"
+    fi
 fi
 # cloudflared, the same way: purged with its source only if the plugin installed it. The tunnel
 # itself lives in the owner's Cloudflare account and stays there; its token, in the plugin's data
 # folder, is kept by a Reinstall and deleted below by any other uninstall.
 CF_DIR="${DATA}/cloudflare"
+cf_keep=""
 if [ -f "${CF_DIR}/installed-by-plugin" ]; then
+    # Something else uses cloudflared: its own service or settings, or a copy still running (ours is
+    # stopped by now).
+    if systemctl list-unit-files --no-legend 'cloudflared*' 2>/dev/null | grep -q .; then
+        cf_keep="a cloudflared service of its own is set up"
+    elif [ -e /etc/cloudflared ] || [ -e /usr/local/etc/cloudflared ]; then
+        cf_keep="cloudflared has settings in /etc/cloudflared"
+    elif pgrep -x cloudflared >/dev/null 2>&1; then
+        cf_keep="another cloudflared is running"
+    fi
+fi
+if [ -n "$cf_keep" ]; then
+    say "Left cloudflared installed, because ${cf_keep}. Remove it yourself if nothing needs it (apt purge cloudflared)."
+elif [ -f "${CF_DIR}/installed-by-plugin" ]; then
     DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq cloudflared >/dev/null 2>&1 || true
     rm -f /etc/apt/keyrings/fpp-remote-buttons-cloudflare.gpg \
           /etc/apt/sources.list.d/fpp-remote-buttons-cloudflare.list \
           /etc/apt/preferences.d/fpp-remote-buttons-cloudflare
+    rm -f "${CF_DIR}/installed-by-plugin"
+    if [ "$REINSTALL" = "1" ] && [ -d "$CF_DIR" ] && [ ! -L "$CF_DIR" ]; then
+        touch "${CF_DIR}/removed-by-reinstall" && chown -h fpp:fpp "${CF_DIR}/removed-by-reinstall"
+    fi
 fi
 
 if [ "$REINSTALL" = "1" ]; then

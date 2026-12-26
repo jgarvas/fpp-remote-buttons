@@ -6,15 +6,20 @@
 Description=Remote Buttons for FPP: Cloudflare Tunnel to the button page
 After=network-online.target
 Wants=network-online.target
+# Part of FPP, like the button page: stops with fppd and, while enabled, starts again with it.
+PartOf=fppd.service
 
 [Service]
 # The token (TUNNEL_TOKEN=...) is read by systemd itself, so it never appears on a command line.
 EnvironmentFile=@MEDIADIR@/plugindata/fpp-remote-buttons/cloudflare/token.env
-ExecStart=cloudflared --no-autoupdate tunnel --output json --loglevel info run
-# JSON log, read by remote_buttons/cfctl.py for the connection state and the tunnel's routes.
-# Started afresh each time; apply.sh creates the file so the settings page (user fpp) can read it.
-StandardOutput=null
-StandardError=truncate:@MEDIADIR@/plugindata/fpp-remote-buttons/cloudflare/tunnel.log
+# Its own settings file (the plugin's, bound in read-only), never a shared one in /etc/cloudflared.
+BindReadOnlyPaths=@PLUGINDIR@/cloudflare/cloudflared.yml:/run/fpp-remote-buttons-cloudflared.yml
+# Its connections and current routes are read from a local status address only this player can reach
+# (remote_buttons/cfctl.py; the safety switch checks the routes every 30 seconds). Only warnings and
+# errors are logged, to the system journal: journalctl -u fpp-remote-buttons-cloudflared.
+ExecStart=cloudflared --no-autoupdate tunnel --config /run/fpp-remote-buttons-cloudflared.yml --metrics 127.0.0.1:20249 --loglevel warn --transport-loglevel warn run
+StandardOutput=journal
+StandardError=journal
 Restart=on-failure
 RestartSec=10
 Nice=10
@@ -36,4 +41,4 @@ RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 CapabilityBoundingSet=
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=fppd.service

@@ -75,6 +75,13 @@ for unit in fpp-remote-buttons.service fpp-remote-buttons-apply.service fpp-remo
 done
 systemctl daemon-reload
 systemctl enable --now fpp-remote-buttons-apply.path
+systemctl enable fpp-remote-buttons-apply.service 2>/dev/null   # also once at boot
+rm -f "$DATA/cloudflare/tunnel.log"    # older versions' tunnel log: its status now comes from cloudflared itself
+# Since 2026-12 the button page and the tunnel start with fppd (WantedBy=fppd.service), not at boot
+# by themselves: move an older install's links.
+for unit in fpp-remote-buttons.service fpp-remote-buttons-cloudflared.service; do
+    if systemctl is-enabled --quiet "$unit" 2>/dev/null; then systemctl reenable "$unit" 2>/dev/null; fi
+done
 
 # Starts the button page again only if the owner had already turned it on (an update), so it runs
 # the new code. On a fresh install the setting is off and nothing starts; after a Reinstall or an FPP
