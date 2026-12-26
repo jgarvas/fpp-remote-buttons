@@ -1665,7 +1665,8 @@
     $('#rb').on('input change', '.rb-field', readPage);
     $('#rb-save').on('click', function () {
       if (editing) { return fail('Finish editing the button first (Done or Cancel).'); }
-      call('POST', 'save', {settings: draft}).then(function (r) { load(r); toast('Saved. The button page picks it up within a few seconds.'); }, fail);
+      // rev: the settings as this page loaded them; the save is refused if they've changed since.
+      call('POST', 'save', {settings: draft, rev: state.rev}).then(function (r) { load(r); toast('Saved. The button page picks it up within a few seconds.'); }, fail);
     });
     // The main switch acts at once; the port changes from Remote access.
     var setService = function (enabled, port, btn) {

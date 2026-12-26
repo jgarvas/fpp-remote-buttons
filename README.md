@@ -103,6 +103,10 @@ Open **Content Setup > Plugin Manager**, search for **Remote Buttons** and click
    explains itself ("the show is taking a short break"), played once the show has gone dark.
    While paused, the pause button becomes **Resume show now**. The clips are copied to FPP's music
    folder, named `fpp-remote-buttons-<clip>.mp3`.
+   *Updating from an older version?* Those put the clips in `music/RemoteButtons/<clip>.mp3`. The
+   update moves the ones you haven't changed to the new names and updates this plugin's buttons, but
+   it doesn't touch other plugins' settings: if an **Announcement Assistant** slot (or anything else)
+   played one of the old files, choose the new `fpp-remote-buttons-<clip>.mp3` there.
    **These are only examples.** You can edit or delete any of them and add your own; nothing in
    the plugin depends on them. Click **Delete** on a button's row, then **Save changes**; delete
    the clips in **Content Setup > File Manager > Audio**.

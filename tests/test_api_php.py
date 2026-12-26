@@ -72,6 +72,23 @@ def test_new_people_get_tokens_made_on_the_server(media):
     assert page.status_code == 200 and "Please turn your radio down" in page.text
 
 
+def test_a_page_loaded_before_another_save_cannot_undo_it(media):
+    # Two tabs (or two people) load the settings; the first saves, then the second tries to.
+    first, second = call(media, "fppremotebuttonsState"), call(media, "fppremotebuttonsState")
+    assert first["rev"] and first["rev"] == second["rev"]
+    first["settings"]["title"] = "Saved first"
+    saved = call(media, "fppremotebuttonsSaveSettings", {"settings": first["settings"], "rev": first["rev"]})
+    assert saved["ok"] and saved["rev"] != first["rev"]
+    second["settings"]["title"] = "Stale copy"
+    r = call(media, "fppremotebuttonsSaveSettings", {"settings": second["settings"], "rev": second["rev"]})
+    assert not r["ok"] and r["conflict"] and "changed somewhere else" in r["error"]
+    assert data(media, "settings.json")["title"] == "Saved first"
+    # After a reload (the new rev), the same change saves; a save without rev (a script) isn't checked.
+    again = call(media, "fppremotebuttonsSaveSettings", {"settings": second["settings"], "rev": saved["rev"]})
+    assert again["ok"] and data(media, "settings.json")["title"] == "Stale copy"
+    assert call(media, "fppremotebuttonsSaveSettings", {"settings": first["settings"]})["ok"]
+
+
 def test_bad_settings_are_refused_and_nothing_changes(media):
     before = (media / "plugindata/fpp-remote-buttons/settings.json").read_text()
     settings = call(media, "fppremotebuttonsState")["settings"]

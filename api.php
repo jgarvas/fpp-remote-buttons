@@ -180,6 +180,14 @@ function fppremotebuttonsState() {
     return fppremotebuttonsReply(fppremotebuttonsStateData());
 }
 
+// A fingerprint of the settings as saved. The settings page sends back the one it loaded, so a page
+// opened before someone else saved (another tab, another person, an import) can't silently undo
+// their changes with its older copy.
+function fppremotebuttonsSettingsRev() {
+    $raw = @file_get_contents(fppremotebuttonsPath('settings.json'));
+    return $raw === false ? '' : sha1($raw);
+}
+
 function fppremotebuttonsStateData() {
     $settings = fppremotebuttonsRead('settings.json', null);
     $secrets = fppremotebuttonsRead('secrets.json', array());
@@ -202,6 +210,7 @@ function fppremotebuttonsStateData() {
         'ok' => $settings !== null,
         'error' => $settings === null ? 'The settings file is missing or unreadable. Reinstall the plugin.' : null,
         'settings' => $settings,
+        'rev' => fppremotebuttonsSettingsRev(),
         'links' => $links,
         'pins' => (object)$hasPin,
         'pushover' => fppremotebuttonsPushoverSummary($secrets),
@@ -261,6 +270,17 @@ function fppremotebuttonsSaveSettings() {
     $new = isset($body['settings']) && is_array($body['settings']) ? $body['settings'] : null;
     if ($new === null) {
         return fppremotebuttonsReply(array('ok' => false, 'error' => 'No settings were sent.'));
+    }
+    // One save at a time (the lock is released when this function returns), and never over settings
+    // saved since this page loaded them. A save without "rev" (a script) isn't checked.
+    $lock = @fopen(fppremotebuttonsPath('settings.lock'), 'c');
+    if ($lock) {
+        flock($lock, LOCK_EX);
+    }
+    if (isset($body['rev']) && (string)$body['rev'] !== fppremotebuttonsSettingsRev()) {
+        return fppremotebuttonsReply(array('ok' => false, 'conflict' => true, 'error' =>
+            'Not saved: these settings were changed somewhere else (another tab, another person, or an import) '
+            . 'after this page loaded them. Reload the page to see them, then make your change again.'));
     }
     $secrets = fppremotebuttonsRead('secrets.json', array());
     $tokens = isset($secrets['tokens']) ? $secrets['tokens'] : array();
