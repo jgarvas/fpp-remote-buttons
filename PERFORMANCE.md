@@ -25,7 +25,6 @@ The real-show measurements were taken during a home Christmas show of this size:
   **912 pixels on 12 of its 21 pixel ports** (2,736 channels) through a K8-B cape.
 - **The PocketBeagle 2** drives up to **3,100 pixels on 14 of its 48 ports** (9,300 channels)
   through a K16-Max cape. It wasn't measured during the show.
-- The show has 36 sequences, and its players and controllers stay in step over MultiSync.
 
 For comparison, the test show used before these measurements (FPP's review on a BeagleBone Black)
 was 8,192 channels at 40 frames a second.
