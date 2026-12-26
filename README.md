@@ -171,7 +171,7 @@ December 2026):
 | Player | Slowdown starts after the press |
 |---|---|
 | Raspberry Pi 4 (4 cores) | about 1 second |
-| Raspberry Pi 3B+ (4 cores) | about 1.5 seconds |
+| Raspberry Pi 3B+ (4 cores) | about 1.7 seconds |
 | PocketBeagle 2 / BeagleBone 64 (4 cores) | 2 to 3 seconds |
 | BeagleBone Black (1 core) | 6 to 9 seconds |
 
@@ -427,6 +427,28 @@ Manager. A File Copy backup with Plugins ticked also has everything, private dat
 The built-in announcements were inspired by the Announcement Assistant plugin, which Remote
 Buttons also works with. The FPP command buttons follow the idea of the Big Buttons plugin, whose
 saved buttons can be copied in. No code is shared with either.
+
+## Performance
+
+Measured in December 2026, most of it during a real nightly show. All the numbers, and how they
+were taken, are in [PERFORMANCE.md](PERFORMANCE.md).
+
+| | BeagleBone Black (1 core, 512 MB, 32-bit) | Raspberry Pi 3B+ (4 cores, 1 GB, 64-bit) |
+|---|---|---|
+| Button page | 35 MB, about 1% of the processor | 55 MB, about 1% of the processor |
+| Tunnel | `cloudflared` 33 MB | `tailscaled` 34–50 MB |
+| Memory left with a show, a tunnel and visitors | 272 MB | 411 MB |
+| Light output delayed by the plugin | no (worst wait 1 ms) | no (worst wait 0.3 ms) |
+| Tape stop, press to slowdown | 6 to 9 s | 1.7 s |
+
+- **The show's lights are never held up.** fppd sends each frame from a thread with real-time
+  priority, so the plugin can't delay it, even on a single-core player that's busy with visitors
+  and announcements. The plugin itself runs at low priority.
+- **Memory isn't a concern**, even on a 512 MB BeagleBone Black with a show and a tunnel running.
+- **Tape stop is the only feature that needs a faster player**: about 1 second on a Raspberry
+  Pi 4, under 2 on a Pi 3B+, 2 to 3 on a PocketBeagle 2, and 6 to 9 on a BeagleBone Black.
+- **Install before showtime on a single-core player.** FPP takes about 10 minutes to install the
+  plugin's packages on a BeagleBone Black (about 1.5 minutes on a Pi 4).
 
 ## For developers
 
