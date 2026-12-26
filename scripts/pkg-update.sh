@@ -9,7 +9,7 @@ PKG="$1"
 DIR="$2"
 case "$PKG" in
     tailscale) NAME=fpp-remote-buttons-tailscale; HOST='pkgs\.tailscale\.com' ;;
-    cloudflared) NAME=fpp-remote-buttons-cloudflared; HOST='pkg\.cloudflare\.com' ;;
+    cloudflared) NAME=fpp-remote-buttons-cloudflare; HOST='pkg\.cloudflare\.com' ;;
     *) echo "Unknown package: $PKG"; exit 2 ;;
 esac
 [ -f "$DIR/installed-by-plugin" ] || { echo "$PKG wasn't installed by Remote Buttons, so it isn't updated here."; exit 1; }
