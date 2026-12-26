@@ -31,6 +31,7 @@ its cold start. Not needed on a Pi 4.
 import array
 import json
 import logging
+import os
 import shutil
 import subprocess
 import threading
@@ -200,6 +201,8 @@ class TapeStop:
     MARGIN = 1.25               # allow this much more than the slowest recent render
     KEEP = 3                    # recent renders remembered
     WINDOW = 6.0                # seconds of the song read, from which the stopping point is picked
+    SLOW_WINDOW = 10.0          # on a single-core player, or once reading took over SLOW_READ seconds:
+    SLOW_READ = 2.0             # reading 6 s took 4 s on a BeagleBone Black, leaving too little to pick from
     WARM_EVERY = 240            # seconds between reads that keep ffmpeg in memory, when that's on
 
     def __init__(self, relay):
@@ -210,6 +213,7 @@ class TapeStop:
         self.lock = threading.Lock()
         self.speed_file = self.dir / "speed.json"
         self.recent = self._load_speed()
+        self.read_slow = self._load_speed("read_slow") == [1.0]
         self.warming = False            # the thread that keeps ffmpeg ready is running
 
     @property
@@ -221,11 +225,18 @@ class TapeStop:
     @property
     def render_time(self):
         """The slowest of the last few renders, in seconds."""
-        return max(self.recent) if self.recent else self.RENDER_GUESS
+        if self.recent:
+            return max(self.recent)
+        # A first guess: ~1 s with numpy on a single-core BeagleBone Black (0.1-0.3 s on a Pi).
+        return self.RENDER_GUESS if (os.cpu_count() or 1) > 1 else self.RENDER_GUESS * 4
 
-    def _load_speed(self):
+    def window(self):
+        """How much of the song to read ahead: more on a slow player, so the first press works too."""
+        return self.SLOW_WINDOW if self.read_slow or (os.cpu_count() or 1) < 2 else self.WINDOW
+
+    def _load_speed(self, key="render"):
         try:
-            recent = [float(v) for v in json.loads(self.speed_file.read_text())["render"]]
+            recent = [float(v) for v in json.loads(self.speed_file.read_text())[key]]
             return [v for v in recent if 0 < v < 30][-self.KEEP:]
         except (OSError, ValueError, KeyError, TypeError):
             return []
@@ -234,7 +245,8 @@ class TapeStop:
         self.recent = (self.recent + [seconds])[-self.KEEP:]
         try:
             self.dir.mkdir(exist_ok=True)
-            self.speed_file.write_text(json.dumps({"render": [round(v, 3) for v in self.recent]}))
+            self.speed_file.write_text(json.dumps({"render": [round(v, 3) for v in self.recent],
+                                                   "read_slow": [1.0] if self.read_slow else []}))
         except OSError:
             pass
 
@@ -378,7 +390,7 @@ class TapeStop:
         song_at, t0, status = self._position()
         path = self._song(status)
         left = float(status.get("seconds_remaining") or 0)
-        window = min(self.WINDOW, left - used - 1.5)
+        window = min(self.window(), left - used - 1.5)
         if window < 1:
             raise NotPossible("the song is about to end")
         # Read a stretch of the song from just ahead of where it is, then pick the stopping point in
@@ -390,6 +402,8 @@ class TapeStop:
         except (subprocess.SubprocessError, OSError) as e:
             raise NotPossible(f"couldn't read the song: {e}") from None
         read = time.monotonic() - r0
+        if read > self.SLOW_READ and not self.read_slow:
+            self.read_slow = True           # kept with the render times (speed.json) for later presses
         for attempt in range(3):
             lead = (time.monotonic() - t0) + self.render_time * self.MARGIN + tune["start_delay"] + pre + 0.15
             target = song_at + lead

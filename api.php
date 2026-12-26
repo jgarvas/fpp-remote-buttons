@@ -150,39 +150,6 @@ function fppremotebuttonsTool($command, $input, $module = 'remote_buttons.tool',
     return $out;
 }
 
-// Runs several read-only tools at once (each is its own Python start, slow on a Pi 3) and returns
-// their outputs by key. $jobs: key => array(command, module, args). Nothing goes on stdin.
-function fppremotebuttonsToolsAtOnce($jobs) {
-    $python = defined('FPPREMOTEBUTTONS_PYTHON') ? FPPREMOTEBUTTONS_PYTHON : '/usr/bin/python3';
-    $running = array();
-    foreach ($jobs as $key => $job) {
-        list($command, $module, $args) = $job;
-        $proc = proc_open(array_merge(array($python, '-m', $module, $command), $args),
-                          array(0 => array('pipe', 'r'), 1 => array('pipe', 'w'), 2 => array('pipe', 'w')),
-                          $pipes, fppremotebuttonsPath('plugin'));
-        if (is_resource($proc)) {
-            fclose($pipes[0]);
-            $running[$key] = array($proc, $pipes, "$module $command");
-        }
-    }
-    $outs = array();
-    foreach ($jobs as $key => $job) {
-        if (!isset($running[$key])) {
-            $outs[$key] = null;
-            continue;
-        }
-        list($proc, $pipes, $name) = $running[$key];
-        $outs[$key] = stream_get_contents($pipes[1]);    // the others keep running meanwhile
-        $err = stream_get_contents($pipes[2]);
-        fclose($pipes[1]);
-        fclose($pipes[2]);
-        if (proc_close($proc) !== 0 && $err !== '') {
-            fppremotebuttonsLog("tool $name failed: " . substr(trim($err), -300));
-        }
-    }
-    return $outs;
-}
-
 function fppremotebuttonsToken() {
     return rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
 }
@@ -520,7 +487,7 @@ function fppremotebuttonsFpp($method, $path, $body = null) {
 }
 
 // Pause buttons insert a dark playlist of N minutes. Make the ones this plugin names
-// (RemoteButtons_Pause_<minutes>) when missing, through FPP's playlist API; the owner's own
+// (fpp-remote-buttons_Pause_<minutes>; remote_buttons/migrate.py renames older ones) when missing, through FPP's playlist API; the owner's own
 // playlists are never touched.
 function fppremotebuttonsPausePlaylists($new) {
     foreach ((isset($new['buttons']) ? $new['buttons'] : array()) as $b) {
@@ -529,7 +496,7 @@ function fppremotebuttonsPausePlaylists($new) {
             continue;
         }
         $minutes = intval($a['minutes']);
-        if ($a['playlist'] !== 'RemoteButtons_Pause_' . $minutes || $minutes < 1 || $minutes > 720) {
+        if ($a['playlist'] !== 'fpp-remote-buttons_Pause_' . $minutes || $minutes < 1 || $minutes > 720) {
             continue;
         }
         $name = rawurlencode($a['playlist']);
@@ -744,12 +711,14 @@ function fppremotebuttonsRemote() {
     $port = intval(fppremotebuttonsSetting('RemoteButtonsPort', '8098'));
     $outside = intval(fppremotebuttonsSetting('RemoteButtonsPFExternal', fppremotebuttonsSetting('RemoteButtonsPFPort', '8443')));
     $data = fppremotebuttonsPath('data');
-    // The three ways in are checked at the same time: one after another took 4-6 s.
-    $outs = fppremotebuttonsToolsAtOnce(array(
-        'ts' => array('status', 'remote_buttons.tsctl', array($data, (string)$port)),
-        'cf' => array('status', 'remote_buttons.cfctl', array($data, (string)$port)),
-        'pf' => array('status', 'remote_buttons.pfctl', array($data, (string)$outside)),
-    ));
+    // The three ways in, checked in one Python process: Python's start-up was most of the time, and a
+    // single-core player can't run three at once (review item 23).
+    $all = json_decode((string)fppremotebuttonsTool('status', '', 'remote_buttons.remotestatus',
+                                                   array($data, (string)$port, (string)$outside)), true);
+    $outs = array();
+    foreach (array('ts', 'cf', 'pf') as $k) {
+        $outs[$k] = (is_array($all) && isset($all[$k])) ? json_encode($all[$k]) : null;
+    }
     $status = json_decode((string)$outs['ts'], true);
     if (!is_array($status)) {
         return fppremotebuttonsReply(array('ok' => false, 'error' => 'Could not read Tailscale\'s state. See the plugin log.'));
@@ -763,9 +732,9 @@ function fppremotebuttonsRemote() {
     $status['portforward']['outside_port'] = $outside;
     $status['portforward']['lan_ip'] = fppremotebuttonsLanIp();
     $status['want'] = array(
-        'install' => fppremotebuttonsSetting('RemoteButtonsTailscaleInstall', '0') === '1',
+        'install' => fppremotebuttonsSetting('RemoteButtonsTailscaleInstall', '0') !== '0',
         'funnel' => fppremotebuttonsSetting('RemoteButtonsFunnel', '') === '1',
-        'cf_install' => fppremotebuttonsSetting('RemoteButtonsCloudflareInstall', '0') === '1',
+        'cf_install' => fppremotebuttonsSetting('RemoteButtonsCloudflareInstall', '0') !== '0',
         'cloudflare' => fppremotebuttonsSetting('RemoteButtonsCloudflare', '') === '1',
         'portforward' => fppremotebuttonsSetting('RemoteButtonsPF', '') === '1',
         // The way in chosen on the Remote access tab: "home", "tailscale", "cloudflare" or "portforward" ("" before the first choice).
@@ -848,7 +817,7 @@ function fppremotebuttonsRemoteAction() {
     $action = isset($body['action']) ? (string)$body['action'] : '';
     switch ($action) {
         case 'install':
-            WriteSettingToFile('RemoteButtonsTailscaleInstall', '1', FPPREMOTEBUTTONS_REPO);
+            WriteSettingToFile('RemoteButtonsTailscaleInstall', (string)time(), FPPREMOTEBUTTONS_REPO);
             break;
         case 'connect':
             WriteSettingToFile('RemoteButtonsTailscaleConnect', (string)time(), FPPREMOTEBUTTONS_REPO);
@@ -923,8 +892,14 @@ function fppremotebuttonsRemoteAction() {
         case 'pf-off':
             WriteSettingToFile('RemoteButtonsPF', '0', FPPREMOTEBUTTONS_REPO);
             break;
+        case 'ts-update':        // apply.sh updates it once per click, only a copy the plugin installed
+            WriteSettingToFile('RemoteButtonsTailscaleUpdate', (string)time(), FPPREMOTEBUTTONS_REPO);
+            break;
+        case 'cf-update':
+            WriteSettingToFile('RemoteButtonsCloudflareUpdate', (string)time(), FPPREMOTEBUTTONS_REPO);
+            break;
         case 'cf-install':
-            WriteSettingToFile('RemoteButtonsCloudflareInstall', '1', FPPREMOTEBUTTONS_REPO);
+            WriteSettingToFile('RemoteButtonsCloudflareInstall', (string)time(), FPPREMOTEBUTTONS_REPO);
             break;
         case 'cf-token':
             $token = fppremotebuttonsCloudflareToken(isset($body['token']) ? $body['token'] : '');

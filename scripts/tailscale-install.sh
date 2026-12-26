@@ -3,16 +3,23 @@
 # own job, by scripts/apply.sh; never by fpp_install.sh. Follows FPP plugin guidelines 14.14:
 # the signing key ships in this repo, the source is pinned to the tailscale package only, and
 # fpp_uninstall.sh removes all of it again. Output goes to the settings page.
-#   tailscale-install.sh <debian codename> <plugin tailscale data dir>
+#   tailscale-install.sh <debian codename> <plugin tailscale data dir> [debian|raspbian]
 set -euo pipefail
 CODENAME="$1"
 TS_DIR="$2"
+DISTRO="${3:-debian}"     # raspbian: 32-bit Raspberry Pi OS (Tailscale signs both with the same key)
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 NAME=fpp-remote-buttons-tailscale
 KEYRING="/etc/apt/keyrings/${NAME}.gpg"
 LIST="/etc/apt/sources.list.d/${NAME}.list"
 PIN="/etc/apt/preferences.d/${NAME}"
 case "$CODENAME" in bookworm|trixie) ;; *) echo "Unsupported Debian release: $CODENAME"; exit 1 ;; esac
+case "$DISTRO" in debian|raspbian) ;; *) echo "Unsupported system: $DISTRO"; exit 1 ;; esac
+
+# Wait up to a minute for apt's lock (an unattended upgrade or FPP may hold it), and try a package
+# list download a second time before giving up.
+apt() { apt-get -o DPkg::Lock::Timeout=60 "$@"; }
+apt_update() { apt update "$@" || { echo "Retrying the package list download…"; sleep 10; apt update "$@"; }; }
 
 # A source for the same repository with another key file makes apt refuse to run at all, so if the
 # player already has one (the owner's, or another plugin's), use it and add none.
@@ -20,16 +27,16 @@ existing="$(grep -lsE '^[^#]*pkgs\.tailscale\.com' /etc/apt/sources.list /etc/ap
 if [ -n "$existing" ]; then
     echo "Using the Tailscale package source already on this player ($existing)…"
     rm -f "$KEYRING" "$LIST" "$PIN"
-    apt-get update -qq || true
+    apt_update -qq || true
 else
     echo "Adding Tailscale's package source (pkgs.tailscale.com), limited to the tailscale package…"
     install -d -m 0755 /etc/apt/keyrings
     install -m 0644 "$HERE/tailscale/tailscale-archive-keyring.gpg" "$KEYRING"
-    echo "deb [signed-by=${KEYRING}] https://pkgs.tailscale.com/stable/debian ${CODENAME} main" > "$LIST"
+    echo "deb [signed-by=${KEYRING}] https://pkgs.tailscale.com/stable/${DISTRO} ${CODENAME} main" > "$LIST"
     printf 'Package: *\nPin: origin pkgs.tailscale.com\nPin-Priority: -1\n\nPackage: tailscale\nPin: origin pkgs.tailscale.com\nPin-Priority: 500\n' > "$PIN"
     chmod 0644 "$LIST" "$PIN"
     echo "Downloading the package list…"
-    apt-get update -o Dir::Etc::sourcelist="$LIST" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 -qq
+    apt_update -o Dir::Etc::sourcelist="$LIST" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 -qq
 fi
 
 echo "Installing tailscale…"
@@ -41,7 +48,7 @@ echo "Installing tailscale…"
 # Masked while installing, so the package can't start tailscaled before log upload is turned off
 # and, after a Reinstall or an FPP OS upgrade, before this player's saved identity is put back.
 systemctl mask tailscaled >/dev/null 2>&1 || true
-if DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends tailscale; then
+if DEBIAN_FRONTEND=noninteractive apt install -y -qq --no-install-recommends tailscale; then
     rm -f "${TS_DIR}/installed-by-plugin" "${TS_DIR}/removed-by-reinstall"; (set -C; : > "${TS_DIR}/installed-by-plugin")
     # No log upload to Tailscale (privacy block). apply.sh puts the flag back if an update drops it.
     if [ -f /etc/default/tailscaled ] && grep -q '^FLAGS=' /etc/default/tailscaled; then

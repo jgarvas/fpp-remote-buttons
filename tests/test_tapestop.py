@@ -331,3 +331,24 @@ def test_stop_button_tape_stop_then_plays_its_announcement(build, fpp):
     assert press(app.test_client(), "soft-stop").json["ok"]
     cmds = names(fpp)
     assert cmds.index(("Stop Now", None)) < cmds.index(("Play Media", "Show/radio.mp3"))   # over the silence
+
+
+def test_a_slow_player_reads_further_ahead(build, fpp, monkeypatch):
+    """BeagleBone Black (one core): reading 6 s of the song took 4 s, too little left to pick a
+    stopping point from on the first press. One core, or a slow read once, means reading 10 s."""
+    app = build(tapestop_button())
+    ts = app.relay.tapestop
+    assert ts.window() == tapestop.TapeStop.WINDOW
+    monkeypatch.setattr(tapestop.os, "cpu_count", lambda: 1)
+    assert ts.window() == tapestop.TapeStop.SLOW_WINDOW
+    monkeypatch.setattr(tapestop.os, "cpu_count", lambda: 4)
+    reads = []
+
+    def slow_decode(path, start, seconds):
+        reads.append(seconds)
+        return array.array("h", bytes(4 * int(seconds * tapestop.RATE)))
+    monkeypatch.setattr(tapestop, "decode", slow_decode)
+    monkeypatch.setattr(tapestop.TapeStop, "SLOW_READ", -1.0)  # any read counts as slow
+    assert press(app.test_client(), "radio").json["ok"]
+    assert ts.read_slow and tapestop.TapeStop(app.relay).read_slow     # kept for later presses
+    assert ts.window() == tapestop.TapeStop.SLOW_WINDOW

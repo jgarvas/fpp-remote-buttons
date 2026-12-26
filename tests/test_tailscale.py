@@ -281,7 +281,7 @@ def test_uninstall_removes_tailscale_it_installed(ts):
     (state / "tailscaled.state").write_text("{}")
     assert ts.run("fpp_uninstall.sh", TS_STATE_DIR=str(state)).returncode == 0
     assert "tailscale logout" in ts.calls_of("tailscale")
-    assert ts.calls_of("apt-get") == ["apt-get purge -y -qq tailscale"]
+    assert ts.calls_of("apt-get") == ["apt-get -o DPkg::Lock::Timeout=60 purge -y -qq tailscale"]
     assert not state.exists()
 
 
@@ -304,7 +304,7 @@ def test_reinstall_removes_tailscale_but_keeps_its_identity(ts):
     (state / "tailscaled.state").write_text('{"key": "machine"}')
     assert ts.run("fpp_uninstall.sh", FPP_PLUGIN_REINSTALL="1", TS_STATE_DIR=str(state)).returncode == 0
     assert "tailscale logout" not in ts.calls_of("tailscale")            # same device afterwards
-    assert ts.calls_of("apt-get") == ["apt-get purge -y -qq tailscale"] and not state.exists()
+    assert ts.calls_of("apt-get") == ["apt-get -o DPkg::Lock::Timeout=60 purge -y -qq tailscale"] and not state.exists()
     assert (ts.ts_dir / "identity/tailscaled.state").read_text() == '{"key": "machine"}'
     assert (ts.data / "restore-pending").exists()
     # The marker goes with the package, so a Tailscale the owner installs later is never taken for
@@ -553,3 +553,63 @@ def test_uninstall_removes_the_block(ts, tmp_path):
     (tmp_path / "ts/iptables-on").touch()
     ts.run("fpp_uninstall.sh")
     assert not (tmp_path / "ts/iptables-on").exists()
+
+
+# Review items 24 and 19: install once per click (a Tailscale the owner removed stays removed), and
+# Update, also once per click, only for a copy the plugin installed.
+
+def test_install_is_once_per_click(ts, tmp_path):
+    (tmp_path / "bin/tailscale").rename(tmp_path / "tailscale-hidden")
+    ts.conf(RemoteButtonsTailscaleInstall="1700000000")
+    ts.run("apply.sh")
+    assert len(ts.calls_of("systemd-run")) == 1
+    ts.run("apply.sh")                                         # owner removed it later: not again
+    assert len(ts.calls_of("systemd-run")) == 1
+    ts.conf(RemoteButtonsTailscaleInstall="1700000500")        # a new click
+    ts.run("apply.sh")
+    assert len(ts.calls_of("systemd-run")) == 2
+
+
+def test_update_once_per_click_only_for_our_copy(ts):
+    ts.state(RUNNING)
+    ts.conf(RemoteButtonsTailscaleUpdate="1700000000")
+    ts.run("apply.sh")
+    assert ts.calls_of("systemd-run") == []                    # the owner's own Tailscale: not ours to update
+    (ts.ts_dir / "installed-by-plugin").touch()
+    ts.conf(RemoteButtonsTailscaleUpdate="1700000001")
+    ts.run("apply.sh")
+    run = ts.calls_of("systemd-run")
+    assert len(run) == 1 and "--unit=fpp-remote-buttons-tailscale-update" in run[0] and "scripts/pkg-update.sh tailscale" in run[0]
+    ts.run("apply.sh")
+    assert len(ts.calls_of("systemd-run")) == 1
+
+
+def test_apt_waits_for_its_lock():
+    root = Path(__file__).parents[1]
+    for name in ("tailscale-install.sh", "cloudflared-install.sh", "pkg-update.sh", "fpp_uninstall.sh"):
+        text = (root / "scripts" / name).read_text()
+        assert "DPkg::Lock::Timeout=60" in text, name
+        assert not [line for line in text.splitlines() if "apt-get " in line and "Lock::Timeout" not in line
+                    and not line.lstrip().startswith("#") and "sudo apt-get" not in line], name
+
+
+# Review item 22: 32-bit Raspberry Pi OS (raspbian) on ARMv7 and newer; ARMv6 refused with a reason.
+
+def test_install_on_32_bit_raspberry_pi_os(ts, tmp_path):
+    (tmp_path / "bin/tailscale").rename(tmp_path / "tailscale-hidden")
+    (tmp_path / "os-release").write_text('ID=raspbian\nVERSION_CODENAME=bookworm\nPRETTY_NAME="Raspbian 12"\n')
+    ts.env["REMOTE_BUTTONS_MACHINE"] = "armv7l"
+    ts.conf(RemoteButtonsTailscaleInstall="1700000000")
+    ts.run("apply.sh")
+    run = ts.calls_of("systemd-run")
+    assert len(run) == 1 and run[0].rstrip().endswith("raspbian") and "tailscale-install.sh bookworm" in run[0]
+
+
+def test_install_refused_on_armv6(ts, tmp_path):
+    (tmp_path / "bin/tailscale").rename(tmp_path / "tailscale-hidden")
+    (tmp_path / "os-release").write_text('ID=raspbian\nVERSION_CODENAME=bookworm\nPRETTY_NAME="Raspbian 12"\n')
+    ts.env["REMOTE_BUTTONS_MACHINE"] = "armv6l"
+    ts.conf(RemoteButtonsTailscaleInstall="1700000000")
+    ts.run("apply.sh")
+    assert ts.calls_of("systemd-run") == []
+    assert "ARMv6 processor (Raspberry Pi Zero or 1)" in (ts.ts_dir / "install.out").read_text()

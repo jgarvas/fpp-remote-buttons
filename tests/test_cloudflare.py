@@ -211,7 +211,7 @@ def test_uninstall_removes_cloudflared_it_installed(cf):
     cf.token()
     (cf.cf_dir / "installed-by-plugin").touch()
     assert cf.run("fpp_uninstall.sh").returncode == 0
-    assert "apt-get purge -y -qq cloudflared" in cf.calls_of("apt-get")
+    assert "apt-get -o DPkg::Lock::Timeout=60 purge -y -qq cloudflared" in cf.calls_of("apt-get")
     assert f"systemctl disable --now {UNIT}" in cf.systemctl()
     assert not cf.data.exists()                                         # the token went with it
 
@@ -228,7 +228,7 @@ def test_reinstall_removes_cloudflared_but_keeps_the_token(cf):
     cf.token()
     (cf.cf_dir / "installed-by-plugin").touch()
     assert cf.run("fpp_uninstall.sh", FPP_PLUGIN_REINSTALL="1").returncode == 0
-    assert cf.calls_of("apt-get") == ["apt-get purge -y -qq cloudflared"]
+    assert cf.calls_of("apt-get") == ["apt-get -o DPkg::Lock::Timeout=60 purge -y -qq cloudflared"]
     assert (cf.cf_dir / "token.env").exists() and (cf.cf_dir / "removed-by-reinstall").exists()
     assert not (cf.cf_dir / "installed-by-plugin").exists()           # goes with the package (item 11)
     assert (cf.data / "restore-pending").exists()
@@ -264,7 +264,7 @@ def test_uninstall_leaves_cloudflared_that_has_a_service_of_its_own(cf, tmp_path
         'echo "systemctl $*" >>', 'if [ "$1" = list-unit-files ]; then echo "cloudflared.service enabled"; exit 0; fi\necho "systemctl $*" >>', 1))
     r = cf.run("fpp_uninstall.sh")
     assert "Left cloudflared installed, because a cloudflared service of its own is set up" in r.stdout
-    assert "apt-get purge -y -qq cloudflared" not in cf.calls_of("apt-get")
+    assert "apt-get -o DPkg::Lock::Timeout=60 purge -y -qq cloudflared" not in cf.calls_of("apt-get")
 
 
 def test_the_tunnel_has_its_own_settings_file():
@@ -316,3 +316,22 @@ def test_the_tunnel_logs_only_warnings_to_the_journal():
     unit = (Path(__file__).parents[1] / "systemd/fpp-remote-buttons-cloudflared.service.in").read_text()
     assert "--metrics 127.0.0.1:20249" in unit and "--loglevel warn" in unit
     assert "tunnel.log" not in unit and "StandardError=journal" in unit
+
+
+def test_a_real_cloudflared_on_this_machine_is_never_seen(cf, tmp_path):
+    # Review item 28: a machine with cloudflared installed must not change the results.
+    real = tmp_path / "realbin"
+    real.mkdir()
+    (real / "cloudflared").write_text("#!/bin/sh\necho REAL\n")
+    (real / "cloudflared").chmod(0o755)
+    import test_scripts
+    saved = list(test_scripts._system_path)
+    try:
+        test_scripts._system_path.clear()
+        import os
+        os.environ["PATH"] = f"{real}:{os.environ['PATH']}"
+        path = test_scripts.system_path()
+    finally:
+        os.environ["PATH"] = os.environ["PATH"].split(":", 1)[1]
+        test_scripts._system_path[:] = saved
+    assert str(real) not in path.split(":") and not any((Path(d) / "cloudflared").exists() for d in path.split(":")[:1])

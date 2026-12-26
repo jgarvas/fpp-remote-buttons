@@ -25,9 +25,9 @@ def media(tmp_path):
     (tmp_path / "config").mkdir()
     (tmp_path / "playlists").mkdir()
     shutil.copy(ROOT / "sample-settings.json", data / "settings.json")
-    (tmp_path / "music" / "RemoteButtons").mkdir(parents=True)     # the sample announcements' audio
+    (tmp_path / "music").mkdir()     # the sample announcements' audio
     for name in ("radio-down.mp3", "driveways.mp3"):
-        (tmp_path / "music" / "RemoteButtons" / name).write_bytes(b"")
+        (tmp_path / "music" / f"fpp-remote-buttons-{name}").write_bytes(b"")
     (data / "secrets.json").write_text("{}")
     return tmp_path
 
@@ -158,16 +158,16 @@ def test_pause_playlists_are_made_through_fpps_api_when_missing(media, monkeypat
     from fake_fpp import FakeFPP
     fpp = FakeFPP()
     monkeypatch.setenv("TEST_FPP_URL", fpp.url)
-    fpp.saved_playlists["RemoteButtons_Pause_10"] = {"name": "kept"}
+    fpp.saved_playlists["fpp-remote-buttons_Pause_10"] = {"name": "kept"}
     settings = call(media, "fppremotebuttonsState")["settings"]
     settings["buttons"].append({"id": "pause5", "label": "Pause 5", "action": {
-        "type": "pause", "minutes": 5, "playlist": "RemoteButtons_Pause_5"}})
+        "type": "pause", "minutes": 5, "playlist": "fpp-remote-buttons_Pause_5"}})
     settings["buttons"].append({"id": "mine", "label": "Mine", "action": {
         "type": "pause", "minutes": 3, "playlist": "My_Own_Dark"}})
     assert call(media, "fppremotebuttonsSaveSettings", {"settings": settings})["ok"]
-    made = fpp.saved_playlists["RemoteButtons_Pause_5"]
+    made = fpp.saved_playlists["fpp-remote-buttons_Pause_5"]
     assert made["mainPlaylist"][0] == {"type": "pause", "enabled": 1, "playOnce": 0, "duration": 300}
-    assert fpp.saved_playlists["RemoteButtons_Pause_10"] == {"name": "kept"}
+    assert fpp.saved_playlists["fpp-remote-buttons_Pause_10"] == {"name": "kept"}
     assert "My_Own_Dark" not in fpp.saved_playlists
     assert not list((media / "playlists").iterdir())    # never written as files
     fpp.server.shutdown()
@@ -204,14 +204,15 @@ def test_remote_status_without_tailscale(media, monkeypatch):
 
 
 def test_remote_actions_write_only_known_settings(media):
-    for action, line in (("install", 'RemoteButtonsTailscaleInstall = "1"'),
-                         ("funnel-on", 'RemoteButtonsFunnel = "1"'),
+    for action, line in (("funnel-on", 'RemoteButtonsFunnel = "1"'),
                          ("funnel-off", 'RemoteButtonsFunnel = "0"')):
         assert call(media, "fppremotebuttonsRemoteAction", {"action": action})["ok"]
         assert line in (media / "config/plugin.fpp-remote-buttons").read_text()
-    call(media, "fppremotebuttonsRemoteAction", {"action": "connect"})
     import re
-    assert re.search(r'RemoteButtonsTailscaleConnect = "\d+"', (media / "config/plugin.fpp-remote-buttons").read_text())
+    for action, name in (("connect", "TailscaleConnect"), ("install", "TailscaleInstall"), ("cf-install", "CloudflareInstall"),
+                         ("ts-update", "TailscaleUpdate"), ("cf-update", "CloudflareUpdate")):
+        call(media, "fppremotebuttonsRemoteAction", {"action": action})       # once per click: a new number each time
+        assert re.search(rf'RemoteButtons{name} = "\d{{9,}}"', (media / "config/plugin.fpp-remote-buttons").read_text()), action
     r = call(media, "fppremotebuttonsRemoteAction", {"action": "rm -rf /"})
     assert not r["ok"] and r["error"] == "Unknown action."
 
@@ -426,7 +427,7 @@ def test_private_import_on_another_player_keeps_every_link(media, tmp_path):
     assert json.loads((other / "plugindata/fpp-remote-buttons/portforward/dns.json").read_text())["name"] == "myshow"
     c = conf(other)
     assert c.get("RemoteButtonsCloudflare") != "1" and c.get("RemoteButtonsPF") != "1" and c.get("RemoteButtonsEnabled") != "1"
-    assert sorted(im["missing_audio"]) == ["RemoteButtons/driveways.mp3", "RemoteButtons/radio-down.mp3", "RemoteButtons/show-break.mp3"]
+    assert sorted(im["missing_audio"]) == ["fpp-remote-buttons-driveways.mp3", "fpp-remote-buttons-radio-down.mp3", "fpp-remote-buttons-show-break.mp3"]
     # The imported link opens the same buttons on the new player.
     app = create_app(other / "plugindata/fpp-remote-buttons/settings.json", other / "plugindata/fpp-remote-buttons/secrets.json",
                      safety=False)
@@ -529,7 +530,7 @@ def test_clip_volume_changes_a_playing_announcement_only(media, monkeypatch):
     try:
         r = call(media, "fppremotebuttonsClipVolume", {"volume": 40})
         assert r["ok"] and r["live"] is False and not fake.commands
-        fake.run("Play Media", ["RemoteButtons/radio-down.mp3", "1", "0", "2"])
+        fake.run("Play Media", ["fpp-remote-buttons-radio-down.mp3", "1", "0", "2"])
         time.sleep(0.5)
         r = call(media, "fppremotebuttonsClipVolume", {"volume": 40})
         assert r["ok"] and r["live"] is True
@@ -584,3 +585,14 @@ def test_turn_back_on_after_a_reinstall(media):
     r = call(media, "fppremotebuttonsRestore")
     assert r["restore_pending"] is False
     assert "RemoteButtonsRestore" in (media / "config/plugin.fpp-remote-buttons").read_text()
+
+
+def test_remote_status_is_one_python_process():
+    # Review item 23: one Python start, not three (a single-core player pays about a second each).
+    code = (ROOT / "api.php").read_text()
+    body = code[code.index("function fppremotebuttonsRemote()"):code.index("function fppremotebuttonsCloudflareToken")]
+    assert body.count("fppremotebuttonsTool(") == 1 and "remote_buttons.remotestatus" in body
+    import subprocess, sys as _sys
+    out = subprocess.run([_sys.executable, "-X", "importtime", "-c", "import remote_buttons.tsctl"],
+                         capture_output=True, text=True, cwd=ROOT).stderr
+    assert "flask" not in out                     # the status checks don't load the web app

@@ -75,7 +75,7 @@ elif [ -f "${TS_DIR}/installed-by-plugin" ]; then
         t 20 tailscale logout >/dev/null 2>&1 || true
     fi
     systemctl disable --now tailscaled 2>/dev/null || true
-    DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq tailscale >/dev/null 2>&1 || true
+    DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 purge -y -qq tailscale >/dev/null 2>&1 || true
     rm -rf "$STATE_DIR"
     rm -f /etc/apt/keyrings/fpp-remote-buttons-tailscale.gpg \
           /etc/apt/sources.list.d/fpp-remote-buttons-tailscale.list \
@@ -106,7 +106,7 @@ fi
 if [ -n "$cf_keep" ]; then
     say "Left cloudflared installed, because ${cf_keep}. Remove it yourself if nothing needs it (apt purge cloudflared)."
 elif [ -f "${CF_DIR}/installed-by-plugin" ]; then
-    DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq cloudflared >/dev/null 2>&1 || true
+    DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 purge -y -qq cloudflared >/dev/null 2>&1 || true
     rm -f /etc/apt/keyrings/fpp-remote-buttons-cloudflare.gpg \
           /etc/apt/sources.list.d/fpp-remote-buttons-cloudflare.list \
           /etc/apt/preferences.d/fpp-remote-buttons-cloudflare
@@ -122,7 +122,7 @@ if [ "$REINSTALL" = "1" ]; then
     fi
 else
     # The sample clips install copied into the music folder: only those still exactly as copied.
-    MUSIC="${MEDIADIR}/music/RemoteButtons"
+    MUSIC="${MEDIADIR}/music"
     RECORD="${MEDIADIR}/plugindata/${REPO}/sample-audio.cksum"
     if [ -f "$RECORD" ]; then
         while read -r crc size name; do
@@ -131,7 +131,7 @@ else
                 rm -f "$MUSIC/$name"
             fi
         done < "$RECORD"
-        rmdir "$MUSIC" 2>/dev/null || true      # only if nothing else is in it
+        rmdir "$MUSIC/RemoteButtons" 2>/dev/null || true      # an older version's folder, if empty
     fi
     rm -rf "${MEDIADIR}/plugindata/${REPO}"
     rm -f "${MEDIADIR}/config/plugin.${REPO}"
@@ -144,9 +144,12 @@ try:
     names = json.load(sys.stdin)
 except ValueError:
     names = []
-print(" ".join(n for n in names if isinstance(n, str) and re.fullmatch(r"RemoteButtons_Pause_[0-9]+", n)))
+print(" ".join(n for n in names if isinstance(n, str) and re.fullmatch(r"(fpp-remote-buttons|RemoteButtons)_Pause_[0-9]+", n)))
 ' 2>/dev/null); do
-        t 10 curl -s -X DELETE "$FPP_URL/api/playlist/$name" >/dev/null 2>&1 || true
+        # Only one still exactly as the plugin made it; one the owner edited stays.
+        if (cd "$HERE" && REMOTE_BUTTONS_FPP_URL="$FPP_URL" t 10 python3 -m remote_buttons.migrate ours "$name") 2>/dev/null; then
+            t 10 curl -s -X DELETE "$FPP_URL/api/playlist/$name" >/dev/null 2>&1 || true
+        fi
     done
 fi
 exit 0

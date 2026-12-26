@@ -604,7 +604,8 @@
         field('rb-e-room', 'How the show makes room', '<select class="form-select" id="rb-e-room">' +
               options(['duck', 'tapestop'], isTapeStop(a) ? 'tapestop' : 'duck', ['Duck: lower the show volume so the announcement stands out', 'Tape stop: slow the show to a stop']) + '</select>',
               isTapeStop(a) ? 'The show slows to a stop like a tape, the lights go dark, then the announcement plays. If no song is playing, it just plays the announcement.' : '', 6,
-              'Duck: the music keeps playing, at a lower volume, while the announcement plays. Tape stop: the music slows down and stops like a tape machine (or a record player) switched off, with the pitch dropping, the announcement plays over the quiet, then the show carries on, stays paused or stops, as you choose.') +
+              'Duck: the music keeps playing, at a lower volume, while the announcement plays. Tape stop: the music slows down and stops like a tape machine (or a record player) switched off, with the pitch dropping, the announcement plays over the quiet, then the show carries on, stays paused or stops, as you choose. ' +
+              'The slowdown starts about a second after the press on a Raspberry Pi 4, and about 7 to 9 seconds after it on a single-core player such as a BeagleBone Black.') +
         (isTapeStop(a) ?
           field('rb-e-after', 'After the announcement', '<select class="form-select" id="rb-e-after">' +
                 options(TAPESTOP_AFTER, a.after || 'spinup', TAPESTOP_AFTER_LABELS) + '</select>',
@@ -730,7 +731,7 @@
       a.slot = num('#rb-e-slot');
     } else if (type === 'pause') {
       a.minutes = num('#rb-e-minutes') || 10;
-      a.playlist = 'RemoteButtons_Pause_' + a.minutes;
+      a.playlist = 'fpp-remote-buttons_Pause_' + a.minutes;
       var clip = val('#rb-e-pause-clip');
       a.then = clip ? {type: 'announce', file: clip, duck: 25} : undefined;
     } else if (type === 'playlist') {
@@ -1013,10 +1014,37 @@
         (pfOn(r) && !pf.last_visit));
     }
     if (accessMode(r) === 'cloudflare') {
-      return cf.installing || (r.want && r.want.cloudflare && cf.installed && cf.token && cf.token.saved && !cf.on);
+      return cf.installing || cf.updating || (r.want && r.want.cloudflare && cf.installed && cf.token && cf.token.saved && !cf.on);
     }
-    return r.installing || r.connecting || (r.funnel && r.funnel.pending) ||
+    return r.installing || r.updating || r.connecting || (r.funnel && r.funnel.pending) ||
       (r.installed && r.state && r.state !== 'Running' && r.auth_url) || (r.want && r.want.funnel && r.state === 'Running' && !r.funnel.on);
+  }
+  // Review item 19: Tailscale and cloudflared face the internet, so keep them current. The plugin
+  // updates only a copy it installed, once per click; one the owner installed is theirs to update.
+  function updateBox(x, name, action) {
+    var html = '';
+    if (x.updating) {
+      return '<p class="mt-2 mb-0">Checking for a newer ' + esc(name) + '…</p>' + (x.update_output ?
+        '<pre class="small border rounded p-2 mt-2 mb-0 rb-pre">' + esc(x.update_output) + '</pre>' : '');
+    }
+    if (!x.installed_by_plugin) {
+      return '<p class="small text-body-secondary mt-2 mb-0">You installed ' + esc(name) + ' yourself, so keep it up to date ' +
+        'the way you installed it (for example <code>sudo apt-get update &amp;&amp; sudo apt-get install --only-upgrade ' +
+        esc(name.toLowerCase()) + '</code>).</p>';
+    }
+    var days = x.update_checked ? Math.floor((Date.now() / 1000 - x.update_checked) / 86400) : null;
+    var when = days === null ? 'Not checked for updates from here yet.' :
+      'Last checked ' + (days < 1 ? 'today' : days === 1 ? 'yesterday' : days + ' days ago') + '.';
+    var stale = days === null || days > 60;
+    html += '<div class="d-flex flex-wrap align-items-center gap-2 mt-2">' +
+      '<button type="button" class="btn btn-sm btn-outline-secondary ' + (action === 'cf-update' ? 'rb-cf-do' : 'rb-ts-do') +
+      '" data-action="' + action + '">Check for updates</button>' +
+      '<span class="small ' + (stale ? 'text-warning-emphasis' : 'text-body-secondary') + '">' + when +
+      (stale ? ' It connects to the internet, so keep it current.' : '') + '</span></div>';
+    if (x.update_output) {
+      html += '<pre class="small border rounded p-2 mt-2 mb-0 rb-pre">' + esc(x.update_output) + '</pre>';
+    }
+    return html;
   }
   function pollRemote() {
     clearTimeout(remoteTimer);
@@ -1103,7 +1131,8 @@
 
     var install;
     if (r.installed) {
-      install = 'Installed' + (r.version ? ' (version ' + esc(r.version.split('-')[0]) + ')' : '') + '.';
+      install = 'Installed' + (r.version ? ' (version ' + esc(r.version.split('-')[0]) + ')' : '') + '.' +
+        updateBox(r, 'Tailscale', 'ts-update');
     } else if (r.installing) {
       install = '<p class="mb-0">Installing Tailscale. This takes a minute or two.</p>' + out(r.install_output);
     } else {
@@ -1260,7 +1289,8 @@
 
     var install;
     if (cf.installed) {
-      install = 'Installed' + (cf.version ? ' (version ' + esc(cf.version) + ')' : '') + '.';
+      install = 'Installed' + (cf.version ? ' (version ' + esc(cf.version) + ')' : '') + '.' +
+        updateBox(cf, 'cloudflared', 'cf-update');
     } else if (cf.installing) {
       install = '<p class="mb-0">Installing cloudflared. This takes a minute or two.</p>' + out(cf.install_output);
     } else {

@@ -42,11 +42,29 @@ fi
 # announcement buttons find their files. A clip is copied only where no file of that name exists, or
 # where the file is still the copy this script made (so an update can bring a newer clip). A file the
 # owner put there or changed is never overwritten. The record lets uninstall remove only our copies.
-MUSIC="${MEDIADIR}/music/RemoteButtons"
+# They go straight into the music folder (FPP has no subfolders there), named fpp-remote-buttons-<clip>.
+MUSIC="${MEDIADIR}/music"
 RECORD="$DATA/sample-audio.cksum"
+# Older versions used music/RemoteButtons/<clip>: move the copies still as installed; a clip the owner
+# changed stays where it is (theirs now), and their buttons keep pointing at it.
+OLD="${MUSIC}/RemoteButtons"
+if [ -f "$RECORD" ] && [ -d "$OLD" ] && [ ! -L "$OLD" ]; then
+    while read -r crc size name; do
+        case "$name" in ""|*/*) continue ;; fpp-remote-buttons-*) echo "$crc $size $name"; continue ;; esac
+        new="${MUSIC}/fpp-remote-buttons-$name"
+        if [ -f "$OLD/$name" ] && [ ! -L "$OLD/$name" ] && [ ! -e "$new" ] \
+                && [ "$(cksum < "$OLD/$name" | awk '{ print $1 " " $2 }')" = "$crc $size" ]; then
+            mv "$OLD/$name" "$new"
+            log "Moved the sample clip to music/fpp-remote-buttons-$name." >&2    # stdout is the new record
+            echo "$crc $size fpp-remote-buttons-$name"
+        fi
+    done < "$RECORD" > "$RECORD.new"
+    mv "$RECORD.new" "$RECORD"
+    rmdir "$OLD" 2>/dev/null || true      # only if nothing else is in it
+fi
 for src in "$HERE"/audio/*.mp3; do
     [ -f "$src" ] || continue
-    name="$(basename "$src")"
+    name="fpp-remote-buttons-$(basename "$src")"
     dest="$MUSIC/$name"
     ours="$(awk -v n="$name" '$3 == n { print $1 " " $2 }' "$RECORD" 2>/dev/null || true)"
     now="$(cksum < "$dest" 2>/dev/null | awk '{ print $1 " " $2 }')"
@@ -54,17 +72,23 @@ for src in "$HERE"/audio/*.mp3; do
     if [ "$now" = "$new" ]; then
         : # already there
     elif [ ! -e "$dest" ] || { [ -n "$ours" ] && [ "$now" = "$ours" ]; }; then
-        install -d -m 0755 -o fpp -g fpp "$MUSIC"
+        [ -d "$MUSIC" ] || install -d -m 0755 -o fpp -g fpp "$MUSIC"     # always there on FPP
         install -m 0644 -o fpp -g fpp "$src" "$dest"
-        log "Added the sample clip music/RemoteButtons/$name."
+        log "Added the sample clip music/$name."
     else
-        log "Kept your own music/RemoteButtons/$name."
+        log "Kept your own music/$name."
         continue
     fi
     { awk -v n="$name" '$3 != n' "$RECORD" 2>/dev/null || true; echo "$new $name"; } > "$RECORD.new"
     mv "$RECORD.new" "$RECORD"
 done
 if [ -f "$RECORD" ]; then chown fpp:fpp "$RECORD"; fi
+# Buttons that used the old clip names or pause playlist names: point them at the new ones (as fpp).
+if [ -f "$DATA/settings.json" ]; then
+    if [ "$(id -u)" = 0 ]; then run_as_fpp=(setpriv --reuid=fpp --regid=fpp --init-groups --); else run_as_fpp=(); fi
+    (cd "$HERE" && "${run_as_fpp[@]}" python3 -m remote_buttons.migrate "$DATA/settings.json" "$MUSIC") \
+        | while read -r line; do log "$line"; done || true
+fi
 
 for unit in fpp-remote-buttons.service fpp-remote-buttons-apply.service fpp-remote-buttons-apply.path \
             fpp-remote-buttons-cloudflared.service fpp-remote-buttons-pf.service fpp-remote-buttons-pf.timer; do
@@ -76,6 +100,14 @@ done
 systemctl daemon-reload
 systemctl enable --now fpp-remote-buttons-apply.path
 systemctl enable fpp-remote-buttons-apply.service 2>/dev/null   # also once at boot
+# Install became once per click: older versions saved "1". Count that click as done, so an update
+# doesn't reinstall a Tailscale or cloudflared the owner has since removed.
+for pair in tailscale:RemoteButtonsTailscaleInstall cloudflare:RemoteButtonsCloudflareInstall; do
+    d="$DATA/${pair%%:*}"; v="$(sed -n "s/^${pair#*:} *= *\"\{0,1\}\([0-9]*\)\"\{0,1\}.*/\1/p" "${MEDIADIR}/config/plugin.${REPO}" 2>/dev/null | tail -n 1)"
+    if [ -n "$v" ] && [ -d "$d" ] && [ ! -e "$d/install.done" ]; then
+        printf '%s\n' "$v" > "$d/install.done"; chown -h fpp:fpp "$d/install.done" 2>/dev/null || true
+    fi
+done
 rm -f "$DATA/cloudflare/tunnel.log"    # older versions' tunnel log: its status now comes from cloudflared itself
 # Since 2026-12 the button page and the tunnel start with fppd (WantedBy=fppd.service), not at boot
 # by themselves: move an older install's links.

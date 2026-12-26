@@ -1,0 +1,51 @@
+#!/bin/bash
+# Remote Buttons: update Tailscale or cloudflared when the owner clicks "Update" on the Remote access
+# tab. Run as root, as its own job, by scripts/apply.sh, only for a copy the plugin installed (one the
+# owner installed is theirs to update). It refreshes only that package's source and upgrades only that
+# package; nothing else on the player changes. Output goes to the settings page.
+#   pkg-update.sh tailscale|cloudflared <plugin data dir for it>
+set -uo pipefail
+PKG="$1"
+DIR="$2"
+case "$PKG" in
+    tailscale) NAME=fpp-remote-buttons-tailscale; HOST='pkgs\.tailscale\.com' ;;
+    cloudflared) NAME=fpp-remote-buttons-cloudflared; HOST='pkg\.cloudflare\.com' ;;
+    *) echo "Unknown package: $PKG"; exit 2 ;;
+esac
+[ -f "$DIR/installed-by-plugin" ] || { echo "$PKG wasn't installed by Remote Buttons, so it isn't updated here."; exit 1; }
+apt() { apt-get -o DPkg::Lock::Timeout=60 "$@"; }
+LIST="/etc/apt/sources.list.d/${NAME}.list"
+if [ -f "$LIST" ]; then
+    source_only=(-o Dir::Etc::sourcelist="$LIST" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0)
+else
+    # The install reused a source already on the player: refresh just that file.
+    existing="$(grep -lsE "^[^#]*${HOST}" /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null | head -n 1)"
+    if [ -n "$existing" ]; then
+        source_only=(-o Dir::Etc::sourcelist="$existing" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0)
+    else
+        source_only=()
+    fi
+fi
+before="$(dpkg-query -W -f='${Version}' "$PKG" 2>/dev/null)"
+echo "Checking for a newer $PKG (installed: ${before:-unknown})…"
+if ! apt update -qq "${source_only[@]}"; then
+    echo "Retrying the package list download…"
+    sleep 10
+    apt update -qq "${source_only[@]}" || { echo "Couldn't download the package list. Check the player's internet connection."; exit 1; }
+fi
+if ! DEBIAN_FRONTEND=noninteractive apt install -y -qq --only-upgrade --no-install-recommends "$PKG"; then
+    echo "$PKG could not be updated."
+    exit 1
+fi
+after="$(dpkg-query -W -f='${Version}' "$PKG" 2>/dev/null)"
+if [ "$before" = "$after" ]; then
+    echo "$PKG $after is already the newest version."
+else
+    echo "Updated $PKG from $before to $after."
+    # Put back what a package update may undo (Tailscale's no-log-upload flag), and restart the tunnel.
+    if [ "$PKG" = cloudflared ]; then
+        systemctl try-restart fpp-remote-buttons-cloudflared.service 2>/dev/null || true
+    fi
+    systemctl start --no-block fpp-remote-buttons-apply.service 2>/dev/null || true
+fi
+date +%s > "$DIR/update.checked"

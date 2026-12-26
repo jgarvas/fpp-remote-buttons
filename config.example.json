@@ -6,12 +6,12 @@
   "hours": {"start": "17:00", "end": "23:00"},
   "buttons": [
     {"id": "radio", "label": "Ask them to turn the radio down",
-     "action": {"type": "announce", "file": "RemoteButtons/radio-down.mp3", "duck": 25}},
+     "action": {"type": "announce", "file": "fpp-remote-buttons-radio-down.mp3", "duck": 25}},
     {"id": "driveway", "label": "Please don't block driveways",
-     "action": {"type": "announce", "file": "RemoteButtons/driveways.mp3", "duck": 25}},
+     "action": {"type": "announce", "file": "fpp-remote-buttons-driveways.mp3", "duck": 25}},
     {"id": "pause", "label": "Pause show for 10 minutes", "cooldown": 60,
      "confirm": "Pause the show for 10 minutes? It continues by itself.",
-     "action": {"type": "pause", "minutes": 10, "playlist": "RemoteButtons_Pause_10"}},
+     "action": {"type": "pause", "minutes": 10, "playlist": "fpp-remote-buttons_Pause_10"}},
     {"id": "stop", "label": "Stop show for tonight", "alert": true, "priority": "high",
      "confirm": "Stop the show for the rest of tonight?",
      "action": {"type": "stop", "mode": "graceful"}}

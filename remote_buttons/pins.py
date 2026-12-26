@@ -1,11 +1,15 @@
 """The optional 4-digit PIN that guards a profile's caution buttons.
 
 Four digits are only safe with a limit on guesses: after MAX_TRIES wrong PINs, that link's
-caution buttons are locked for LOCK_SECONDS. Safe buttons keep working. A correct PIN is
+caution buttons are locked for LOCK_SECONDS, and each lockout after that doubles the wait, up to a
+day (MAX_LOCK_SECONDS), until the right PIN is entered. At five guesses a day, trying every PIN would
+take years. Lockouts are kept on disk, so restarting the button page (or FPP) doesn't reset them.
+Safe buttons keep working. A correct PIN is
 remembered on that device with a signed cookie that only works for the same link.
 """
 import hashlib
 import hmac
+import json
 import os
 import re
 import secrets
@@ -16,6 +20,7 @@ PIN = re.compile(r"^\d{4}$")
 ROUNDS = 100_000
 MAX_TRIES = 5
 LOCK_SECONDS = 15 * 60
+MAX_LOCK_SECONDS = 24 * 3600
 COOKIE = "rb_pin"
 
 
@@ -50,11 +55,28 @@ class PinGuard:
         self.key = bytes.fromhex(keyfile.read_text().strip())
         self.lock = threading.Lock()
         self.fails = {}          # link id -> wrong tries since the last success or lockout
-        self.locked_until = {}   # link id -> monotonic time
+        self.file = data / "pin-lockouts.json"
+        # link id -> {"until": wall-clock time, "count": lockouts since the last right PIN}
+        try:
+            saved = json.loads(self.file.read_text())
+            self.lockouts = {k: v for k, v in saved.items() if isinstance(v, dict)}
+        except (OSError, ValueError, AttributeError):
+            self.lockouts = {}
+
+    def _save(self):
+        tmp = self.file.with_name(self.file.name + ".tmp")
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as f:
+                json.dump(self.lockouts, f)
+            os.replace(tmp, self.file)
+        except OSError:
+            pass                 # still enforced in memory until the next restart
 
     def locked_for(self, link_id):
         """Seconds left on a lockout, or 0."""
-        return max(0, self.locked_until.get(link_id, 0) - time.monotonic())
+        until = (self.lockouts.get(link_id) or {}).get("until", 0)
+        return max(0, until - time.time())
 
     def try_pin(self, link, profile, pin):
         """Returns ("ok", None), ("wrong", tries left), ("locked_now", seconds) or ("locked", seconds)."""
@@ -64,12 +86,17 @@ class PinGuard:
                 return "locked", wait
             if check_pin(pin, profile.get("pin", "")):
                 self.fails.pop(link["id"], None)
+                if self.lockouts.pop(link["id"], None) is not None:
+                    self._save()
                 return "ok", None
             fails = self.fails.get(link["id"], 0) + 1
             if fails >= MAX_TRIES:
                 self.fails.pop(link["id"], None)
-                self.locked_until[link["id"]] = time.monotonic() + LOCK_SECONDS
-                return "locked_now", LOCK_SECONDS
+                count = int((self.lockouts.get(link["id"]) or {}).get("count", 0)) + 1
+                seconds = min(MAX_LOCK_SECONDS, LOCK_SECONDS * 2 ** min(count - 1, 20))
+                self.lockouts[link["id"]] = {"until": time.time() + seconds, "count": count}
+                self._save()
+                return "locked_now", seconds
             self.fails[link["id"]] = fails
             return "wrong", MAX_TRIES - fails
 

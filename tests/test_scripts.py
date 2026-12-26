@@ -13,6 +13,31 @@ UNITS = ["fpp-remote-buttons.service", "fpp-remote-buttons-apply.service", "fpp-
          "fpp-remote-buttons-cloudflared.service", "fpp-remote-buttons-pf.service", "fpp-remote-buttons-pf.timer"]
 
 
+HIDDEN = ("tailscale", "cloudflared", "tailscaled")
+_system_path = []
+
+
+def system_path():
+    """The real PATH, minus a real tailscale or cloudflared (review item 28): a folder holding one is
+    swapped for a folder of links to everything else in it, so the tests only ever see the fakes."""
+    if _system_path:
+        return _system_path[0]
+    import tempfile
+    dirs = []
+    for d in os.environ["PATH"].split(os.pathsep):
+        p = Path(d)
+        if not p.is_dir() or not any((p / n).exists() for n in HIDDEN):
+            dirs.append(d)
+            continue
+        shadow = Path(tempfile.mkdtemp(prefix="rb-path-"))
+        for entry in p.iterdir():
+            if entry.name not in HIDDEN:
+                (shadow / entry.name).symlink_to(entry)
+        dirs.append(str(shadow))
+    _system_path.append(os.pathsep.join(dirs))
+    return _system_path[0]
+
+
 @pytest.fixture
 def fpp(tmp_path):
     """A fake FPP: /opt/fpp/scripts/common, a media folder, a units folder, and stub commands."""
@@ -46,7 +71,9 @@ exec /usr/bin/install "${args[@]}"
     for f in bin_.iterdir():
         f.chmod(0o755)
     env = {**os.environ, "FPPDIR": str(fppdir), "REMOTE_BUTTONS_UNITDIR": str(units),
-           "PATH": f"{bin_}:{os.environ['PATH']}"}
+           "PATH": f"{bin_}:{system_path()}"}
+    for name in ("REMOTE_BUTTONS_CLOUDFLARED", "REMOTE_BUTTONS_TAILSCALE"):
+        env.pop(name, None)
 
     class F:
         pass
@@ -113,7 +140,13 @@ def test_uninstall_removes_everything_and_can_run_twice(fpp):
     sys.path.insert(0, str(Path(__file__).parent))
     from fake_fpp import FakeFPP
     player = FakeFPP()
-    player.saved_playlists.update({"RemoteButtons_Pause_10": {}, "Show": {}})
+    sys.path.insert(0, str(ROOT))
+    from remote_buttons.migrate import pause_playlist
+    edited = pause_playlist("fpp-remote-buttons_Pause_5", 5)
+    edited["leadIn"] = [{"type": "effect", "effectName": "Sign"}]          # the owner added to it: theirs now
+    player.saved_playlists.update({"fpp-remote-buttons_Pause_10": pause_playlist("fpp-remote-buttons_Pause_10", 10),
+                                   "RemoteButtons_Pause_3": pause_playlist("RemoteButtons_Pause_3", 3),
+                                   "fpp-remote-buttons_Pause_5": edited, "Show": {}})
     player.playlists = list(player.saved_playlists)
     fpp.run("fpp_install.sh")
     (fpp.media / "config/plugin.fpp-remote-buttons").write_text('RemoteButtonsEnabled = "1"\n')
@@ -121,7 +154,7 @@ def test_uninstall_removes_everything_and_can_run_twice(fpp):
         assert fpp.run("fpp_uninstall.sh", REMOTE_BUTTONS_FPP_URL=player.url).returncode == 0
     assert not any((fpp.units / u).exists() for u in UNITS)
     assert not fpp.data.exists() and not (fpp.media / "config/plugin.fpp-remote-buttons").exists()
-    assert list(player.saved_playlists) == ["Show"]     # only ours, through FPP's playlist API
+    assert sorted(player.saved_playlists) == ["Show", "fpp-remote-buttons_Pause_5"]   # only unchanged ones of ours
     player.server.shutdown()
 
 
@@ -162,25 +195,70 @@ def test_log_belongs_to_fpp(fpp):
         assert f"chown -h fpp:fpp {log}" in fpp.systemctl(), script
 
 
+P = "fpp-remote-buttons-"      # the sample clips' names in FPP's music folder (review items 12, 27)
+
+
 def clips(fpp):
-    music = fpp.media / "music/RemoteButtons"
-    return sorted(p.name for p in music.iterdir()) if music.exists() else []
+    music = fpp.media / "music"
+    return sorted(p.name for p in music.iterdir() if p.is_file()) if music.exists() else []
 
 
 def test_install_adds_the_sample_clips(fpp):
     assert fpp.run("fpp_install.sh").returncode == 0
-    assert clips(fpp) == sorted(p.name for p in (ROOT / "audio").glob("*.mp3")) and clips(fpp)
-    assert (fpp.media / "music/RemoteButtons/radio-down.mp3").read_bytes() == (ROOT / "audio/radio-down.mp3").read_bytes()
+    assert clips(fpp) == sorted(P + p.name for p in (ROOT / "audio").glob("*.mp3")) and clips(fpp)
+    assert (fpp.media / f"music/{P}radio-down.mp3").read_bytes() == (ROOT / "audio/radio-down.mp3").read_bytes()
 
 
 def test_install_never_overwrites_the_owners_clip(fpp):
-    music = fpp.media / "music/RemoteButtons"
+    music = fpp.media / "music"
     music.mkdir(parents=True)
-    (music / "radio-down.mp3").write_bytes(b"my own recording")
+    (music / f"{P}radio-down.mp3").write_bytes(b"my own recording")
     assert fpp.run("fpp_install.sh").returncode == 0
-    assert (music / "radio-down.mp3").read_bytes() == b"my own recording"
+    assert (music / f"{P}radio-down.mp3").read_bytes() == b"my own recording"
     assert fpp.run("fpp_install.sh").returncode == 0          # an update: still theirs
-    assert (music / "radio-down.mp3").read_bytes() == b"my own recording"
+    assert (music / f"{P}radio-down.mp3").read_bytes() == b"my own recording"
+
+
+def _old_install(fpp, changed=None):
+    """What an older version left: clips in music/RemoteButtons/ and a button pointing at one."""
+    old = fpp.media / "music/RemoteButtons"
+    old.mkdir(parents=True)
+    lines = []
+    for src in sorted((ROOT / "audio").glob("*.mp3")):
+        (old / src.name).write_bytes(src.read_bytes())
+        crc = subprocess.run(["cksum"], input=src.read_bytes(), capture_output=True).stdout.decode().split()
+        lines.append(f"{crc[0]} {crc[1]} {src.name}")
+    fpp.data.mkdir(parents=True, exist_ok=True)
+    (fpp.data / "sample-audio.cksum").write_text("\n".join(lines) + "\n")
+    if changed:
+        (old / changed).write_bytes(b"owner re-recorded it")
+    (fpp.data / "settings.json").write_text(json.dumps({"buttons": [
+        {"id": "a", "label": "Radio", "action": {"type": "announce", "file": "RemoteButtons/radio-down.mp3"}},
+        {"id": "b", "label": "Driveways", "action": {"type": "announce", "file": "RemoteButtons/driveways.mp3"}},
+        {"id": "c", "label": "Break", "action": {"type": "pause", "minutes": 10, "playlist": "RemoteButtons_Pause_10",
+                                                 "then": {"type": "announce", "file": "RemoteButtons/show-break.mp3"}}}]}))
+    return old
+
+
+def test_an_update_moves_old_clips_and_points_buttons_at_them(fpp):
+    old = _old_install(fpp, changed="driveways.mp3")
+    assert fpp.run("fpp_install.sh").returncode == 0
+    assert sorted(p.name for p in old.iterdir()) == ["driveways.mp3"]          # the owner's changed copy stays
+    assert (fpp.media / f"music/{P}radio-down.mp3").read_bytes() == (ROOT / "audio/radio-down.mp3").read_bytes()
+    buttons = json.loads((fpp.data / "settings.json").read_text())["buttons"]
+    assert buttons[0]["action"]["file"] == f"{P}radio-down.mp3"
+    assert buttons[1]["action"]["file"] == "RemoteButtons/driveways.mp3"       # still their own file
+    assert buttons[2]["action"]["playlist"] == "fpp-remote-buttons_Pause_10"
+    assert buttons[2]["action"]["then"]["file"] == f"{P}show-break.mp3"
+    assert "Moved the sample clip to music/fpp-remote-buttons-radio-down.mp3" in (fpp.media / "logs/plugin-fpp-remote-buttons.log").read_text()
+    record = (fpp.data / "sample-audio.cksum").read_text()
+    assert f" {P}radio-down.mp3" in record and " driveways.mp3" not in record and "Moved" not in record
+
+
+def test_an_update_removes_the_empty_old_folder(fpp):
+    old = _old_install(fpp)
+    assert fpp.run("fpp_install.sh").returncode == 0
+    assert not old.exists()
 
 
 def test_an_update_brings_a_newer_clip_only_over_our_own_copy(fpp, tmp_path):
@@ -188,28 +266,28 @@ def test_an_update_brings_a_newer_clip_only_over_our_own_copy(fpp, tmp_path):
     record = fpp.data / "sample-audio.cksum"
     # Pretend the installed copy came from an older release: our record matches what's on disk,
     # but the plugin now ships something different.
-    old = fpp.media / "music/RemoteButtons/driveways.mp3"
+    old = fpp.media / f"music/{P}driveways.mp3"
     old.write_bytes(b"older clip")
     crc = subprocess.run(["cksum"], input=b"older clip", capture_output=True).stdout.decode().split()
-    lines = [x for x in record.read_text().splitlines() if not x.endswith(" driveways.mp3")]
-    record.write_text("\n".join(lines + [f"{crc[0]} {crc[1]} driveways.mp3"]) + "\n")
+    lines = [x for x in record.read_text().splitlines() if not x.endswith(f" {P}driveways.mp3")]
+    record.write_text("\n".join(lines + [f"{crc[0]} {crc[1]} {P}driveways.mp3"]) + "\n")
     assert fpp.run("fpp_install.sh").returncode == 0
     assert old.read_bytes() == (ROOT / "audio/driveways.mp3").read_bytes()
 
 
 def test_uninstall_removes_only_unchanged_clips(fpp):
     assert fpp.run("fpp_install.sh").returncode == 0
-    music = fpp.media / "music/RemoteButtons"
-    (music / "driveways.mp3").write_bytes(b"replaced by the owner")
+    music = fpp.media / "music"
+    (music / f"{P}driveways.mp3").write_bytes(b"replaced by the owner")
     (music / "my-own.mp3").write_bytes(b"owner's extra clip")
     assert fpp.run("fpp_uninstall.sh").returncode == 0
-    assert clips(fpp) == ["driveways.mp3", "my-own.mp3"]
+    assert clips(fpp) == [f"{P}driveways.mp3", "my-own.mp3"]
 
 
-def test_uninstall_removes_the_folder_when_only_our_clips_were_there(fpp):
+def test_uninstall_leaves_the_music_folder(fpp):
     assert fpp.run("fpp_install.sh").returncode == 0
     assert fpp.run("fpp_uninstall.sh").returncode == 0
-    assert not (fpp.media / "music/RemoteButtons").exists()
+    assert (fpp.media / "music").is_dir() and clips(fpp) == []
 
 
 def test_reinstall_keeps_the_clips(fpp):
@@ -245,3 +323,24 @@ def test_plugin_info_privacy_texts_fit_fpps_limits():
     assert all(len(s["what"]) <= 100 and len(s["why"]) <= 100 for s in p["sends"])
     assert all(len(c["what"]) <= 100 for c in p["collects"])
     assert all(len(c["what"]) <= 150 for c in p["systemChanges"])
+
+
+def test_old_pause_playlists_are_renamed_through_fpps_api():
+    sys.path[:0] = [str(Path(__file__).parent), str(ROOT)]
+    from fake_fpp import FakeFPP
+    from remote_buttons import migrate
+    player = FakeFPP()
+    edited = migrate.pause_playlist("RemoteButtons_Pause_7", 7)
+    edited["mainPlaylist"][0]["duration"] = 30                   # the owner changed it
+    player.saved_playlists.update({"RemoteButtons_Pause_10": migrate.pause_playlist("RemoteButtons_Pause_10", 10),
+                                   "RemoteButtons_Pause_7": edited})
+    os.environ["REMOTE_BUTTONS_FPP_URL"] = player.url
+    try:
+        said = []
+        migrate.move_playlists({10, 7}, log=said.append)
+    finally:
+        del os.environ["REMOTE_BUTTONS_FPP_URL"]
+        player.server.shutdown()
+    assert sorted(player.saved_playlists) == ["RemoteButtons_Pause_7", "fpp-remote-buttons_Pause_10", "fpp-remote-buttons_Pause_7"]
+    assert migrate.is_unchanged(player.saved_playlists["fpp-remote-buttons_Pause_10"], 10)
+    assert "Removed the old playlist RemoteButtons_Pause_10." in said

@@ -578,7 +578,7 @@ def test_pause_announcement_must_be_an_announcement(build):
 def test_sample_pause_explains_the_break():
     sample = json.loads((ROOT / "sample-settings.json").read_text())
     pause = next(b for b in sample["buttons"] if b["action"]["type"] == "pause")
-    assert pause["action"]["then"]["file"] == "RemoteButtons/show-break.mp3"
+    assert pause["action"]["then"]["file"] == "fpp-remote-buttons-show-break.mp3"
     assert (ROOT / "audio/show-break.mp3").is_file()
 
 
@@ -888,3 +888,29 @@ def test_pending_effects_survive_a_restart(build, fpp, tmp_path):
 def test_bad_button_effects_are_refused(build, button, effect, problem):
     with pytest.raises(ValueError, match=problem):
         with_button_effect(build, button, **effect)
+
+
+def test_each_lockout_doubles_the_wait_until_the_right_pin(tmp_path, monkeypatch):
+    # Review item 18: 5 guesses every 15 minutes would find a PIN in weeks; with the waits doubling
+    # up to a day it takes years. A restart doesn't reset it.
+    from remote_buttons import pins
+    now = [1_000_000.0]
+    monkeypatch.setattr(pins.time, "time", lambda: now[0])
+    stored = hash_pin("4321")
+    link, profile = {"id": "fam"}, {"pin": stored}
+    guard = pins.PinGuard(tmp_path)
+    waits = []
+    for _ in range(9):
+        for _ in range(4):
+            assert guard.try_pin(link, profile, "0000")[0] == "wrong"
+        outcome, seconds = guard.try_pin(link, profile, "0000")
+        assert outcome == "locked_now"
+        waits.append(seconds)
+        now[0] += seconds + 1
+        guard = pins.PinGuard(tmp_path)                    # the button page restarted: still counted
+    assert waits[:4] == [900, 1800, 3600, 7200] and waits[-1] == pins.MAX_LOCK_SECONDS
+    assert guard.try_pin(link, profile, "4321")[0] == "ok"     # the right PIN starts over
+    for _ in range(4):
+        guard.try_pin(link, profile, "0000")
+    assert guard.try_pin(link, profile, "0000") == ("locked_now", 900)
+    assert oct((tmp_path / "pin-lockouts.json").stat().st_mode & 0o777) == "0o600"

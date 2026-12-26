@@ -81,6 +81,9 @@ buttons on their link.
   Cloudflare) name pointed at your home's internet address and gets a free HTTPS certificate
   from Let's Encrypt, renewing it by itself. See
   [How remote access works](#how-remote-access-works) for a picture of each.
+- The plugin installs Tailscale or `cloudflared` itself on FPP OS images based on Debian 12 or 13,
+  64-bit or 32-bit (Raspberry Pi 2 and newer, BeagleBone). It can't on a Raspberry Pi Zero or 1
+  (ARMv6 processor); there, use port forwarding, or install Tailscale yourself.
 
 ## Install
 
@@ -95,7 +98,7 @@ Open **Content Setup > Plugin Manager**, search for **Remote Buttons** and click
    announcements ("please turn your radio down", "please don't block driveways") and a pause that
    explains itself ("the show is taking a short break"), played once the show has gone dark.
    While paused, the pause button becomes **Resume show now**. The clips are copied to FPP's music
-   folder under `RemoteButtons/`.
+   folder, named `fpp-remote-buttons-<clip>.mp3`.
    **These are only examples.** You can edit or delete any of them and add your own; nothing in
    the plugin depends on them. Click **Delete** on a button's row, then **Save changes**; delete
    the clips in **Content Setup > File Manager > Audio**.
@@ -150,9 +153,12 @@ music winds down, then the show stops. Like a plain stop, it can then play a clo
 and an announcement over the silence (**Announcement after it stops**).
 The lights go dark while the show is stopped: FPP blanks them whenever it pauses a sequence.
 The music starts slowing down about a second after the press on a Pi 4 (a second or two on a
-Pi 3), while the plugin reads the song and prepares the slowdown. On a slower player the first
-press after a quiet spell can take a few seconds more, while `ffmpeg` loads; turning on **Keep
-ffmpeg ready for tape stops** (Advanced tab, off by default) keeps it loaded while the show plays.
+Pi 3), while the plugin reads the song and prepares the slowdown. On a single-core player such as
+a BeagleBone Black it takes about 7 to 9 seconds (measured on FPP 10.4), so the music plays on
+for a while before it winds down: it works, but it isn't on cue. The rest of the plugin runs fine
+on such a player. On a slower player the first press
+after a quiet spell can take a few seconds more, while `ffmpeg` loads; turning on **Keep ffmpeg
+ready for tape stops** (Advanced tab, off by default) keeps it loaded while the show plays.
 
 FPP can't slow its own playback down, so the plugin makes the slowdown and the spin-up itself:
 it reads the stretch of the song around the stopping point with `ffmpeg` (part of FPP OS) and
@@ -326,9 +332,9 @@ Verizon home internet). If you can, prefer Tailscale Funnel or Cloudflare Tunnel
 ## Uninstall
 
 Plugin Manager's Uninstall removes the plugin's services, settings, people, links, log and its
-`RemoteButtons_Pause_<minutes>` playlists, and takes the button page off the internet. It also
-removes the sample clips from `music/RemoteButtons/`, but only those you haven't changed or replaced;
-your own files there are kept. Tailscale and cloudflared
+`fpp-remote-buttons_Pause_<minutes>` playlists (only those you haven't edited), and takes the button
+page off the internet. It also removes the sample clips (`music/fpp-remote-buttons-*.mp3`), but only
+those you haven't changed or replaced. Tailscale and cloudflared
 are removed too, but only if the plugin installed them; ones you installed yourself are left
 alone. The plugin deletes your Cloudflare tunnel token; the tunnel itself stays in your
 Cloudflare account until you delete it there. For port forwarding, it deletes the token and

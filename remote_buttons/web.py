@@ -338,11 +338,12 @@ def create_app(config_path=None, secrets_path=None, data_dir=None, alerts=None,
             tries = "1 try" if extra == 1 else f"{extra} tries"
             return jsonify(ok=False, message=f"Wrong PIN. {tries} left."), 403
         minutes = math.ceil(extra / 60)
+        wait = f"{minutes} min" if minutes < 120 else f"{math.ceil(minutes / 60)} hours"
         if outcome == "locked_now":
             # Always alert, even for quiet links: someone may be guessing.
             audit(link, "pin", "locked", alert="high",
-                  message=f"Too many wrong PINs. Locked for {minutes} minutes.")
-        return jsonify(ok=False, message=f"Too many wrong PINs. Try again in {minutes} min."), 429
+                  message=f"Too many wrong PINs. Locked for {wait}.")
+        return jsonify(ok=False, message=f"Too many wrong PINs. Try again in {wait}."), 429
 
     @app.post("/<token>/api/trigger/<button_id>")
     def trigger(token, button_id):

@@ -5,10 +5,12 @@
 # fixed set of values, and does only these things:
 #
 #   RemoteButtonsEnabled / RemoteButtonsPort   start, restart or stop the button page
-#   RemoteButtonsTailscaleInstall = 1          install Tailscale (pinned source), if missing
+#   RemoteButtonsTailscaleInstall = <number>   install Tailscale (pinned source), if missing: once per click
+#   RemoteButtonsTailscaleUpdate = <number>    update the Tailscale the plugin installed: once per click
 #   RemoteButtonsTailscaleConnect = <number>   start a Tailscale login, when a new number appears
 #   RemoteButtonsFunnel = 1 / 0                add or remove the plugin's own Funnel entry
-#   RemoteButtonsCloudflareInstall = 1         install cloudflared (pinned source), if missing
+#   RemoteButtonsCloudflareInstall = <number>  install cloudflared (pinned source), if missing: once per click
+#   RemoteButtonsCloudflareUpdate = <number>   update the cloudflared the plugin installed: once per click
 #   RemoteButtonsCloudflare = 1 / 0            run or stop the owner's Cloudflare tunnel
 #   RemoteButtonsCloudflareToken = <number>    a new tunnel token was saved: restart the tunnel with it
 #   RemoteButtonsPF = 1 / 0, RemoteButtonsPFPort   port forwarding: the button page serves HTTPS on that port
@@ -161,9 +163,33 @@ job() {       # run a long step as its own job, so it outlives this script; outp
     systemd-run --quiet --collect --unit="$name" -p StandardOutput="truncate:$dir/$out" \
         -p StandardError=inherit -p TimeoutStopSec=5 "$@"
 }
-supported_debian() {   # the releases the plugin installs Tailscale or cloudflared on
+clicked() {   # clicked <setting> <done file>: true once for each new number the settings page writes
+    local want; want="$(setting "$1")"
+    case "$want" in ""|*[!0-9]*) return 1 ;; esac
+    [ "$want" != "$(cat "$2" 2>/dev/null)" ] || return 1
+    put "$2" "$want"
+}
+update_job() {   # update_job tailscale|cloudflared <dir>: the owner's Update click, for a copy we installed
+    local pkg="$1" dir="$2" setting="RemoteButtonsTailscaleUpdate"
+    [ "$pkg" = cloudflared ] && setting="RemoteButtonsCloudflareUpdate"
+    if clicked "$setting" "$dir/update.done" && command -v "$pkg" >/dev/null && [ -f "$dir/installed-by-plugin" ] \
+            && ! systemctl is-active --quiet "fpp-remote-buttons-$pkg-update.service"; then
+        log "updating $pkg"
+        job "fpp-remote-buttons-$pkg-update" "$dir" update.out /bin/bash "$HERE/scripts/pkg-update.sh" "$pkg" "$dir"
+    fi
+}
+supported_debian() {   # the releases the plugin installs Tailscale or cloudflared on; sets DISTRO and WHY
     . "${REMOTE_BUTTONS_OS_RELEASE:-/etc/os-release}"   # tests point this elsewhere
-    case "${ID}:${VERSION_CODENAME}" in debian:bookworm|debian:trixie) return 0 ;; *) return 1 ;; esac
+    WHY="This player runs ${PRETTY_NAME:-an unknown system}. The plugin can install it on Debian or Raspberry Pi OS 12 or 13 only"
+    case "${ID}:${VERSION_CODENAME}" in
+        debian:bookworm|debian:trixie) DISTRO=debian ;;
+        raspbian:bookworm|raspbian:trixie) DISTRO=raspbian ;;     # 32-bit Raspberry Pi OS
+        *) return 1 ;;
+    esac
+    case "${REMOTE_BUTTONS_MACHINE:-$(uname -m)}" in
+        armv6*) WHY="This player has an ARMv6 processor (Raspberry Pi Zero or 1), which Tailscale and cloudflared don't support well enough to publish the button page"
+                return 1 ;;
+    esac
 }
 
 # --- Tailscale ------------------------------------------------------------------------------
@@ -203,16 +229,17 @@ tailnet_fw() {   # tailnet_fw on|off|check
     [ "$ok" = 1 ]
 }
 
-# Install, only when asked and only if missing. Never part of fpp_install.sh (guidelines 4.4, 14.14).
+# Install, only when asked and only if missing: once per click on Install, so a Tailscale the owner
+# removed later stays removed. Never part of fpp_install.sh (guidelines 4.4, 14.14).
 # (removed-by-reinstall: a Reinstall took away the Tailscale the plugin had installed; it comes back.)
-if [ -z "$paused" ] && { [ "$(setting RemoteButtonsTailscaleInstall)" = "1" ] || [ -f "$TS_DIR/removed-by-reinstall" ]; } \
+if [ -z "$paused" ] && { clicked RemoteButtonsTailscaleInstall "$TS_DIR/install.done" || [ -f "$TS_DIR/removed-by-reinstall" ]; } \
         && ! command -v tailscale >/dev/null \
         && ! systemctl is-active --quiet fpp-remote-buttons-ts-install.service; then
     if supported_debian; then
         log "installing Tailscale from pkgs.tailscale.com"
-        job fpp-remote-buttons-ts-install "$TS_DIR" install.out /bin/bash "$HERE/scripts/tailscale-install.sh" "$VERSION_CODENAME" "$TS_DIR"
+        job fpp-remote-buttons-ts-install "$TS_DIR" install.out /bin/bash "$HERE/scripts/tailscale-install.sh" "$VERSION_CODENAME" "$TS_DIR" "$DISTRO"
     else
-        put "$TS_DIR/install.out" "This player runs ${PRETTY_NAME:-an unknown system}. The plugin can install Tailscale on Debian 12 or 13 only; install it yourself from tailscale.com, then come back."
+        put "$TS_DIR/install.out" "${WHY}. You can install Tailscale yourself from tailscale.com, then come back."
     fi
 fi
 
@@ -258,6 +285,8 @@ elif tailnet_fw check 2>/dev/null; then
 elif command -v tailscale >/dev/null; then
     put "$TS_DIR/firewall.state" "${tailnet_choice:-ask}"
 fi
+
+[ -z "$paused" ] && update_job tailscale "$TS_DIR"
 
 if command -v tailscale >/dev/null; then
     # Disconnect: once per click. "tailscale down" keeps the sign-in, so Connect brings it back.
@@ -365,17 +394,19 @@ if command -v tailscale >/dev/null; then
 fi
 
 # --- Cloudflare Tunnel ----------------------------------------------------------------------
-# Install, only when asked and only if missing. Never part of fpp_install.sh (guidelines 4.4, 14.14).
-if [ -z "$paused" ] && { [ "$(setting RemoteButtonsCloudflareInstall)" = "1" ] || [ -f "$CF_DIR/removed-by-reinstall" ]; } \
+# Install, only when asked and only if missing: once per click. Never part of fpp_install.sh (guidelines 4.4, 14.14).
+if [ -z "$paused" ] && { clicked RemoteButtonsCloudflareInstall "$CF_DIR/install.done" || [ -f "$CF_DIR/removed-by-reinstall" ]; } \
         && ! command -v cloudflared >/dev/null \
         && ! systemctl is-active --quiet fpp-remote-buttons-cf-install.service; then
     if supported_debian; then
         log "installing cloudflared from pkg.cloudflare.com"
         job fpp-remote-buttons-cf-install "$CF_DIR" install.out /bin/bash "$HERE/scripts/cloudflared-install.sh" "$CF_DIR"
     else
-        put "$CF_DIR/install.out" "This player runs ${PRETTY_NAME:-an unknown system}. The plugin can install cloudflared on Debian 12 or 13 only; install it yourself from Cloudflare's instructions, then come back."
+        put "$CF_DIR/install.out" "${WHY}. You can install cloudflared yourself from Cloudflare's instructions, then come back."
     fi
 fi
+
+[ -z "$paused" ] && update_job cloudflared "$CF_DIR"
 
 # The tunnel: runs the owner's tunnel with the token they pasted. Its routes are set in their
 # Cloudflare account; the settings page shows them and warns about any that aren't the button page.
