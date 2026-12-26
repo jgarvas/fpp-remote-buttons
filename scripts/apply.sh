@@ -360,7 +360,25 @@ if command -v tailscale >/dev/null; then
         safety=" (userspace networking mode)"
         put "$TS_DIR/funnel.out" "Funnel stays off: this player's Tailscale runs in userspace networking mode, where your other Tailscale devices reach FPP as if from the player itself, without FPP's password."
     fi
-    if [ "$want_funnel" = "1" ] && [ "$(ts_state)" = "Running" ]; then
+    # Tailscale just installed or restarted (Turn back on, a boot): it takes a few seconds to connect.
+    # Wait for it here, and if it still isn't connected, look again in a minute, so Funnel isn't
+    # left off just because this ran a moment too early.
+    ts_now=""
+    if [ "$want_funnel" = "1" ]; then
+        ts_now="$(ts_state)"
+        for try in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+            case "$ts_now" in ""|NoState|Starting) sleep "${REMOTE_BUTTONS_TS_WAIT:-2}"; ts_now="$(ts_state)" ;; *) break ;; esac
+        done
+        case "$ts_now" in
+            ""|NoState|Starting)
+                # Logged once, not every minute, if Tailscale stays down.
+                [ -f "$TS_DIR/funnel.wait" ] || log "Tailscale is still connecting; turning Funnel on once it has (trying again every minute)"
+                put "$TS_DIR/funnel.wait" "$ts_now"
+                retry_later ;;
+            *) rm -f "$TS_DIR/funnel.wait" ;;
+        esac
+    fi
+    if [ "$want_funnel" = "1" ] && [ "$ts_now" = "Running" ]; then
         mine="$(py ours "$PORT")"
         rm -f "$TS_DIR/funnel-off.err"
         if [ -z "$mine" ] && ! systemctl is-active --quiet fpp-remote-buttons-ts-funnel.service; then

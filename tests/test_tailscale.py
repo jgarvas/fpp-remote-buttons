@@ -234,6 +234,23 @@ def test_funnel_waits_until_connected(ts):
     assert ts.calls_of("systemd-run") == []
 
 
+def test_funnel_comes_on_once_a_just_installed_tailscale_connects(ts):
+    # Turn back on reinstalls Tailscale, which runs apply.sh again while it's still connecting:
+    # Funnel must not be left off for good.
+    ts.state({"BackendState": "Starting"})
+    ts.conf(RemoteButtonsFunnel="1", RemoteButtonsEnabled="1", RemoteButtonsAccess="tailscale")
+    ts.run("apply.sh", REMOTE_BUTTONS_TS_WAIT="0")
+    runs = ts.calls_of("systemd-run")
+    assert any("--unit=fpp-remote-buttons-apply-retry" in c for c in runs)
+    assert not any("--unit=fpp-remote-buttons-ts-funnel" in c for c in runs)
+    ts.run("apply.sh", REMOTE_BUTTONS_TS_WAIT="0")                   # still connecting: logged once
+    assert (ts.media / "logs/plugin-fpp-remote-buttons.log").read_text().count("Tailscale is still connecting") == 1
+    ts.state(RUNNING)                                                # the retry a minute later
+    ts.run("apply.sh", REMOTE_BUTTONS_TS_WAIT="0")
+    assert any("--unit=fpp-remote-buttons-ts-funnel" in c for c in ts.calls_of("systemd-run"))
+    assert not (ts.ts_dir / "funnel.wait").exists()
+
+
 def test_funnel_off_removes_only_ours(ts):
     serve = {"TCP": {"443": {}, "8443": {}},
              "Web": {f"{DNS}:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3000"}}},
