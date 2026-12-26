@@ -618,7 +618,7 @@
               options(['duck', 'tapestop'], isTapeStop(a) ? 'tapestop' : 'duck', ['Duck: lower the show volume so the announcement stands out', 'Tape stop: slow the show to a stop']) + '</select>',
               isTapeStop(a) ? 'The show slows to a stop like a tape, the lights go dark, then the announcement plays. If no song is playing, it just plays the announcement.' : '', 6,
               'Duck: the music keeps playing, at a lower volume, while the announcement plays. Tape stop: the music slows down and stops like a tape machine (or a record player) switched off, with the pitch dropping, the announcement plays over the quiet, then the show carries on, stays paused or stops, as you choose. ' +
-              'The slowdown starts about a second after the press on a Raspberry Pi 4, and about 7 to 9 seconds after it on a single-core player such as a BeagleBone Black.') +
+              'The slowdown starts about a second after the press on a Raspberry Pi 4, 1 to 3 seconds after it on other multi-core players, and about 6 to 9 seconds after it on a single-core player such as a BeagleBone Black.') +
         (isTapeStop(a) ?
           field('rb-e-after', 'After the announcement', '<select class="form-select" id="rb-e-after">' +
                 options(TAPESTOP_AFTER, a.after || 'spinup', TAPESTOP_AFTER_LABELS) + '</select>',
@@ -1700,7 +1700,7 @@
   var PROTECT_DEFAULTS = {max_requests_per_minute: 300, requests_seconds: 60, max_cpu_percent: 50, cpu_seconds: 90,
                           retry_minutes: 30, miss_limit: 20, block_minutes: 15};
   function renderAdvanced() {
-    $('#rb-warm').prop('checked', draft.tapestop_warm === true);
+    $('#rb-warm').prop('checked', draft.tapestop_warm !== false);     // on unless turned off
     var p = draft.protect || {};
     $('.rb-prot').each(function () {
       var k = $(this).data('key');
@@ -2000,7 +2000,7 @@
     $('#rb').on('input change', '.rb-prot', readAdvanced);
     $('#rb-prot-reset').on('click', function () { delete draft.protect; renderAdvanced(); dirty(true); });
     $('#rb-warm').on('change', function () {
-      if (this.checked) { draft.tapestop_warm = true; } else { delete draft.tapestop_warm; }
+      if (this.checked) { delete draft.tapestop_warm; } else { draft.tapestop_warm = false; }
       dirty(true);
     });
 

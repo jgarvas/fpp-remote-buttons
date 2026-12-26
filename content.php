@@ -386,10 +386,11 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
       <h5 class="mt-5">Tape stop</h5>
       <div class="form-check mb-1">
         <input class="form-check-input" type="checkbox" id="rb-warm">
-        <label class="form-check-label" for="rb-warm"><i class='fas fa-fw fa-graduation-cap fa-nbsp ui-level-1' title='Advanced Level Setting'></i>Keep ffmpeg ready for tape stops<?php rbInfo('rb-warm', "For slower players such as a Raspberry Pi 3. A tape stop reads the playing song with ffmpeg, and when ffmpeg hasn't run for a while it can take a few extra seconds to start. With this on, while the show plays and a button uses a tape stop, the plugin reads a fraction of a second of the song every 4 minutes so ffmpeg stays ready. Not needed on a Raspberry Pi 4 or faster. Off by default."); ?></label>
+        <label class="form-check-label" for="rb-warm"><i class='fas fa-fw fa-graduation-cap fa-nbsp ui-level-1' title='Advanced Level Setting'></i>Keep ffmpeg ready for tape stops<?php rbInfo('rb-warm', "A tape stop reads the playing song with ffmpeg, and when ffmpeg hasn't run for a while it can take one to a few extra seconds to start. With this on, while the show plays and a button uses a tape stop, the plugin reads a fraction of a second of the song every 4 minutes so ffmpeg stays ready. Each read takes well under a second of processor time on a Raspberry Pi 4 and about 2 seconds on a BeagleBone Black, at low priority: in our tests the show wasn't slowed, even on a single core. Nothing runs if no button uses a tape stop."); ?></label>
       </div>
-      <p class="small text-body-secondary">Off by default. Turn it on if the first tape stop after a quiet spell takes several seconds to start.
-        Click <b>Save changes</b> to apply.</p>
+      <p class="small text-body-secondary">On by default, and only does anything while the show plays and a button uses a tape stop.
+        Turning it off saves a little processor time, but the first tape stop after a quiet spell can start a second or two later, and on a
+        single-core player it may play a plain announcement instead. Click <b>Save changes</b> to apply.</p>
 
       <h5 class="mt-5">Button page port<?php rbInfo('rb-port', "The button page runs as its own small web server on this port, separate from FPP's own pages (port 80). Home-network links use it directly, for example http://fpp.local:8098/…, and Tailscale Funnel and Cloudflare Tunnel reach it from the player itself, so FPP's pages stay private. Keep 8098 unless another program on the player already uses it."); ?></h5>
       <p class="text-body-secondary">Change it only if another program on this player already uses port 8098. Every home-network link changes

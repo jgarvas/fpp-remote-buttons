@@ -77,7 +77,7 @@ class Relay:
         if not isinstance(self.log_days, int) or isinstance(self.log_days, bool) or not 1 <= self.log_days <= 365:
             raise ValueError("log_days is 1-365")
         # Advanced: keep ffmpeg in memory for tape stops (slow players only; see tapestop.py).
-        self.tapestop_warm = cfg.get("tapestop_warm", False)
+        self.tapestop_warm = cfg.get("tapestop_warm", True)     # on unless the owner turned it off
         if not isinstance(self.tapestop_warm, bool):
             raise ValueError("tapestop_warm is true or false")
         self.hours = None   # no hours: buttons work around the clock

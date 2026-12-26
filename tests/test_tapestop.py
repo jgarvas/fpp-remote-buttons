@@ -91,6 +91,8 @@ def test_the_stopping_point_is_picked_after_the_song_is_read(build, fpp, monkeyp
     reads = []
 
     def slow_decode(path, start, seconds):
+        if seconds <= 0.2:                               # Keep ffmpeg ready's tiny read (on by default)
+            return array.array("h", bytes(4 * int(seconds * tapestop.RATE)))
         reads.append((start, seconds))
         time.sleep(0.6)                                  # a slow ffmpeg
         return array.array("h", bytes(4 * int(seconds * tapestop.RATE)))
@@ -103,20 +105,37 @@ def test_the_stopping_point_is_picked_after_the_song_is_read(build, fpp, monkeyp
     assert played(fpp, "slowdown.wav")
 
 
-def test_keeping_ffmpeg_ready_is_off_unless_turned_on(build, fpp, monkeypatch):
+def test_keeping_ffmpeg_ready_is_on_by_default_and_can_be_turned_off(build, fpp, monkeypatch):
     reads = []
     monkeypatch.setattr(tapestop, "decode", lambda path, start, seconds:
                         reads.append(seconds) or array.array("h", bytes(4 * int(seconds * tapestop.RATE))))
     app = build(tapestop_button())
+    assert wait_for(lambda: reads == [0.2])                   # a tiny read of the playing song
+    assert app.relay.tapestop.warming
+
+    reads.clear()
+    def off(cfg):
+        tapestop_button()(cfg)
+        cfg["tapestop_warm"] = False
+    app = build(off)
     time.sleep(0.2)
     assert not app.relay.tapestop.warming and reads == []
 
-    def warm(cfg):
-        tapestop_button()(cfg)
-        cfg["tapestop_warm"] = True
-    app = build(warm)
-    assert wait_for(lambda: reads == [0.2])                   # a tiny read of the playing song
-    assert app.relay.tapestop.warming
+
+def test_keeping_ffmpeg_ready_does_nothing_without_a_tape_stop_button(build, monkeypatch):
+    reads = []
+    monkeypatch.setattr(tapestop, "decode", lambda path, start, seconds: reads.append(seconds))
+    app = build(lambda cfg: None)
+    time.sleep(0.2)
+    assert not app.relay.tapestop.warming and reads == []
+
+
+def test_a_player_limited_to_one_core_reads_further_ahead(monkeypatch):
+    monkeypatch.setattr(tapestop.os, "sched_getaffinity", lambda pid: {0}, raising=False)
+    monkeypatch.setattr(tapestop.os, "cpu_count", lambda: 4)
+    assert tapestop.cores() == 1
+    monkeypatch.setattr(tapestop.os, "sched_getaffinity", lambda pid: {0, 1, 2, 3}, raising=False)
+    assert tapestop.cores() == 4
 
 
 def test_keeping_ffmpeg_ready_must_be_true_or_false(build):

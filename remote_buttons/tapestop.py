@@ -24,9 +24,12 @@ is the stopping point picked, so however long ffmpeg took (0.3 s on a Pi 4; 0.9 
 (python3-numpy, one of the plugin's packages) it takes 0.1-0.2 s, even on a Pi 3B+; plain Python
 takes over a second. Its time is measured on every press and kept in the data folder.
 
-Keeping ffmpeg ready (the Advanced tab's tape stop setting, off by default): on slow players a
-tiny read of the playing song every few minutes keeps ffmpeg in memory, so a press doesn't pay
-its cold start. Not needed on a Pi 4.
+Keeping ffmpeg ready (the Advanced tab's tape stop setting, on by default): while a song plays and
+a button tape-stops, a 0.2 s read of the song every 4 minutes keeps ffmpeg in memory, so a press
+doesn't pay its cold start (measured 2026-12-26, read cold then kept ready: Pi 4 2.4 -> 0.3 s,
+PocketBeagle 2 1.75 -> 1.0 s, BeagleBone Black 4 -> 2.2 s). Each read costs 0.3 s of processor
+time on a Pi 4 and about 2 s on a BeagleBone Black, at Nice=10: with the show playing and every
+process pinned to one core, fppd waited no longer for the processor with the reads than without.
 """
 import array
 import json
@@ -189,6 +192,14 @@ def write_wav(path, samples):
     tmp.replace(path)
 
 
+def cores():
+    """Processor cores this process may use: fewer than os.cpu_count() when it's limited to some."""
+    try:
+        return len(os.sched_getaffinity(0)) or 1
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
 class NotPossible(Exception):
     """This press can't tape-stop the show (no song playing, too near its end...)."""
 
@@ -228,11 +239,11 @@ class TapeStop:
         if self.recent:
             return max(self.recent)
         # A first guess: ~1 s with numpy on a single-core BeagleBone Black (0.1-0.3 s on a Pi).
-        return self.RENDER_GUESS if (os.cpu_count() or 1) > 1 else self.RENDER_GUESS * 4
+        return self.RENDER_GUESS if cores() > 1 else self.RENDER_GUESS * 4
 
     def window(self):
         """How much of the song to read ahead: more on a slow player, so the first press works too."""
-        return self.SLOW_WINDOW if self.read_slow or (os.cpu_count() or 1) < 2 else self.WINDOW
+        return self.SLOW_WINDOW if self.read_slow or cores() < 2 else self.WINDOW
 
     def _load_speed(self, key="render"):
         try:

@@ -83,8 +83,12 @@ buttons on their link.
   [How remote access works](#how-remote-access-works) for a picture of each.
 - Runs on single-core players too. Tested on a BeagleBone Black (FPP 10.4, 32-bit): the button
   page uses about 35 MB of memory and 1% of the processor while idle, and Tailscale and
-  `cloudflared` install and run there. Only [tape stop](#tape-stop) is noticeably slower on such a
-  player: the music starts winding down 7 to 9 seconds after the press instead of about one.
+  `cloudflared` install and run there. The buttons, announcements, pause, stop and remote access
+  work the same on any supported player.
+- For [tape stop](#tape-stop), a multi-core player is strongly recommended (Raspberry Pi 3B+, 4
+  or 5, or a 4-core BeagleBone such as the PocketBeagle 2). Tape stop still works on a
+  single-core player if you can accept the wait; see [Tape stop](#tape-stop) for the measured
+  times.
 - The plugin installs Tailscale or `cloudflared` itself on FPP OS images based on Debian 12 or 13,
   64-bit or 32-bit (Raspberry Pi 2 and newer, BeagleBone). It can't on a Raspberry Pi Zero or 1
   (ARMv6 processor); there, use port forwarding, or install Tailscale yourself.
@@ -160,13 +164,28 @@ A **Stop the show** button can use it too: set **When** to **Right away, with a 
 music winds down, then the show stops. Like a plain stop, it can then play a closing playlist
 and an announcement over the silence (**Announcement after it stops**).
 The lights go dark while the show is stopped: FPP blanks them whenever it pauses a sequence.
-The music starts slowing down about a second after the press on a Pi 4 (a second or two on a
-Pi 3), while the plugin reads the song and prepares the slowdown. On a single-core player such as
-a BeagleBone Black it takes about 7 to 9 seconds (measured on FPP 10.4), so the music plays on
-for a while before it winds down: it works, but it isn't on cue. The rest of the plugin runs fine
-on such a player. On a slower player the first press
-after a quiet spell can take a few seconds more, while `ffmpeg` loads; turning on **Keep ffmpeg
-ready for tape stops** (Advanced tab, off by default) keeps it loaded while the show plays.
+The music starts slowing down a moment after the press, while the plugin reads the song and
+prepares the slowdown. How long that takes depends on the player (measured with the show playing,
+December 2026):
+
+| Player | Slowdown starts after the press |
+|---|---|
+| Raspberry Pi 4 (4 cores) | about 1 second |
+| Raspberry Pi 3B+ (4 cores) | about 1.5 seconds |
+| PocketBeagle 2 / BeagleBone 64 (4 cores) | 2 to 3 seconds |
+| BeagleBone Black (1 core) | 6 to 9 seconds |
+
+On a single-core player the music plays on for a while before it winds down: it works, but it
+isn't on cue. More cores help because fppd keeps playing the show while the slowdown is prepared:
+with the same PocketBeagle 2 limited to one core, the wait roughly doubled. The rest of the
+plugin runs the same on any player.
+
+**Keep ffmpeg ready for tape stops** (Advanced tab) is on by default. While the show plays and a
+button uses a tape stop, it reads a fraction of a second of the song every 4 minutes, so `ffmpeg`
+stays loaded and the first press after a quiet spell isn't a second or two slower (on a
+single-core player, that first press could otherwise play a plain announcement instead). It costs
+well under 1% of one core, at low priority; in our tests the show wasn't slowed, even on a single
+core. You can turn it off to save that, at the cost of a slower first press.
 
 FPP can't slow its own playback down, so the plugin makes the slowdown and the spin-up itself:
 it reads the stretch of the song around the stopping point with `ffmpeg` (part of FPP OS) and
