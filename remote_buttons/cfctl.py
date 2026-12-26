@@ -137,12 +137,16 @@ def live():
 
 
 def published(config, port):
-    """Our public URL (or None) and everything else the tunnel publishes, private networks included."""
-    url, others = routes(config, port)
-    if ((config or {}).get("warp-routing") or {}).get("enabled"):
-        others.append({"hostname": "(private network routes)", "path": "",
-                       "service": "your home network, through Cloudflare WARP"})
-    return url, others
+    """Our public URL (or None) and everything else the tunnel publishes. Private network routes
+    (WARP) aren't in the tunnel's configuration on the player since cloudflared 2023.9, so they can't
+    be seen here: the tunnel is blocked from the home network instead (home_blocked)."""
+    return routes(config, port)
+
+
+def home_blocked():
+    """True if the tunnel runs with the home network block (scripts/apply.sh writes it)."""
+    unitdir = os.environ.get("REMOTE_BUTTONS_UNITDIR", "/etc/systemd/system")
+    return (Path(unitdir) / f"{UNIT}.d" / "home-network-block.conf").is_file()
 
 
 def last_problem():
@@ -191,6 +195,7 @@ def status(data_dir, port):
         "token": {"saved": tid is not None, "tunnel": tid},
         "running": False, "connections": 0, "error": None,
         "url": None, "others": [], "configured": False, "on": False,
+        "home_blocked": home_blocked(),
     }
     if not result["installed"]:
         return result

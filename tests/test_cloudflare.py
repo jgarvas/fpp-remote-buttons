@@ -16,9 +16,9 @@ TOKEN = base64.b64encode(json.dumps({"a": "0123abcd", "t": TUNNEL, "s": "c2VjcmV
 UNIT = "fpp-remote-buttons-cloudflared.service"
 
 
-def config(*rules, warp=False):
+def config(*rules):
     """What cloudflared's local /config answers: its current remotely managed configuration."""
-    return {"ingress": list(rules) + [{"service": "http_status:404"}], "warp-routing": {"enabled": warp}}
+    return {"ingress": list(rules) + [{"service": "http_status:404"}]}
 
 
 def tunnel(monkeypatch, connections, conf):
@@ -57,9 +57,9 @@ def test_live_reads_cloudflareds_local_status(monkeypatch):
     assert cfctl.live() == (0, None)
 
 
-def test_private_network_routes_count_as_more_than_the_button_page():
-    url, others = cfctl.published(config(OURS, warp=True), 8098)
-    assert url == "https://lights.example.com/" and others[0]["hostname"] == "(private network routes)"
+def test_a_route_to_another_device_on_the_home_network_is_not_the_button_page():
+    url, others = cfctl.published(config(OURS, {"hostname": "nas.example.com", "service": "http://192.168.1.20:5000"}), 8098)
+    assert url == "https://lights.example.com/" and others[0]["service"] == "http://192.168.1.20:5000"
 
 
 def test_decode_token():
@@ -194,6 +194,69 @@ def test_tunnel_stops(cf, why, settings, tripped):
         assert "Cloudflare tunnel off by the safety switch" in cf.log()
 
 
+# Review item 3: private network routes (WARP) can't be seen from the player since cloudflared
+# 2023.9, so the tunnel runs blocked from the home network instead.
+
+BLOCK = "IPAddressDeny=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10 fc00::/7 fe80::/10"
+
+
+def block_file(cf):
+    return cf.units / f"{UNIT}.d" / "home-network-block.conf"
+
+
+def test_the_tunnel_is_blocked_from_the_home_network(cf, tmp_path):
+    stub = Path(cf.env["REMOTE_BUTTONS_RESOLVED_STUB"])
+    stub.write_text("nameserver 127.0.0.53\n")
+    cf.token()
+    cf.conf(RemoteButtonsCloudflare="1", RemoteButtonsEnabled="1")
+    cf.run("apply.sh")
+    text = block_file(cf).read_text()
+    assert BLOCK in text and f"BindReadOnlyPaths={stub}:/etc/resolv.conf" in text   # name lookups through systemd-resolved
+    calls = cf.systemctl()
+    assert calls.index("systemctl daemon-reload") < calls.index(f"systemctl restart {UNIT}")
+    assert "Cloudflare tunnel: blocked from the home network" in cf.log()
+
+
+def test_a_running_tunnel_restarts_to_get_the_block(cf):
+    """An update that adds the block, to a tunnel already running with the same token."""
+    cf.token()
+    cf.conf(RemoteButtonsCloudflare="1", RemoteButtonsEnabled="1")
+    cf.run("apply.sh")
+    cf.active.touch()
+    assert cf.systemctl().count(f"systemctl restart {UNIT}") == 1 and not block_file(cf).exists()
+    Path(cf.env["REMOTE_BUTTONS_RESOLVED_STUB"]).write_text("nameserver 127.0.0.53\n")
+    cf.run("apply.sh")
+    assert cf.systemctl().count(f"systemctl restart {UNIT}") == 2 and block_file(cf).exists()
+    cf.run("apply.sh")                                                  # unchanged: no restart
+    assert cf.systemctl().count(f"systemctl restart {UNIT}") == 2
+
+
+def test_without_systemd_resolved_there_is_no_block(cf):
+    """The router's own DNS would be blocked too, and the tunnel couldn't find Cloudflare."""
+    block_file(cf).parent.mkdir(parents=True)
+    block_file(cf).write_text("left from before\n")
+    cf.token()
+    cf.conf(RemoteButtonsCloudflare="1", RemoteButtonsEnabled="1")
+    cf.run("apply.sh")
+    assert not block_file(cf).exists() and f"systemctl restart {UNIT}" in cf.systemctl()
+    assert "not blocked from the home network (systemd-resolved isn't running)" in cf.log()
+
+
+def test_status_says_whether_the_tunnel_is_blocked(cf, monkeypatch):
+    monkeypatch.setenv("REMOTE_BUTTONS_UNITDIR", str(cf.units))
+    assert cfctl.status(cf.data, 8098)["home_blocked"] is False
+    block_file(cf).parent.mkdir(parents=True)
+    block_file(cf).write_text(BLOCK + "\n")
+    assert cfctl.status(cf.data, 8098)["home_blocked"] is True
+
+
+def test_uninstall_removes_the_block(cf):
+    block_file(cf).parent.mkdir(parents=True)
+    block_file(cf).write_text(BLOCK + "\n")
+    assert cf.run("fpp_uninstall.sh").returncode == 0
+    assert not block_file(cf).parent.exists()
+
+
 def test_tunnel_changes_dont_restart_the_button_page(cf):
     cf.token()
     cf.conf(RemoteButtonsCloudflare="1", RemoteButtonsEnabled="1")
@@ -313,10 +376,6 @@ def test_watchdog_stops_a_tunnel_that_publishes_fpp(tmp_path, monkeypatch, caplo
     assert b.check_tunnel() is None and sent == ["Cloudflare tunnel stopped"]     # once
 
 
-def test_watchdog_stops_private_network_routing(tmp_path, monkeypatch):
-    b, sent = _breaker(tmp_path)
-    tunnel(monkeypatch, 2, config(OURS, warp=True))
-    assert b.check_tunnel() == "tripped" and "private network" in b.state()["reason"]
 
 
 def test_watchdog_is_quiet_when_there_is_no_tunnel(tmp_path, monkeypatch, caplog):

@@ -33,6 +33,8 @@ DATA="${MEDIADIR}/plugindata/${REPO}"
 TS_DIR="${DATA}/tailscale"
 CF_DIR="${DATA}/cloudflare"
 CF_UNIT=fpp-remote-buttons-cloudflared.service
+CF_BLOCK="${REMOTE_BUTTONS_UNITDIR:-/etc/systemd/system}/${CF_UNIT}.d/home-network-block.conf"   # tests point these elsewhere
+RESOLVED_STUB="${REMOTE_BUTTONS_RESOLVED_STUB:-/run/systemd/resolve/stub-resolv.conf}"
 PF_DIR="${DATA}/portforward"
 PLUGIN_LOG="${LOGDIR}/plugin-${REPO}.log"
 # The data folder and the log belong to fpp, and the button page (also fpp) can write there. A link
@@ -448,6 +450,32 @@ if [ "$want_cf" = "1" ] && [ "$ACCESS" != "cloudflare" ]; then want_cf=0; cf_why
 if [ "$want_cf" = "1" ] && [ "$tripped" = "1" ]; then want_cf=0; cf_why=" by the safety switch"; fi
 if [ "$want_cf" = "1" ] && [ "$(enabled)" != "1" ]; then want_cf=0; cf_why=" because Remote Buttons is off"; fi
 cf_applied="$CF_DIR/.applied"       # the token last started with (its checksum), so a new one restarts it
+# The tunnel may reach the button page (on this player) and Cloudflare, and nothing else on the home
+# network, whatever routes the Cloudflare account has: private network routes and WARP can't be seen
+# from the player, so they're blocked instead (systemd's IPAddressDeny). Its name lookups then go to
+# systemd-resolved on this player, as the router's own DNS is blocked too. Without systemd-resolved
+# there is no block (the tunnel couldn't find Cloudflare), and the Remote access tab says so.
+# cf_home_block: true if the block changed, so a running tunnel restarts with it.
+cf_home_block() {
+    local want=""
+    if [ -s "$RESOLVED_STUB" ]; then
+        want="# Written by Remote Buttons (scripts/apply.sh): the tunnel can't reach the home network.
+[Service]
+IPAddressDeny=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10 fc00::/7 fe80::/10
+BindReadOnlyPaths=${RESOLVED_STUB}:/etc/resolv.conf"
+    fi
+    if [ "$(cat "$CF_BLOCK" 2>/dev/null)" = "$want" ] || { [ -z "$want" ] && [ ! -e "$CF_BLOCK" ]; }; then
+        return 1
+    fi
+    if [ -n "$want" ]; then
+        mkdir -p "${CF_BLOCK%/*}" && printf '%s\n' "$want" > "$CF_BLOCK" && chmod 0644 "$CF_BLOCK"
+        log "Cloudflare tunnel: blocked from the home network"
+    else
+        rm -f "$CF_BLOCK"
+        log "Cloudflare tunnel: not blocked from the home network (systemd-resolved isn't running)"
+    fi
+    systemctl daemon-reload
+}
 if [ "$want_cf" = "1" ] && ! fppd_up; then
     # Waits for FPP, like the button page: stopped but left enabled, so it starts again with fppd.
     if systemctl is-active --quiet "$CF_UNIT"; then
@@ -456,7 +484,8 @@ if [ "$want_cf" = "1" ] && ! fppd_up; then
     fi
 elif [ "$want_cf" = "1" ] && command -v cloudflared >/dev/null && [ -s "$CF_DIR/token.env" ]; then
     sum="$(cksum < "$CF_DIR/token.env")"
-    if [ "$(cat "$cf_applied" 2>/dev/null)" != "$sum" ] || ! systemctl is-active --quiet "$CF_UNIT"; then
+    block_changed=""; cf_home_block && block_changed=1
+    if [ -n "$block_changed" ] || [ "$(cat "$cf_applied" 2>/dev/null)" != "$sum" ] || ! systemctl is-active --quiet "$CF_UNIT"; then
         systemctl enable "$CF_UNIT" 2>/dev/null
         if systemctl restart "$CF_UNIT"; then
             log "Cloudflare tunnel on"

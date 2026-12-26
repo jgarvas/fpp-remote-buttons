@@ -1429,6 +1429,12 @@
       others.map(function (o) { return '<li><code>' + esc(o.hostname + (o.path ? ' ' + o.path : '')) + '</code> → <code>' + esc(o.service) + '</code></li>'; }).join('') +
       '</ul>Those aren\'t the button page: anyone on the internet may reach them. Remove them from the tunnel in Cloudflare unless you meant to publish them ' +
       '(never FPP\'s own pages, port 80).</div>' : '';
+    // The tunnel runs blocked from the home network where systemd-resolved runs (scripts/apply.sh).
+    var homeBlock = cf.home_blocked ?
+      '<p class="small text-body-secondary mb-2"><i class="fas fa-shield-alt"></i> The tunnel can reach the button page and Cloudflare, ' +
+        'and nothing else on your home network.</p>' :
+      '<div class="alert alert-warning mb-2"><b>The tunnel isn\'t blocked from your home network</b>, because systemd-resolved isn\'t ' +
+        'running on this player. Routes in your Cloudflare account could reach other devices at home. FPP\'s own OS images run it.</div>';
     if (safe.tripped && want.cloudflare) {
       badge.text(safe.manual ? 'Turned off' : 'Paused for safety').attr('class', 'badge text-bg-danger');
       pub = '<div class="alert alert-danger mb-2"><b>Taken off the internet ' + offBy(safe) + (safe.since ? ' at ' + esc(hhmm(safe.since)) : '') +
@@ -1442,7 +1448,7 @@
         '<code class="rb-base-url">' + esc(cf.url) + '</code></p>' +
         '<p class="mb-0">That address on its own always shows "Not found", to anyone, on purpose. Only each person\'s own link opens their ' +
         'buttons: the address plus their private code, from the People &amp; links tab. Those links now use this address and work from anywhere.</p></div>' +
-        othersWarn + button('cf-off', 'Stop publishing', 'btn-outline-danger');
+        homeBlock + othersWarn + button('cf-off', 'Stop publishing', 'btn-outline-danger');
     } else if (want.cloudflare && cf.installed && saved && state.enabled) {
       badge.text('Turning on…').attr('class', 'badge text-bg-warning');
       if (cf.error) {

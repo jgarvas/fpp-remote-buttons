@@ -219,8 +219,9 @@ class Breaker:
     def check_tunnel(self, live=None):
         """The Cloudflare tunnel's routes live in the owner's Cloudflare account and can change at any
         time. If the running tunnel publishes anything but the button page (FPP's pages, SSH, another
-        device, private network routes), take it off the internet until the owner fixes the routes and
-        clicks Make public, and alert them. Changes in its state go to the plugin's log."""
+        device), take it off the internet until the owner fixes the routes and clicks Make public, and
+        alert them. (Private network routes can't be seen from the player: the tunnel is blocked from
+        the home network instead, by scripts/apply.sh.) Changes in its state go to the plugin's log."""
         from . import cfctl
         if self.port is None:
             return None

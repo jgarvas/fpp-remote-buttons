@@ -71,6 +71,8 @@ exec /usr/bin/install "${args[@]}"
     for f in bin_.iterdir():
         f.chmod(0o755)
     env = {**os.environ, "FPPDIR": str(fppdir), "REMOTE_BUTTONS_UNITDIR": str(units),
+           # No systemd-resolved unless a test makes one (so a Linux machine running it can't change results).
+           "REMOTE_BUTTONS_RESOLVED_STUB": str(tmp_path / "stub-resolv.conf"),
            "PATH": f"{bin_}:{system_path()}"}
     for name in ("REMOTE_BUTTONS_CLOUDFLARED", "REMOTE_BUTTONS_TAILSCALE"):
         env.pop(name, None)

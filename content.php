@@ -273,6 +273,9 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
               SSH or your home network, and FPP's UI password wouldn't help, because the tunnel runs on this player. Remote Buttons checks the routes
               every 30 seconds and stops the tunnel, with an alert, if it publishes anything but the button page. Use two-factor sign-in on your
               Cloudflare account.</li>
+            <li><b>The tunnel can't reach the rest of your home network.</b> Private network routes (Cloudflare WARP) can't be seen from this
+              player, so the tunnel runs with every home network address blocked: it reaches the button page and Cloudflare, and nothing else
+              in your home. This needs systemd-resolved, which FPP's own OS images run; this tab says so if the block isn't in place.</li>
             <li>After a Reinstall or an FPP OS upgrade, <b>Turn back on</b> (Status tab) reinstalls cloudflared, if the plugin had installed it
               and Cloudflare is still your way in, and reconnects with the token you saved. If you chose another way in, it comes back
               when you choose Cloudflare again.</li>
@@ -772,8 +775,8 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
           <li><b>Visitors reach Cloudflare, not your home.</b> Your domain points at Cloudflare, which passes their request down the
             connection your FPP opened. Your home's address isn't revealed.</li>
           <li><b>Only the button page is published</b>, as long as the tunnel's only public hostname points to <code>127.0.0.1:8098</code>.
-            The routes are set in your Cloudflare account; this plugin shows them and warns you if the tunnel publishes anything else,
-            such as FPP's own pages.</li>
+            The routes are set in your Cloudflare account; this plugin shows them and stops the tunnel if it publishes anything else,
+            such as FPP's own pages. The tunnel is also blocked from the rest of your home network.</li>
           <li><b>Each person needs their own link.</b> The address on its own always shows "Not found"; a link adds that person's private code.</li>
           <li><b>The safety switch</b> takes the button page off the internet if traffic gets heavy, so the show keeps running.</li>
         </ul>

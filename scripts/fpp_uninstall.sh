@@ -9,6 +9,7 @@ for unit in fpp-remote-buttons-apply.path fpp-remote-buttons-apply.service fpp-r
             fpp-remote-buttons-cloudflared.service fpp-remote-buttons-pf.timer fpp-remote-buttons-pf.service; do
     systemctl disable --now "$unit" 2>/dev/null || true
     rm -f "${UNITDIR}/${unit}"
+    rm -rf "${UNITDIR}/${unit}.d"     # the tunnel's home network block (apply.sh)
 done
 systemctl daemon-reload 2>/dev/null || true
 # The Tailscale firewall block (apply.sh), if it was on: other Tailscale devices can open FPP again.
