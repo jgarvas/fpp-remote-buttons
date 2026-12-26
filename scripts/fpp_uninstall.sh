@@ -91,14 +91,29 @@ fi
 # itself lives in the owner's Cloudflare account and stays there; its token, in the plugin's data
 # folder, is kept by a Reinstall and deleted below by any other uninstall.
 CF_DIR="${DATA}/cloudflare"
+CF_ETC="${REMOTE_BUTTONS_CF_ETC:-/etc/cloudflared /usr/local/etc/cloudflared}"   # tests point this elsewhere
+cf_settings() {   # true if one of cloudflared's settings folders holds anything of the owner's
+    local d f
+    for d in $CF_ETC; do
+        [ -e "$d" ] || continue
+        [ -d "$d" ] && [ ! -L "$d" ] || return 0
+        # The package itself makes /usr/local/etc/cloudflared with an empty .installedFromPackageManager.
+        for f in "$d"/* "$d"/.[!.]*; do
+            [ -e "$f" ] || [ -L "$f" ] || continue
+            [ "$(basename "$f")" = .installedFromPackageManager ] && [ ! -s "$f" ] && continue
+            return 0
+        done
+    done
+    return 1
+}
 cf_keep=""
 if [ -f "${CF_DIR}/installed-by-plugin" ]; then
     # Something else uses cloudflared: its own service or settings, or a copy still running (ours is
     # stopped by now).
     if systemctl list-unit-files --no-legend 'cloudflared*' 2>/dev/null | grep -q .; then
         cf_keep="a cloudflared service of its own is set up"
-    elif [ -e /etc/cloudflared ] || [ -e /usr/local/etc/cloudflared ]; then
-        cf_keep="cloudflared has settings in /etc/cloudflared"
+    elif cf_settings; then
+        cf_keep="cloudflared has settings of its own (in /etc/cloudflared or /usr/local/etc/cloudflared)"
     elif pgrep -x cloudflared >/dev/null 2>&1; then
         cf_keep="another cloudflared is running"
     fi
@@ -107,6 +122,15 @@ if [ -n "$cf_keep" ]; then
     say "Left cloudflared installed, because ${cf_keep}. Remove it yourself if nothing needs it (apt purge cloudflared)."
 elif [ -f "${CF_DIR}/installed-by-plugin" ]; then
     DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 purge -y -qq cloudflared >/dev/null 2>&1 || true
+    # What the package's own scripts leave behind: its marker folder (only that marker in it) and
+    # the /usr/local/bin link to the program, once the program is gone.
+    for d in $CF_ETC; do
+        if [ -d "$d" ] && [ ! -L "$d" ] && ! cf_settings; then
+            rm -f "$d/.installedFromPackageManager"; rmdir "$d" 2>/dev/null || true
+        fi
+    done
+    link="${REMOTE_BUTTONS_CF_LINK:-/usr/local/bin/cloudflared}"
+    if [ -L "$link" ] && [ ! -e "$link" ]; then rm -f "$link"; fi
     rm -f /etc/apt/keyrings/fpp-remote-buttons-cloudflare.gpg \
           /etc/apt/sources.list.d/fpp-remote-buttons-cloudflare.list \
           /etc/apt/preferences.d/fpp-remote-buttons-cloudflare
@@ -151,5 +175,8 @@ print(" ".join(n for n in names if isinstance(n, str) and re.fullmatch(r"(fpp-re
             t 10 curl -s -X DELETE "$FPP_URL/api/playlist/$name" >/dev/null 2>&1 || true
         fi
     done
+    # Last, the plugin's log and its rotated copies (a Reinstall keeps them). What this script said is
+    # also in Plugin Manager's output.
+    rm -f "${LOGDIR}/plugin-${REPO}.log" "${LOGDIR}/plugin-${REPO}.log".[0-9]*
 fi
 exit 0

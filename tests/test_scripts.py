@@ -154,6 +154,7 @@ def test_uninstall_removes_everything_and_can_run_twice(fpp):
         assert fpp.run("fpp_uninstall.sh", REMOTE_BUTTONS_FPP_URL=player.url).returncode == 0
     assert not any((fpp.units / u).exists() for u in UNITS)
     assert not fpp.data.exists() and not (fpp.media / "config/plugin.fpp-remote-buttons").exists()
+    assert not list((fpp.media / "logs").glob("plugin-fpp-remote-buttons.log*"))     # the log too
     assert sorted(player.saved_playlists) == ["Show", "fpp-remote-buttons_Pause_5"]   # only unchanged ones of ours
     player.server.shutdown()
 

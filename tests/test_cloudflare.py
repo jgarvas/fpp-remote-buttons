@@ -335,3 +335,32 @@ def test_a_real_cloudflared_on_this_machine_is_never_seen(cf, tmp_path):
         os.environ["PATH"] = os.environ["PATH"].split(":", 1)[1]
         test_scripts._system_path[:] = saved
     assert str(real) not in path.split(":") and not any((Path(d) / "cloudflared").exists() for d in path.split(":")[:1])
+
+
+def test_uninstall_ignores_the_packages_own_marker_folder(cf, tmp_path):
+    # Found on a BeagleBone Black: the cloudflared package makes /usr/local/etc/cloudflared holding only
+    # an empty .installedFromPackageManager. That isn't the owner's settings: remove cloudflared, and
+    # the folder and the dangling /usr/local/bin link the package left.
+    etc, local = tmp_path / "etc-cloudflared", tmp_path / "local-etc-cloudflared"
+    local.mkdir()
+    (local / ".installedFromPackageManager").write_text("")
+    link = tmp_path / "local-bin-cloudflared"
+    link.symlink_to(tmp_path / "gone")
+    cf.token()
+    (cf.cf_dir / "installed-by-plugin").touch()
+    env = {"REMOTE_BUTTONS_CF_ETC": f"{etc} {local}", "REMOTE_BUTTONS_CF_LINK": str(link)}
+    assert cf.run("fpp_uninstall.sh", **env).returncode == 0
+    assert "apt-get -o DPkg::Lock::Timeout=60 purge -y -qq cloudflared" in cf.calls_of("apt-get")
+    assert not local.exists() and not link.is_symlink()
+
+
+def test_uninstall_keeps_cloudflared_with_the_owners_settings(cf, tmp_path):
+    local = tmp_path / "local-etc-cloudflared"
+    local.mkdir()
+    (local / ".installedFromPackageManager").write_text("")
+    (local / "config.yml").write_text("tunnel: theirs\n")
+    cf.token()
+    (cf.cf_dir / "installed-by-plugin").touch()
+    r = cf.run("fpp_uninstall.sh", REMOTE_BUTTONS_CF_ETC=str(local))
+    assert cf.calls_of("apt-get") == [] and "Left cloudflared installed" in r.stdout
+    assert (local / "config.yml").exists()
