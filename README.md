@@ -430,8 +430,9 @@ saved buttons can be copied in. No code is shared with either.
 
 ## Performance
 
-Measured in December 2026, most of it during a real nightly show. All the numbers, and how they
-were taken, are in [PERFORMANCE.md](PERFORMANCE.md).
+Measured in December 2026, most of it during a real nightly show: 25,686 channels at 40 frames a
+second from a Raspberry Pi 3B+ show player with audio, with a BeagleBone Black remote driving 912
+of the pixels. All the numbers, and how they were taken, are in [PERFORMANCE.md](PERFORMANCE.md).
 
 | | BeagleBone Black (1 core, 512 MB, 32-bit) | Raspberry Pi 3B+ (4 cores, 1 GB, 64-bit) |
 |---|---|---|

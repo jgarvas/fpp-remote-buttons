@@ -13,6 +13,23 @@ numbers and how they were taken.
 | PocketBeagle 2 (BeagleBone 64) | 4 × Cortex-A53, 1.4 GHz | 949 MB | 10.4, 64-bit | show controller (Remote mode) |
 | BeagleBone Black | 1 × Cortex-A8, 1 GHz | 479 MB | 10.4, 32-bit | show controller (Remote mode), real show |
 
+## The show
+
+The real-show measurements were taken during a home Christmas show of this size:
+
+- **The show player** (the Raspberry Pi 3B+) plays sequences of **25,686 channels** (8,562 RGB
+  pixels) at **40 frames a second**, with the show's audio. Each frame it sends those channels over
+  the network: 34 E1.31 universes (17,340 channels) to a Falcon F48, 11 universes (5,610
+  channels) to a Falcon F16v4, and 2,736 channels by DDP to the BeagleBone Black.
+- **The BeagleBone Black** is a Remote: it follows the show player over MultiSync and drives
+  **912 pixels on 12 of its 21 pixel ports** (2,736 channels) through a K8-B cape.
+- **The PocketBeagle 2** drives up to **3,100 pixels on 14 of its 48 ports** (9,300 channels)
+  through a K16-Max cape. It wasn't measured during the show.
+- The show has 36 sequences, and its players and controllers stay in step over MultiSync.
+
+For comparison, the test show used before these measurements (FPP's review on a BeagleBone Black)
+was 8,192 channels at 40 frames a second.
+
 ## Summary
 
 - **The show's light output is never slowed by the plugin.** fppd runs the thread that sends
