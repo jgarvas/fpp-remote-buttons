@@ -288,6 +288,8 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
       <div class="rb-access" data-mode="portforward" hidden>
         <div id="rb-pf" class="card mb-3"><div class="card-body">
           <h5 class="card-title">Port forwarding <span id="rb-pf-badge" class="badge text-bg-secondary">…</span></h5>
+          <!-- One line saying what's happening or what to do next (renderPortForward). -->
+          <div id="rb-pf-next" class="alert py-2 mb-2" role="status" aria-live="polite" hidden></div>
           <ol id="rb-pf-steps" class="list-group list-group-numbered mb-0"></ol>
         </div></div>
         <details class="border rounded p-3">

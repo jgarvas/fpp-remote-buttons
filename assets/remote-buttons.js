@@ -1511,6 +1511,7 @@
     var dns = pf.dns || {}, cert = pf.cert || {};
     if (state.restore_pending) {
       badge.text('Waiting').attr('class', 'badge text-bg-warning');
+      $('#rb-pf-next').prop('hidden', true);
       $('#rb-pf-steps').html('<li class="list-group-item">Waiting for <b>Turn back on</b> on the Status tab, after a Reinstall or an FPP ' +
         'upgrade. Your name, token and certificate are kept.</li>');
       return;
@@ -1590,7 +1591,8 @@
         (!cert.ok && !cert.working && pf.cert ? button('pf-check', 'Try now', 'btn-outline-primary btn-sm') : '');
     }
     steps.push({title: 'Your address and HTTPS certificate', done: autoDone, body: autoDone ?
-      '<code>' + esc(dns.ip) + '</code>, certificate until ' + esc(day(cert.not_after)) + '.' : auto});
+      (dns.parked ? 'Name checked (it points at your home once the port is open)' : '<code>' + esc(dns.ip) + '</code>') +
+        ', certificate until ' + esc(day(cert.not_after)) + '.' : auto});
 
     // 3. Open the port
     var open, openDone = on;
@@ -1651,6 +1653,31 @@
     steps.push({title: 'Forward the port on your router and test it', done: !!visited, body: fwd});
 
     for (var i = 0; i < steps.length; i++) { if (!steps[i].done) { current = i; break; } }
+    // What's happening, or what the owner does next, in one line above the steps.
+    var next, nextCls = 'alert-primary';
+    if (!pf.configured) {
+      next = '<b>Next:</b> enter a name and token (step 1).';
+    } else if (pf.packages === false) {
+      next = '<b>Needs fixing:</b> a part is missing (step 2).'; nextCls = 'alert-danger';
+    } else if (!autoDone) {
+      if (pf.dns && !dns.ok) { next = '<b>Needs you:</b> the name couldn\'t be updated (step 2).'; nextCls = 'alert-danger'; }
+      else if (pf.cert && !cert.ok && !cert.working) { next = '<b>Waiting:</b> the certificate failed; it tries again within the hour, or click Try now (step 2).'; nextCls = 'alert-warning'; }
+      else { next = '<span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span><b>Working:</b> checking your address and getting the HTTPS ' +
+             'certificate. This takes a minute or two; nothing to do yet.'; nextCls = 'alert-info'; }
+    } else if (safe.tripped && want.portforward) {
+      next = '<b>Closed by the safety switch</b> (step 3).'; nextCls = 'alert-danger';
+    } else if (!on && !state.enabled) {
+      next = '<b>Next:</b> turn Remote Buttons on (Status tab).';
+    } else if (!on && want.portforward) {
+      next = '<span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span><b>Working:</b> opening the port…'; nextCls = 'alert-info';
+    } else if (!on) {
+      next = '<b>Next:</b> click <b>Open the port</b> (step 3).';
+    } else if (!visited) {
+      next = '<b>Next:</b> add the rule to your router if you haven\'t, then test from your phone with Wi-Fi off (step 4).';
+    } else {
+      next = '<b>Done.</b> The button page is public; people\'s links work from anywhere.'; nextCls = 'alert-success';
+    }
+    $('#rb-pf-next').attr('class', 'alert py-2 mb-2 ' + nextCls).html(next).prop('hidden', false);
     if (!badge.hasClass('text-bg-danger') && !visited) {
       badge.text(current === 0 ? 'Not set up' : on ? 'Waiting for a test' : 'Step ' + (current + 1) + ' of 4').attr('class', 'badge text-bg-' + (on ? 'warning' : 'secondary'));
     }
@@ -1787,6 +1814,10 @@
     $('#rb').on('hide.bs.modal', '.modal', function () { dropTips(this); });
     $('#rb').on('change', '#rb-preview-profile', renderPreview);
     $('#rb').on('click', '#rb-progress-close', function () { startup = null; renderStartup(); });
+    $('#rb').on('click', '.rb-goto', function () {
+      bootstrap.Tab.getOrCreateInstance(document.querySelector('[data-bs-target="' + $(this).data('tab') + '"]')).show();
+      window.scrollTo(0, 0);
+    });
     $('#rb').on('click', '#rb-restore-btn', function () {
       var btn = $(this).prop('disabled', true);
       call('POST', 'restore').then(function (r) { load(r); watchStartup('restore'); },
@@ -2010,15 +2041,29 @@
             (im.new ? ': ' + im.new + ' got a new link, shown on People &amp; links. Send them the new one.' : ', all with their links as before.')];
           if (im.pins) { lines.push(im.pins + (im.pins === 1 ? ' PIN' : ' PINs') + ' in place.'); }
           if (im.pushover) { lines.push('Alert keys imported.'); }
-          if (im.cloudflare || im.dns) {
-            lines.push((im.cloudflare ? 'The Cloudflare tunnel token' : '') + (im.cloudflare && im.dns ? ' and ' : '') +
-              (im.dns ? 'the port forwarding name and token' : '') + ' are saved. Finish on the Remote access tab.');
+          // What's left, in order: nothing faces the network after an import until the owner turns it on.
+          var go = function (tab, label) {
+            return ' <button type="button" class="btn btn-sm btn-outline-primary ms-1 rb-goto" data-tab="' + tab + '">' + label + '</button>';
+          };
+          var todo = [];
+          if (!state.enabled) { todo.push('Turn <b>Remote Buttons</b> on, on the Status tab.' + go('#rb-tab-page', 'Go to Status')); }
+          var ways = [];
+          if (im.dns) {
+            ways.push('<b>Port forwarding</b> uses the saved name and token. It gets a new HTTPS certificate by itself in a minute or two ' +
+              '(the file never holds one); then click <b>Open the port</b>, and test from your phone with Wi-Fi off.');
           }
+          if (im.cloudflare) { ways.push('<b>Cloudflare Tunnel</b> uses the saved token: install cloudflared if it asks, then turn the tunnel on.'); }
+          ways.push('<b>Tailscale Funnel</b> isn\'t in the file: choosing it means installing Tailscale and signing in again.');
+          todo.push('To reach the buttons from outside your home, choose your way in on the Remote access tab:' +
+            '<ul class="mb-1">' + ways.map(function (w) { return '<li>' + w + '</li>'; }).join('') + '</ul>' +
+            'The line at the top of each option says what\'s happening and what to do next.' + go('#rb-tab-remote', 'Go to Remote access'));
           if (im.missing_audio.length) {
-            lines.push('<span class="text-warning-emphasis">Not on this player yet (copy them into Music with FPP\'s File Manager):</span> ' +
+            todo.push('Copy these into Music with FPP\'s File Manager; their buttons stay hidden until then: ' +
               im.missing_audio.map(function (m) { return '<code>' + esc(m) + '</code>'; }).join(', '));
           }
-          $('#rb-import-result').html('<div class="alert alert-success mb-0">' + lines.join('<br>') + '</div>').prop('hidden', false);
+          $('#rb-import-result').html('<div class="alert alert-success mb-0">' + lines.join('<br>') +
+            '<p class="fw-semibold mt-2 mb-1">What\'s next</p><ol class="mb-0">' +
+            todo.map(function (t) { return '<li class="mb-1">' + t + '</li>'; }).join('') + '</ol></div>').prop('hidden', false);
           $('#rb-import-file').val('');
         }, fail);
       };
