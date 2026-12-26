@@ -115,13 +115,16 @@ if [ "$ACCESS" = "portforward" ] && [ "$(setting RemoteButtonsPF)" = "1" ]; then
         if [ "$pf_port" -le 1024 ] || [ "$pf_port" -gt 65535 ] || [ "$pf_port" = "$PORT" ]; then pf_port=8443; fi
     fi
 fi
+pf_changed=""        # the name follows the port: the address job runs at once (below)
 if [ -n "$pf_port" ] && [ "$(enabled)" = "1" ]; then
     if [ "$(cat "$PF_DIR/listen" 2>/dev/null)" != "$pf_port" ]; then
         put "$PF_DIR/listen" "$pf_port"
+        pf_changed=1
         log "port forwarding on: HTTPS on port $pf_port"
     fi
 elif [ -f "$PF_DIR/listen" ]; then
     rm -f "$PF_DIR/listen"
+    pf_changed=1
     log "port forwarding off${pf_why}"
 fi
 
@@ -456,9 +459,11 @@ else
 fi
 
 # --- Port forwarding: the address and certificate job ---------------------------------------
-# Runs as fpp every 5 minutes (fpp-remote-buttons-pf.timer) while port forwarding is chosen and set up.
+# Runs as fpp every 5 minutes (fpp-remote-buttons-pf.timer) while port forwarding is chosen and set up,
+# and Remote Buttons is on. The name points at the home only while the port is open: closed, it
+# points nowhere (remote_buttons/pfctl.py).
 PF_TIMER=fpp-remote-buttons-pf.timer
-if [ "$(setting RemoteButtonsAccess)" = "portforward" ] && [ -s "$PF_DIR/dns.json" ]; then
+if [ "$ACCESS" = "portforward" ] && [ -s "$PF_DIR/dns.json" ] && [ "$(enabled)" = "1" ]; then
     if ! systemctl is-active --quiet "$PF_TIMER"; then
         systemctl enable --now "$PF_TIMER" 2>/dev/null && log "port forwarding: keeping the address and certificate current"
     fi
@@ -466,11 +471,23 @@ if [ "$(setting RemoteButtonsAccess)" = "portforward" ] && [ -s "$PF_DIR/dns.jso
     case "$setup" in *[!0-9]*) setup="" ;; esac
     if [ -n "$setup" ] && [ "$setup" != "$(cat "$PF_DIR/setup.done" 2>/dev/null)" ]; then
         put "$PF_DIR/setup.done" "$setup"
-        systemctl start --no-block fpp-remote-buttons-pf.service
+        pf_changed=1
     fi
-elif systemctl is-enabled --quiet "$PF_TIMER" 2>/dev/null || systemctl is-active --quiet "$PF_TIMER"; then
-    systemctl disable --now "$PF_TIMER" 2>/dev/null
-    log "port forwarding: stopped keeping the address current"
+    if [ -n "$pf_changed" ]; then systemctl start --no-block fpp-remote-buttons-pf.service; fi
+else
+    if systemctl is-enabled --quiet "$PF_TIMER" 2>/dev/null || systemctl is-active --quiet "$PF_TIMER"; then
+        systemctl disable --now "$PF_TIMER" 2>/dev/null
+        log "port forwarding: stopped keeping the address current"
+    fi
+    # Another way in, Remote Buttons off, or waiting for Turn back on: the name stops pointing here.
+    if [ -s "$PF_DIR/dns.live" ]; then
+        if err="$( (cd "$HERE" && as_fpp $(command -v timeout >/dev/null && echo timeout 60) python3 -m remote_buttons.pfctl clear "$DATA") 2>&1 >/dev/null)"; then
+            log "port forwarding: the name no longer points at this home"
+        else
+            log "port forwarding: couldn't clear the name (${err:-no answer}); trying again in a minute"
+            retry_later
+        fi
+    fi
 fi
 
 # Something changed while this ran (see inputs above): run again, a few times at most.

@@ -1490,7 +1490,12 @@
       auto = '<p><b>Couldn\'t update the name.</b></p>' + out(dns.error) + '<p class="small mt-2">Fix it, then ' + button('pf-check', 'Try again', 'btn-outline-primary btn-sm') +
         (dns.unreachable ? '.</p>' : ', or click <b>Change</b> above to enter the name and token again.</p>');
     } else {
-      var lines = ['<li><code>' + esc(pf.host) + '</code> points at your home\'s internet address, <code>' + esc(dns.ip) + '</code>. Checked every 5 minutes.</li>'];
+      var lines = [dns.parked ?
+        (pf.listening ? '<li>Pointing <code>' + esc(pf.host) + '</code> at your home\'s internet address…</li>' :
+          '<li><code>' + esc(pf.host) + '</code> points nowhere while the port is closed, so the name leads nobody to your home. ' +
+          'It points at your home within seconds of opening the port (a phone or network that looked it up meanwhile can take up to 10 minutes to see it).</li>') :
+        '<li><code>' + esc(pf.host) + '</code> points at your home\'s internet address, <code>' + esc(dns.ip) + '</code>. Checked every 5 minutes. ' +
+          'When the port closes, or you choose another way in or turn Remote Buttons off, the name stops pointing here.</li>'];
       if (cert.ok) {
         lines.push('<li>HTTPS certificate from Let\'s Encrypt, valid until ' + esc(day(cert.not_after)) + '. It renews by itself.</li>');
       } else if (cert.working || !pf.cert) {

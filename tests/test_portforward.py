@@ -121,6 +121,8 @@ def test_duckdns_update_and_txt(monkeypatch):
     assert fake.calls[0] == {"domains": "myshow", "token": DUCK["token"], "verbose": "true", "ip": ""}
     p.set_txt("abc")
     assert fake.calls[-1]["txt"] == "abc"
+    p.clear()
+    assert fake.calls[-1] == {"domains": "myshow", "token": DUCK["token"], "verbose": "true", "clear": "true"}
     fake.answer = "KO"
     with pytest.raises(pfctl.ProviderError, match="DuckDNS refused"):
         p.update()
@@ -155,6 +157,18 @@ def test_cloudflare_says_what_is_wrong(monkeypatch):
         pfctl.provider(dict(CF, name="lights.other.org")).update()
 
 
+def test_cloudflare_clear_deletes_only_the_address_record(monkeypatch):
+    other = {"id": "m", "type": "MX", "name": "lights.example.com", "content": "mail"}
+    fake = use(monkeypatch, FakeCloudflare([other]))
+    p = pfctl.provider(CF)
+    fake.records = [r for r in fake.records if r["type"] != "MX"]
+    p.update()
+    fake.records.append(other)
+    p.clear()
+    assert fake.records == [other]
+    p.clear()                                                     # nothing left to delete: fine
+
+
 def test_cloudflare_txt_record_is_added_and_removed(monkeypatch):
     fake = use(monkeypatch, FakeCloudflare())
     p = pfctl.provider(CF)
@@ -166,9 +180,14 @@ def test_cloudflare_txt_record_is_added_and_removed(monkeypatch):
 
 # The timer's job
 
+def open_port(data):
+    (data / "portforward/listen").write_text("8443\n")
+
+
 def test_tick_updates_the_name_and_gets_a_certificate(data, monkeypatch):
     use(monkeypatch, FakeDuck())
     configure(data, DUCK)
+    open_port(data)
     asked = []
 
     def get_cert(d, host):
@@ -223,6 +242,59 @@ def test_tick_needs_the_name_before_a_certificate(data, monkeypatch):
     configure(data, DUCK)
     pfctl.tick(data, get_cert=lambda d, h: pytest.fail("no certificate without the name"))
     assert not state(data)["dns"]["ok"] and "DuckDNS refused" in state(data)["dns"]["error"]
+
+
+def test_the_name_points_home_only_while_the_port_is_open(data, monkeypatch):
+    fake = use(monkeypatch, FakeDuck())
+    configure(data, DUCK)
+    live = data / "portforward/dns.live"
+    pfctl.tick(data, get_cert=lambda d, h: make_cert(d, h))      # setting up: not opened yet
+    assert fake.calls[-1].get("clear") == "true" and "ip" not in fake.calls[-1]
+    assert state(data)["dns"] == {"ok": True, "parked": True, "at": state(data)["dns"]["at"]}
+    assert state(data)["cert"]["ok"] and not live.exists()        # the certificate needs only the TXT record
+    open_port(data)
+    pfctl.tick(data)
+    assert fake.calls[-1]["ip"] == "" and json.loads(live.read_text()) == DUCK
+    assert state(data)["dns"]["ip"] == "203.0.113.7"
+    (data / "portforward/listen").unlink()                        # closed by the owner or the safety switch
+    pfctl.tick(data)
+    assert fake.calls[-1].get("clear") == "true" and not live.exists() and state(data)["dns"]["parked"]
+
+
+def test_clear_stops_the_last_name_even_after_it_is_forgotten(data, monkeypatch):
+    fake = use(monkeypatch, FakeDuck())
+    configure(data, DUCK)
+    open_port(data)
+    pfctl.tick(data, get_cert=lambda d, h: make_cert(d, h))
+    (data / "portforward/dns.json").unlink()                      # Change: the name and token are forgotten
+    assert pfctl.main(["clear", str(data)]) == 0
+    assert fake.calls[-1] == {"domains": "myshow", "token": DUCK["token"], "verbose": "true", "clear": "true"}
+    assert not (data / "portforward/dns.live").exists()
+    n = len(fake.calls)
+    assert pfctl.main(["clear", str(data)]) == 0 and len(fake.calls) == n   # nothing to clear: no call
+
+
+def test_clear_failure_keeps_the_record_to_try_again(data, monkeypatch, capsys):
+    fake = use(monkeypatch, FakeDuck())
+    configure(data, DUCK)
+    open_port(data)
+    pfctl.tick(data, get_cert=lambda d, h: make_cert(d, h))
+    fake.answer = "KO"
+    assert pfctl.main(["clear", str(data)]) == 1
+    assert "DuckDNS refused" in capsys.readouterr().err and DUCK["token"] not in capsys.readouterr().err
+    assert (data / "portforward/dns.live").exists()
+
+
+def test_a_changed_name_stops_the_old_one_pointing_here(data, monkeypatch):
+    fake = use(monkeypatch, FakeDuck())
+    configure(data, DUCK)
+    open_port(data)
+    pfctl.tick(data, get_cert=lambda d, h: make_cert(d, h))
+    configure(data, dict(DUCK, name="newshow"))
+    pfctl.tick(data, get_cert=lambda d, h: make_cert(d, h))
+    domains = [(c["domains"], "clear" in c) for c in fake.calls if "ip" in c or c.get("clear")]
+    assert domains[-2:] == [("myshow", True), ("newshow", False)]
+    assert json.loads((data / "portforward/dns.live").read_text())["name"] == "newshow"
 
 
 def test_tick_without_settings(data):
@@ -380,20 +452,43 @@ def test_apply_closes_the_port(pf, why, settings, tripped):
 
 
 def test_apply_runs_the_timer_only_while_chosen_and_set_up(pf):
-    pf.conf(RemoteButtonsAccess="portforward")
+    pf.conf(RemoteButtonsEnabled="1", RemoteButtonsAccess="portforward")
     pf.run("apply.sh")
     assert "systemctl enable --now fpp-remote-buttons-pf.timer" not in pf.systemctl()      # no name yet
     configure(pf.data, DUCK)
-    pf.conf(RemoteButtonsAccess="portforward", RemoteButtonsPFSetup="100")
+    pf.conf(RemoteButtonsEnabled="1", RemoteButtonsAccess="portforward", RemoteButtonsPFSetup="100")
     pf.run("apply.sh")
     assert "systemctl enable --now fpp-remote-buttons-pf.timer" in pf.systemctl()
     assert "systemctl start --no-block fpp-remote-buttons-pf.service" in pf.systemctl()
     pf.active.touch()
     pf.run("apply.sh")                                                # same setup stamp: not run again
     assert pf.systemctl().count("systemctl start --no-block fpp-remote-buttons-pf.service") == 1
-    pf.conf(RemoteButtonsAccess="home")
+    pf.conf(RemoteButtonsEnabled="1", RemoteButtonsAccess="home")
     pf.run("apply.sh")
     assert "systemctl disable --now fpp-remote-buttons-pf.timer" in pf.systemctl()
+
+
+def test_apply_follows_the_port_and_clears_the_name_when_left(pf):
+    configure(pf.data, DUCK)
+    on = dict(RemoteButtonsEnabled="1", RemoteButtonsAccess="portforward")
+    pf.conf(**on)
+    pf.run("apply.sh")
+    n = pf.systemctl().count("systemctl start --no-block fpp-remote-buttons-pf.service")
+    pf.conf(**on, RemoteButtonsPF="1")                               # Open the port: the name points home at once
+    pf.run("apply.sh")
+    assert pf.systemctl().count("systemctl start --no-block fpp-remote-buttons-pf.service") == n + 1
+    pf.conf(**on, RemoteButtonsPF="0")                               # Close it: the name is cleared at once
+    pf.run("apply.sh")
+    assert pf.systemctl().count("systemctl start --no-block fpp-remote-buttons-pf.service") == n + 2
+    # Turned off (or another way in): the timer stops and the name last pointed here is cleared.
+    # (An unusable record: pfctl drops it without calling a DNS service, so nothing reaches the internet.)
+    (pf.data / "portforward/dns.live").write_text('{"provider": "none"}')
+    pf.active.touch()
+    pf.conf(RemoteButtonsEnabled="0", RemoteButtonsAccess="portforward", RemoteButtonsPF="1")
+    pf.run("apply.sh")
+    assert "systemctl disable --now fpp-remote-buttons-pf.timer" in pf.systemctl()
+    assert not (pf.data / "portforward/dns.live").exists()
+    assert "the name no longer points at this home" in pf.log()
 
 
 def test_units_are_sandboxed_to_the_data_folder():

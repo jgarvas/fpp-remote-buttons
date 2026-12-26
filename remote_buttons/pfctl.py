@@ -113,6 +113,10 @@ class DuckDNS:
     def clear_txt(self, value):
         self._call(txt="removed", clear="true")
 
+    def clear(self):
+        """The name stops resolving (DuckDNS removes both its address records)."""
+        self._call(clear="true")
+
 
 class Cloudflare:
     """A hostname on the owner's own domain in Cloudflare, with an API token that may edit its DNS."""
@@ -181,6 +185,12 @@ class Cloudflare:
         for r in self._call("GET", f"/zones/{zone}/dns_records", params={"type": "TXT", "name": f"_acme-challenge.{self.host}"}):
             if r.get("content", "").strip('"') == value:
                 self._call("DELETE", f"/zones/{zone}/dns_records/{r['id']}")
+
+    def clear(self):
+        """The name stops resolving: its address record (which update() made or took over) is deleted."""
+        zone = self.zone()
+        for r in self._call("GET", f"/zones/{zone}/dns_records", params={"type": "A", "name": self.host}):
+            self._call("DELETE", f"/zones/{zone}/dns_records/{r['id']}")
 
 
 PROVIDERS = {"duckdns": DuckDNS, "cloudflare": Cloudflare}
@@ -263,6 +273,32 @@ def needs_certificate(info, host, now):
     return not info or host not in info["names"] or info["not_after"] - now < RENEW_DAYS * 86400
 
 
+# The name points at the home only while the port is open (apply.sh writes portforward/listen then).
+# dns.live holds the name and token last pointed there (the same secrets as dns.json, in the same
+# folder), so it can still be cleared after the owner changes the name, forgets it, or uninstalls.
+
+def port_open(data_dir):
+    return (pf_dir(data_dir) / "listen").exists()
+
+
+def clear_live(data_dir):
+    """Stops the name last pointed at the home from resolving. None on success (or nothing to clear),
+    else a short reason, safe to log."""
+    live = pf_dir(data_dir) / "dns.live"
+    cfg = read_json(live)
+    if cfg is None:
+        return None
+    if valid_config(cfg):
+        try:
+            provider(cfg).clear()
+        except ProviderError as e:
+            return str(e)
+        except Exception as e:      # never the error's own text: it could hold a URL with the token
+            return f"Couldn't clear the name ({type(e).__name__})."
+    live.unlink(missing_ok=True)
+    return None
+
+
 # The timer's job
 
 def tick(data_dir, now=None, get_cert=get_certificate):
@@ -270,6 +306,10 @@ def tick(data_dir, now=None, get_cert=get_certificate):
     d = pf_dir(data_dir)
     cfg = read_json(d / "dns.json")
     state = read_json(d / "state.json", {}) or {}
+    live = read_json(d / "dns.live")
+    if live is not None and not (valid_config(live) and valid_config(cfg) and live["name"] == cfg["name"]
+                                 and live["token"] == cfg["token"]):
+        clear_live(data_dir)        # an old name or token (changed or forgotten): stop it pointing here
     if not valid_config(cfg):
         write_json(d / "state.json", {"configured": False})
         return
@@ -280,8 +320,16 @@ def tick(data_dir, now=None, get_cert=get_certificate):
     state.update(configured=True, host=p.host, provider=cfg["provider"])
 
     try:
-        ip, changed = p.update()
-        state["dns"] = {"ok": True, "ip": ip, "at": now, "changed_at": now if changed else (state.get("dns") or {}).get("changed_at")}
+        if port_open(data_dir):
+            ip, changed = p.update()
+            write_json(d / "dns.live", cfg)
+            state["dns"] = {"ok": True, "ip": ip, "at": now, "changed_at": now if changed else (state.get("dns") or {}).get("changed_at")}
+        else:
+            # Closed (not opened yet, closed by the owner, or by the safety switch): the name points
+            # nowhere, so nobody is led to this home's address. The call also checks the token.
+            p.clear()
+            (d / "dns.live").unlink(missing_ok=True)
+            state["dns"] = {"ok": True, "parked": True, "at": now}
     except Unreachable as e:   # network trouble: keep the last good address, say what happened
         state["dns"] = {**(state.get("dns") or {}), "ok": False, "error": str(e), "unreachable": True, "at": now}
     except ProviderError as e:
@@ -373,6 +421,12 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["tick"] and len(argv) == 2:
         tick(argv[1])
+        return 0
+    if argv[:1] == ["clear"] and len(argv) == 2:
+        error = clear_live(argv[1])
+        if error:
+            print(error, file=sys.stderr)
+            return 1
         return 0
     if argv[:1] == ["status"] and len(argv) == 3:
         print(json.dumps(status(argv[1], argv[2])))

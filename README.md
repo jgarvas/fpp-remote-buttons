@@ -254,8 +254,10 @@ your Cloudflare account with two-factor sign-in.
        alt="Diagram: this FPP keeps a DuckDNS name pointed at your home. A neighbor's phone looks up the name, then connects straight to your home over HTTPS on port 8443, through the one rule you added to your router. Every other port stays closed.">
 </p>
 
-1. Every 5 minutes, the player keeps a name such as `myshow.duckdns.org` (or a name on your
-   Cloudflare domain) pointed at your home's current internet address.
+1. While the port is open, the player keeps a name such as `myshow.duckdns.org` (or a name on
+   your Cloudflare domain) pointed at your home's current internet address, checking every 5
+   minutes. When the port closes (you close it, the safety switch trips, you choose another way in
+   or turn Remote Buttons off), the name stops pointing anywhere, so it leads nobody to your home.
 2. A neighbor's phone looks up that name.
 3. The phone connects **straight to your home** over HTTPS on port 8443, through the one rule
    you added to your router. The player serves the button page itself, with a free certificate
@@ -337,8 +339,9 @@ Verizon home internet). If you can, prefer Tailscale Funnel or Cloudflare Tunnel
   of the player's Tailscale identity in its data folder so a Reinstall brings back the same address.
   Installing either one downloads it from that company's package server (pkgs.tailscale.com or
   pkg.cloudflare.com).
-- **Port forwarding** (only if you choose it): every 5 minutes, your home's public IP address goes
-  to DuckDNS or Cloudflare's DNS, so the name you chose points at it; that makes the address public.
+- **Port forwarding** (only if you choose it): every 5 minutes while the port is open, your home's
+  public IP address goes to DuckDNS or Cloudflare's DNS, so the name you chose points at it; that
+  makes the address public. While the port is closed the name is cleared and points nowhere.
   The name goes to Let's Encrypt for the certificate (no email address). Visitors connect straight
   to this player. The token you paste stays on the player.
 - Nothing else leaves the player. No analytics.
@@ -351,9 +354,9 @@ page off the internet. It also removes the sample clips (`music/fpp-remote-butto
 those you haven't changed or replaced. Tailscale and cloudflared
 are removed too, but only if the plugin installed them; ones you installed yourself are left
 alone. The plugin deletes your Cloudflare tunnel token; the tunnel itself stays in your
-Cloudflare account until you delete it there. For port forwarding, it deletes the token and
-certificate; remove the rule from your router, and the name at DuckDNS or Cloudflare if you no
-longer want it.
+Cloudflare account until you delete it there. For port forwarding, it clears the name at DuckDNS or
+Cloudflare (it no longer points at your home), then deletes the token and certificate. Remove the
+rule from your router, and the name itself at DuckDNS or Cloudflare if you no longer want it.
 
 Plugin Manager's **Reinstall** keeps your buttons, people, links, settings and log on FPP 10.4
 and later, and removes everything else, as FPP's plugin rules ask: Tailscale and cloudflared are

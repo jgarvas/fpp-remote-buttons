@@ -157,6 +157,11 @@ else
         done < "$RECORD"
         rmdir "$MUSIC/RemoteButtons" 2>/dev/null || true      # an older version's folder, if empty
     fi
+    # Port forwarding's name (DuckDNS or the owner's Cloudflare domain) stops pointing at this home.
+    # (After a Reinstall, apply.sh does it: nothing faces the network until "Turn back on".)
+    if [ -s "$DATA/portforward/dns.live" ]; then
+        (cd "$HERE" && t 30 python3 -m remote_buttons.pfctl clear "$DATA") >/dev/null 2>&1 || true
+    fi
     rm -rf "${MEDIADIR}/plugindata/${REPO}"
     rm -f "${MEDIADIR}/config/plugin.${REPO}"
     # The dark playlists the plugin made for its pause buttons, through FPP's playlist API (FPP
