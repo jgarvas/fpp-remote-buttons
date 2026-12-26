@@ -198,7 +198,16 @@
       var how = {cloudflare: 'your Cloudflare tunnel', portforward: 'port forwarding'}[mode] || 'Tailscale Funnel';
       var wantOn = {cloudflare: r.want.cloudflare, portforward: r.want.portforward}[mode];
       if (mode === 'tailscale') { wantOn = r.want.funnel; }
-      if (mode === 'home' && !wantsInternet) {
+      // What is actually still published, not what the settings ask for: a turn-off can take a
+      // moment, or fail (apply.sh then tries again every minute and says why).
+      var fun = r.funnel || {}, cft = r.cloudflare || {}, stillOn = [];
+      if (fun.on && (safe.tripped || !state.enabled || !r.want.funnel || mode !== 'tailscale')) { stillOn.push('Tailscale Funnel'); }
+      if (cft.on && (safe.tripped || !state.enabled || !r.want.cloudflare || mode !== 'cloudflare')) { stillOn.push('your Cloudflare tunnel'); }
+      var offErr = fun.off_error || cft.stop_error;
+      if (stillOn.length || offErr) {
+        add('warn', RA + '<b>still on the internet</b>' + (stillOn.length ? ' through ' + stillOn.join(' and ') : '') + '. ' +
+            esc(offErr || 'It is being turned off; this updates when it is.'), 'remote', 'Remote access');
+      } else if (mode === 'home' && !wantsInternet) {
         add('info', RA + 'not set up <span class="rb-muted">(links only work on your home network)</span>', 'remote', 'Remote access');
       } else if (safe.tripped && wantOn) {
         add('warn', RA + 'turned off ' + offBy(safe) + ' <span class="rb-muted">(links only work on your home network)</span>. ' +
@@ -1376,8 +1385,10 @@
     } else if (!pf.dns) {
       auto = '<p class="mb-0">Checking your home\'s internet address…</p>';
     } else if (!dns.ok) {
+      // When the service couldn't be reached (or a wrong clock broke the secure connection), the
+      // name and token may well be right: don't suggest entering them again.
       auto = '<p><b>Couldn\'t update the name.</b></p>' + out(dns.error) + '<p class="small mt-2">Fix it, then ' + button('pf-check', 'Try again', 'btn-outline-primary btn-sm') +
-        ', or click <b>Change</b> above to enter the name and token again.</p>';
+        (dns.unreachable ? '.</p>' : ', or click <b>Change</b> above to enter the name and token again.</p>');
     } else {
       var lines = ['<li><code>' + esc(pf.host) + '</code> points at your home\'s internet address, <code>' + esc(dns.ip) + '</code>. Checked every 5 minutes.</li>'];
       if (cert.ok) {

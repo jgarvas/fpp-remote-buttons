@@ -14,6 +14,8 @@ import threading
 import time
 from pathlib import Path
 
+from .logsafe import HideLinks
+
 REPO = "fpp-remote-buttons"
 DEFAULT_PORT = 8098
 
@@ -39,6 +41,7 @@ def setup_logging():
     except OSError as e:
         # Keep serving buttons; the messages still reach the system journal.
         handler, problem = logging.StreamHandler(), e
+    handler.addFilter(HideLinks())        # no link codes in the log, even in an error's traceback
     logging.basicConfig(handlers=[handler], level=logging.INFO,
                         format="%(asctime)s %(levelname)s remote-buttons: %(message)s")
     if problem:
@@ -59,10 +62,10 @@ def main(argv=None):
         return 0
     try:
         port = int(conf.get("RemoteButtonsPort") or DEFAULT_PORT)
-        if not 1024 < port < 65536:
+        if not 1024 < port < 65536 or port == 4200 or 32320 <= port <= 32329:   # FPP's own ports
             raise ValueError
     except ValueError:
-        log.error("RemoteButtonsPort must be a number from 1025 to 65535")
+        log.error("RemoteButtonsPort must be a number from 1025 to 65535, and not one of FPP's own ports (4200, 32320-32329)")
         return 2
 
     data = Path(args.data)
@@ -99,10 +102,13 @@ def https_listener(app, data, log, wait=30):
     except ImportError:
         log.error("port forwarding needs python3-cheroot; reinstall the plugin from Plugin Manager")
         return
-    adapter = BuiltinSSLAdapter(str(cert), str(key))
+    adapter = quick_tls(BuiltinSSLAdapter)(str(cert), str(key))
     adapter.context.minimum_version = ssl.TLSVersion.TLSv1_2
     server = wsgi.Server(("0.0.0.0", port), app, numthreads=8, server_name="remote-buttons",
                          request_queue_size=32, timeout=10, accepted_queue_timeout=5)
+    # Requests are small; anything bigger is refused before it is read into memory.
+    server.max_request_header_size = MAX_HEADER
+    server.max_request_body_size = MAX_BODY
     server.ssl_adapter = adapter
     log.info("guest pages listening for the internet on port %d (HTTPS)", port)
     threading.Thread(target=server.safe_start, daemon=True).start()
@@ -118,11 +124,43 @@ def https_listener(app, data, log, wait=30):
             log.warning("couldn't load the renewed certificate: %s", e)
 
 
+MAX_HEADER = 16 * 1024      # a phone's request headers are well under this
+MAX_BODY = 8 * 1024         # the page posts only a PIN or nothing
+HELLO_WAIT = 1.0            # seconds for a TLS connection's first bytes
+HANDSHAKE_SECONDS = 3.0     # and for the rest of its handshake
+
+
+def quick_tls(base):
+    """cheroot does each TLS handshake in its one accepting thread, so a connection that never
+    finishes its handshake holds up everyone else for the whole socket timeout. Give it a second to
+    start and a few to finish, then drop it."""
+    import select
+
+    class QuickTLS(base):
+        def wrap(self, sock):
+            from cheroot import errors
+            try:
+                ready, _, _ = select.select([sock], [], [], HELLO_WAIT)
+                if not ready:
+                    raise errors.FatalSSLAlert("no TLS handshake within a second")
+                sock.settimeout(HANDSHAKE_SECONDS)
+                return super().wrap(sock)
+            except Exception:
+                sock.close()
+                raise
+    return QuickTLS
+
+
 def waitress_options(port):
     """A tunnel on this player (Tailscale Funnel, cloudflared) connects from 127.0.0.1 and says who
     the visitor is in X-Forwarded-*. Those headers are believed only from 127.0.0.1; from anyone
     else (e.g. a phone on the home network) they are removed, so nobody can fake an address."""
+    # Small limits, applied before anything is stored: waitress would otherwise spool a 1 GB upload
+    # to a temporary file. Idle connections are dropped after 15 seconds, so a pile of them can't
+    # keep everyone else out for long.
     return dict(listen=f"0.0.0.0:{port}", threads=8, ident=None,
+                max_request_header_size=MAX_HEADER, max_request_body_size=MAX_BODY,
+                channel_timeout=15, cleanup_interval=5, connection_limit=200,
                 trusted_proxy="127.0.0.1", trusted_proxy_count=1,
                 trusted_proxy_headers={"x-forwarded-for", "x-forwarded-proto", "x-forwarded-host"},
                 clear_untrusted_proxy_headers=True, log_untrusted_proxy_headers=False)

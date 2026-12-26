@@ -94,7 +94,7 @@ def status(data_dir, port):
         "state": None, "auth_url": None, "dns_name": None, "tailnet": None, "version": None,
         "account": None, "tags": [], "logs_off": logs_off(),
         "funnel": {"on": False, "https_port": None, "url": None, "pending": False,
-                   "enable_url": None, "output": ""},
+                   "enable_url": None, "output": "", "off_error": read(ts_dir / "funnel-off.err", 400).strip() or None},
     }
     try:
         breaker = json.loads((Path(data_dir) / "breaker.json").read_text())

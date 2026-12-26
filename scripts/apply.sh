@@ -51,6 +51,12 @@ setting() {   # the value of one `key = "value"` line, quotes optional
 }
 PORT="$(setting RemoteButtonsPort)"
 case "$PORT" in ''|*[!0-9]*) PORT=8098 ;; esac
+# Only the way in the owner chose is ever on, even if a restored backup asks for more than one.
+# (Settings from before the choice existed have none: then Cloudflare wins, as the settings page shows it.)
+ACCESS="$(setting RemoteButtonsAccess)"
+if [ -z "$ACCESS" ]; then
+    if [ "$(setting RemoteButtonsCloudflare)" = "1" ]; then ACCESS=cloudflare; elif [ "$(setting RemoteButtonsFunnel)" = "1" ]; then ACCESS=tailscale; fi
+fi
 
 # After a Reinstall (fpp_uninstall.sh) or an FPP OS upgrade (scripts/postStart.sh), nothing that faces
 # the network starts by itself: not the button page, a tunnel, a forwarded port or a tunnel install.
@@ -60,6 +66,29 @@ if [ -f "$DATA/restore-pending" ]; then paused=1; fi
 enabled() { if [ -z "$paused" ] && [ "$(setting RemoteButtonsEnabled)" = "1" ]; then echo 1; else echo 0; fi; }
 t() { if command -v timeout >/dev/null; then timeout "$@"; else shift; "$@"; fi; }   # bounded: a hung daemon can't hang this script
 
+# systemd ignores a change to a watched file while this script runs, and doesn't start it again
+# afterwards. So note what it read, and at the end run again if anything changed meanwhile: an
+# emergency off pressed a second after a settings change still takes effect.
+inputs() { cat "$CONF" "$DATA/breaker.json" 2>/dev/null | cksum; [ -f "$DATA/restore-pending" ] && echo paused; }
+inputs_at_start="$(inputs)"
+# A turn-off that failed is tried again in a minute, and the Remote access tab says so meanwhile.
+retry_later() {
+    systemd-run --quiet --collect --unit=fpp-remote-buttons-apply-retry --on-active=60 \
+        systemctl start fpp-remote-buttons-apply.service 2>/dev/null || true
+}
+# FPP's own ports are never published, whatever the settings say: its pages and SSH (1024 and
+# below), its web terminal (4200) and fppd (32320-32329).
+fpp_port() { [ "$1" -le 1024 ] || [ "$1" = 4200 ] || { [ "$1" -ge 32320 ] && [ "$1" -le 32329 ]; }; }
+# The button page itself answers on this port, and not FPP or anything else (its /rb-test page).
+button_page_answers() {
+    local i
+    for i in 1 2 3 4 5 6 7 8; do
+        curl -s -m 3 "http://127.0.0.1:$1/rb-test" 2>/dev/null | grep -q "Remote Buttons is reachable" && return 0
+        sleep 1
+    done
+    return 1
+}
+
 # The safety switch (remote_buttons/breaker.py) takes the public address off while tripped, without
 # changing the owner's setting; it comes back when the trip clears.
 tripped="$(python3 -c 'import json,sys; print(1 if json.load(open(sys.argv[1])).get("tripped") else 0)' "$DATA/breaker.json" 2>/dev/null)"
@@ -67,7 +96,7 @@ tripped="$(python3 -c 'import json,sys; print(1 if json.load(open(sys.argv[1])).
 # --- Port forwarding: decided first, because the button page itself serves the HTTPS port ----
 pf_port=""
 pf_why=""
-if [ "$(setting RemoteButtonsAccess)" = "portforward" ] && [ "$(setting RemoteButtonsPF)" = "1" ]; then
+if [ "$ACCESS" = "portforward" ] && [ "$(setting RemoteButtonsPF)" = "1" ]; then
     if [ "$tripped" = "1" ]; then
         pf_why=" by the safety switch"
     else
@@ -190,6 +219,10 @@ if command -v tailscale >/dev/null; then
 
     # Funnel: only the plugin's own entry (the one whose "/" forwards to the button page).
     want_funnel="$(setting RemoteButtonsFunnel)"
+    if [ "$want_funnel" = "1" ] && [ "$ACCESS" != "tailscale" ]; then
+        want_funnel=0
+        safety=" because another way in is chosen"
+    fi
     if [ "$want_funnel" = "1" ] && [ "$tripped" = "1" ]; then
         want_funnel=0
         safety=" by the safety switch"
@@ -202,7 +235,13 @@ if command -v tailscale >/dev/null; then
     fi
     if [ "$want_funnel" = "1" ] && [ "$(ts_state)" = "Running" ]; then
         mine="$(py ours "$PORT")"
+        rm -f "$TS_DIR/funnel-off.err"
         if [ -z "$mine" ] && ! systemctl is-active --quiet fpp-remote-buttons-ts-funnel.service; then
+          # Publish only the button page: never one of FPP's ports, nor whatever else is on this one.
+          if fpp_port "$PORT" || ! button_page_answers "$PORT"; then
+            put "$TS_DIR/funnel.out" "Funnel stays off: the button page isn't answering on port $PORT, so turning Funnel on could publish something else. Check the port on the Status tab."
+            log "Tailscale Funnel not turned on: the button page isn't answering on port $PORT"
+          else
             # A changed button page port leaves an old entry behind: remove it first.
             for old in $(cat "$TS_DIR/funnel.port" 2>/dev/null); do t 20 tailscale funnel --https="$old" off >/dev/null 2>&1; done
             https="$(py funnel-port "$PORT")"
@@ -215,14 +254,27 @@ if command -v tailscale >/dev/null; then
             else
                 put "$TS_DIR/funnel.out" "Funnel's ports (443, 8443, 10000) are all in use by other things on this player."
             fi
+          fi
         fi
     elif [ "$want_funnel" = "0" ]; then
         systemctl stop fpp-remote-buttons-ts-funnel.service 2>/dev/null
         mine="$(py ours "$PORT") $(cat "$TS_DIR/funnel.port" 2>/dev/null)"
         for https in $(echo $mine | tr ' ' '\n' | sort -u); do
-            t 20 tailscale funnel --https="$https" off >/dev/null 2>&1 && log "Tailscale Funnel off${safety:-} (https port $https)"
+            for try in 1 2 3; do
+                if t 20 tailscale funnel --https="$https" off >/dev/null 2>&1; then
+                    log "Tailscale Funnel off${safety:-} (https port $https)"; break
+                fi
+                sleep 2
+            done
         done
         rm -f "$TS_DIR/funnel.port"
+        if [ -n "$(py ours "$PORT")" ]; then
+            put "$TS_DIR/funnel-off.err" "Tailscale didn't turn Funnel off, so the button page may still be on the internet. Trying again every minute."
+            log "Tailscale Funnel could not be turned off${safety:-}; trying again in a minute"
+            retry_later
+        else
+            rm -f "$TS_DIR/funnel-off.err"
+        fi
     fi
 fi
 
@@ -242,6 +294,7 @@ fi
 # Cloudflare account; the settings page shows them and warns about any that aren't the button page.
 want_cf="$(setting RemoteButtonsCloudflare)"
 cf_why=""
+if [ "$want_cf" = "1" ] && [ "$ACCESS" != "cloudflare" ]; then want_cf=0; cf_why=" because another way in is chosen"; fi
 if [ "$want_cf" = "1" ] && [ "$tripped" = "1" ]; then want_cf=0; cf_why=" by the safety switch"; fi
 if [ "$want_cf" = "1" ] && [ "$(enabled)" != "1" ]; then want_cf=0; cf_why=" because Remote Buttons is off"; fi
 cf_applied="$CF_DIR/.applied"       # the token last started with (its checksum), so a new one restarts it
@@ -260,7 +313,16 @@ if [ "$want_cf" = "1" ] && command -v cloudflared >/dev/null && [ -s "$CF_DIR/to
 elif systemctl is-enabled --quiet "$CF_UNIT" 2>/dev/null || systemctl is-active --quiet "$CF_UNIT"; then
     systemctl disable --now "$CF_UNIT" 2>/dev/null
     rm -f "$cf_applied"
-    log "Cloudflare tunnel off${cf_why}"
+    if systemctl is-active --quiet "$CF_UNIT"; then
+        put "$CF_DIR/stop.err" "The Cloudflare tunnel didn't stop, so the button page may still be on the internet. Trying again every minute."
+        log "Cloudflare tunnel could not be stopped${cf_why}; trying again in a minute"
+        retry_later
+    else
+        rm -f "$CF_DIR/stop.err"
+        log "Cloudflare tunnel off${cf_why}"
+    fi
+else
+    rm -f "$CF_DIR/stop.err"
 fi
 
 # --- Port forwarding: the address and certificate job ---------------------------------------
@@ -279,5 +341,11 @@ if [ "$(setting RemoteButtonsAccess)" = "portforward" ] && [ -s "$PF_DIR/dns.jso
 elif systemctl is-enabled --quiet "$PF_TIMER" 2>/dev/null || systemctl is-active --quiet "$PF_TIMER"; then
     systemctl disable --now "$PF_TIMER" 2>/dev/null
     log "port forwarding: stopped keeping the address current"
+fi
+
+# Something changed while this ran (see inputs above): run again, a few times at most.
+if [ "$(inputs)" != "$inputs_at_start" ] && [ "${RB_APPLY_PASS:-1}" -lt 5 ]; then
+    log "settings changed while they were being applied; applying them again"
+    RB_APPLY_PASS=$(( ${RB_APPLY_PASS:-1} + 1 )) exec /bin/bash "$0"
 fi
 exit 0

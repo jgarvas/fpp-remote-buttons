@@ -68,6 +68,24 @@ class ProviderError(Exception):
     pass
 
 
+class Unreachable(ProviderError):
+    """The service didn't answer: the last good address is kept."""
+
+
+def reach(name, fn, *args, **kw):
+    """One network call to a DNS service. An error never carries the request's URL (DuckDNS's holds
+    its token) or the library's own text: only a short reason, safe to log, save and show."""
+    try:
+        return fn(*args, **kw)
+    except Exception as e:
+        kind = type(e).__name__
+        if "SSL" in kind or "Certificate" in kind:
+            # Most often a wrong clock: many players have no battery-backed one.
+            raise Unreachable(f"Couldn't make a secure connection to {name}. If FPP's date and time are wrong, "
+                              "fix them (FPP Settings, Time tab), then try again.") from None
+        raise Unreachable(f"Couldn't reach {name} ({kind}).") from None
+
+
 class DuckDNS:
     """A free name under duckdns.org. Their update call also finds the home's address by itself."""
     API = "https://www.duckdns.org/update"
@@ -77,8 +95,8 @@ class DuckDNS:
         self.host = f"{self.name}.duckdns.org"
 
     def _call(self, **params):
-        r = http().get(self.API, params={"domains": self.name, "token": self.token, "verbose": "true", **params},
-                       timeout=TIMEOUT)
+        r = reach("DuckDNS", http().get, self.API, timeout=TIMEOUT,
+                  params={"domains": self.name, "token": self.token, "verbose": "true", **params})
         lines = r.text.strip().splitlines()
         if not lines or lines[0] != "OK":
             raise ProviderError("DuckDNS refused it: check the subdomain and the token (duckdns.org, after you sign in).")
@@ -107,7 +125,7 @@ class Cloudflare:
 
     def _call(self, method, path, **kw):
         try:
-            r = self.s.request(method, self.API + path, timeout=TIMEOUT, **kw)
+            r = reach("Cloudflare", self.s.request, method, self.API + path, timeout=TIMEOUT, **kw)
             body = r.json()
         except ValueError:
             raise ProviderError(f"Cloudflare answered {r.status_code}.")
@@ -129,7 +147,7 @@ class Cloudflare:
         return self._zone
 
     def public_ip(self):
-        text = self.s.get("https://www.cloudflare.com/cdn-cgi/trace", timeout=TIMEOUT).text
+        text = reach("Cloudflare", self.s.get, "https://www.cloudflare.com/cdn-cgi/trace", timeout=TIMEOUT).text
         m = re.search(r"^ip=([0-9.]+)$", text, re.M)
         if not m:
             raise ProviderError("Couldn't find this home's IPv4 address.")
@@ -227,8 +245,11 @@ def get_certificate(data_dir, host):
         return f"certbot couldn't run: {e}"
     if out.returncode == 0:
         return None
-    text = (out.stderr or out.stdout).strip().splitlines()
-    useful = [line for line in text if line and not line.startswith(("Saving debug log", "Ask for help", "See the logfile"))]
+    text = (out.stderr or out.stdout).strip()
+    token = (read_json(pf_dir(data_dir) / "dns.json") or {}).get("token")
+    if token:                    # a backstop: the hooks never print it
+        text = text.replace(token, "<token>")
+    useful = [line for line in text.splitlines() if line and not line.startswith(("Saving debug log", "Ask for help", "See the logfile"))]
     return (" ".join(useful[-3:]) or "certbot failed")[-400:]
 
 
@@ -255,10 +276,12 @@ def tick(data_dir, now=None, get_cert=get_certificate):
     try:
         ip, changed = p.update()
         state["dns"] = {"ok": True, "ip": ip, "at": now, "changed_at": now if changed else (state.get("dns") or {}).get("changed_at")}
+    except Unreachable as e:   # network trouble: keep the last good address, say what happened
+        state["dns"] = {**(state.get("dns") or {}), "ok": False, "error": str(e), "unreachable": True, "at": now}
     except ProviderError as e:
         state["dns"] = {"ok": False, "error": str(e), "at": now}
-    except Exception as e:   # network trouble: keep the last good address, say what happened
-        state["dns"] = {**(state.get("dns") or {}), "ok": False, "error": f"Couldn't reach the DNS service: {type(e).__name__}", "at": now}
+    except Exception as e:     # never the error's own text: it could hold a URL with the token
+        state["dns"] = {**(state.get("dns") or {}), "ok": False, "error": f"Couldn't update the name ({type(e).__name__}).", "at": now}
 
     info = cert_info(data_dir)
     cert = state.get("cert") or {}
@@ -288,15 +311,24 @@ def hook(kind):
         print("port forwarding isn't set up", file=sys.stderr)
         return 1
     p, value = provider(cfg), os.environ["CERTBOT_VALIDATION"]
+    # Only ProviderError's short reasons are printed (certbot logs them): never another error's text.
     if kind == "auth-hook":
-        p.set_txt(value)
+        try:
+            p.set_txt(value)
+        except ProviderError as e:
+            print(f"couldn't set the TXT record: {e}", file=sys.stderr)
+            return 1
+        except Exception as e:
+            print(f"couldn't set the TXT record ({type(e).__name__})", file=sys.stderr)
+            return 1
         # Let's Encrypt asks the domain's own DNS servers, which both providers update within seconds.
         time.sleep(int(os.environ.get("REMOTE_BUTTONS_DNS_WAIT", "60")))
     else:
         try:
             p.clear_txt(value)
         except Exception as e:     # leaving a TXT record behind is harmless
-            print(f"couldn't remove the TXT record: {e}", file=sys.stderr)
+            reason = str(e) if isinstance(e, ProviderError) else type(e).__name__
+            print(f"couldn't remove the TXT record: {reason}", file=sys.stderr)
     return 0
 
 

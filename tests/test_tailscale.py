@@ -21,6 +21,32 @@ THEIRS_443 = {"TCP": {"443": {"HTTPS": True}},
               "Web": {f"{DNS}:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3000"}}}}}
 
 
+FAKE_TAILSCALE = '''
+import json, subprocess, sys
+from pathlib import Path
+fake, args = Path("{fake}"), sys.argv[1:]
+with open("{calls}", "a") as f:
+    f.write("tailscale " + " ".join(args) + "\\n")
+if args[:2] == ["status", "--json"]:
+    # A test can change something while apply.sh runs: on-status runs once, at the first look.
+    hook = fake / "on-status"
+    if hook.exists():
+        hook.rename(fake / "on-status.ran")
+        subprocess.run(["bash", str(fake / "on-status.ran")])
+    print((fake / "status.json").read_text())
+elif args[:2] == ["serve", "status"]:
+    print((fake / "serve.json").read_text())
+elif args[:1] == ["funnel"] and args[-1:] == ["off"]:
+    if (fake / "funnel-off-fails").exists():
+        sys.exit(1)
+    port = args[1].split("=", 1)[1]
+    serve = json.loads((fake / "serve.json").read_text())
+    serve.get("TCP", {{}}).pop(port, None)
+    serve["Web"] = {{k: v for k, v in serve.get("Web", {{}}).items() if not k.endswith(":" + port)}}
+    (fake / "serve.json").write_text(json.dumps(serve))
+'''
+
+
 @pytest.fixture
 def ts(fpp, tmp_path):
     """Adds a fake tailscale, systemd-run and apt-get to the fake FPP."""
@@ -28,14 +54,17 @@ def ts(fpp, tmp_path):
     fake.mkdir()
     bin_ = tmp_path / "bin"
     calls = fpp.calls
-    (bin_ / "tailscale").write_text(f'''#!/bin/bash
-echo "tailscale $*" >> "{calls}"
-case "$1 $2" in
-  "status --json") cat "{fake}/status.json" ;;
-  "serve status") cat "{fake}/serve.json" ;;
-  *) exit 0 ;;
-esac
+    (bin_ / "tailscale").write_text(f'#!{sys.executable}\n' + FAKE_TAILSCALE.format(calls=calls, fake=fake))
+    # The button page's own test page answers on its port (8098 unless page-port says otherwise).
+    (bin_ / "curl").write_text(f'''#!/bin/bash
+echo "curl $*" >> "{calls}"
+port="$(cat "{fake}/page-port" 2>/dev/null || echo 8098)"
+for a in "$@"; do
+  [ "$a" = "http://127.0.0.1:$port/rb-test" ] && echo "<h1>It works</h1><p>Remote Buttons is reachable from here.</p>"
+done
+exit 0
 ''')
+    (bin_ / "sleep").write_text("#!/bin/bash\nexit 0\n")        # apply.sh's waits: none in tests
     for name in ("systemd-run", "apt-get"):
         (bin_ / name).write_text(f'#!/bin/bash\necho "{name} $*" >> "{calls}"\n')
     for f in bin_.iterdir():
@@ -319,3 +348,49 @@ def test_turning_remote_buttons_off_takes_funnel_off_and_on_puts_it_back(ts):
     ts.conf(RemoteButtonsFunnel="1", RemoteButtonsEnabled="1")
     ts.run("apply.sh")
     assert any("fpp-remote-buttons-ts-funnel" in c for c in ts.calls_of("systemd-run"))
+
+
+# Items from the plugin-list review (FalconChristmas/fpp-data#335)
+
+def test_funnel_never_publishes_anything_but_the_button_page(ts):
+    ts.state(RUNNING)
+    for port in ("80", "32322", "4200", "9000"):        # FPP's own ports, and one where nothing of ours answers
+        ts.conf(RemoteButtonsFunnel="1", RemoteButtonsPort=port, RemoteButtonsEnabled="1")
+        ts.run("apply.sh")
+        assert ts.calls_of("systemd-run") == [], port
+    assert "isn't answering on port 9000" in (ts.ts_dir / "funnel.out").read_text()
+
+
+def test_funnel_off_that_fails_is_reported_and_tried_again(ts, tmp_path):
+    ts.state(RUNNING, OURS_443)
+    (tmp_path / "ts/funnel-off-fails").touch()
+    ts.conf(RemoteButtonsFunnel="0")
+    ts.run("apply.sh")
+    assert len([c for c in ts.calls_of("tailscale") if c.endswith(" off")]) == 3
+    assert "didn't turn Funnel off" in (ts.ts_dir / "funnel-off.err").read_text()
+    assert any("--unit=fpp-remote-buttons-apply-retry" in c for c in ts.calls_of("systemd-run"))
+    assert run_status(ts, tmp_path)["funnel"]["off_error"].startswith("Tailscale didn't turn Funnel off")
+    (tmp_path / "ts/funnel-off-fails").unlink()                 # works next time: the message goes
+    ts.run("apply.sh")
+    assert not (ts.ts_dir / "funnel-off.err").exists()
+
+
+def test_emergency_off_during_a_run_still_takes_effect(ts, tmp_path):
+    ts.state(RUNNING, OURS_443)
+    ts.conf(RemoteButtonsFunnel="1", RemoteButtonsEnabled="1")
+    # The emergency off arrives while apply.sh is already running, so systemd won't start it again.
+    breaker = ts.data / "breaker.json"
+    (tmp_path / "ts/on-status").write_text(f"echo '{{\"tripped\": true, \"manual\": true}}' > '{breaker}'\n")
+    ts.run("apply.sh")
+    assert [c for c in ts.calls_of("tailscale") if c.endswith(" off")] == ["tailscale funnel --https=443 off"]
+    log = (ts.media / "logs/plugin-fpp-remote-buttons.log").read_text()
+    assert "applying them again" in log and "Tailscale Funnel off by the safety switch" in log
+
+
+def test_only_the_chosen_way_in_is_turned_on(ts):
+    # Item 20: a restored backup asking for Funnel and the Cloudflare tunnel at once gets only the chosen one.
+    ts.state(RUNNING, OURS_443)
+    ts.conf(RemoteButtonsAccess="cloudflare", RemoteButtonsFunnel="1", RemoteButtonsCloudflare="1", RemoteButtonsEnabled="1")
+    ts.run("apply.sh")
+    assert [c for c in ts.calls_of("tailscale") if c.endswith(" off")] == ["tailscale funnel --https=443 off"]
+    assert "Tailscale Funnel off because another way in is chosen" in (ts.media / "logs/plugin-fpp-remote-buttons.log").read_text()

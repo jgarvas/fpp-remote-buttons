@@ -696,6 +696,9 @@ function fppremotebuttonsSetService() {
     if ($port <= 1024 || $port > 65535) {
         return fppremotebuttonsReply(array('ok' => false, 'error' => 'The port is a number from 1025 to 65535.'));
     }
+    if ($port == 4200 || ($port >= 32320 && $port <= 32329)) {   // FPP's web terminal and fppd (apply.sh refuses them too)
+        return fppremotebuttonsReply(array('ok' => false, 'error' => 'That port belongs to FPP. Choose another, such as 8098.'));
+    }
     WriteSettingToFile('RemoteButtonsPort', (string)$port, FPPREMOTEBUTTONS_REPO);
     WriteSettingToFile('RemoteButtonsEnabled', empty($body['enabled']) ? '0' : '1', FPPREMOTEBUTTONS_REPO);
     fppremotebuttonsLog('button page turned ' . (empty($body['enabled']) ? 'off' : 'on'));

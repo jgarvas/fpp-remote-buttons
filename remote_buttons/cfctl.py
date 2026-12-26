@@ -156,7 +156,7 @@ def status(data_dir, port):
         "installed_by_plugin": (cf_dir / "installed-by-plugin").exists(),
         "installing": job_active(INSTALL_JOB),
         "install_output": read(cf_dir / "install.out", 1500),
-        "version": None,
+        "version": None, "stop_error": read(cf_dir / "stop.err", 400).strip() or None,
         "token": {"saved": tid is not None, "tunnel": tid},
         "running": False, "connections": 0, "error": None,
         "url": None, "others": [], "configured": False, "on": False,

@@ -402,3 +402,73 @@ def test_units_are_sandboxed_to_the_data_folder():
     assert "ReadWritePaths=@MEDIADIR@/plugindata/fpp-remote-buttons\n" in service
     assert "OnUnitActiveSec=5min" in (root / "fpp-remote-buttons-pf.timer.in").read_text()
     assert os.path.exists(root / "fpp-remote-buttons-pf.timer.in")
+
+
+# The plugin-list review (FalconChristmas/fpp-data#335), items 7 and 21
+
+class BrokenDuck(FakeDuck):
+    """Fails the way requests does: its error text holds the whole URL, token included."""
+    def __init__(self, kind="ConnectionError"):
+        super().__init__()
+        self.kind = kind
+
+    def get(self, url, params=None, timeout=None):
+        raise type(self.kind, (Exception,), {})(f"HTTPSConnectionPool: {url}?domains=x&token={params['token']}")
+
+
+def test_duckdns_errors_never_carry_the_token(data, monkeypatch, capsys):
+    use(monkeypatch, BrokenDuck())
+    configure(data, DUCK)
+    pfctl.tick(data, get_cert=lambda d, h: pytest.fail("no certificate without the name"))
+    assert state(data)["dns"]["error"] == "Couldn't reach DuckDNS (ConnectionError)."
+    monkeypatch.setenv("RB_PF_DATA", str(data))
+    monkeypatch.setenv("CERTBOT_VALIDATION", "v")
+    assert pfctl.hook("auth-hook") == 1
+    assert pfctl.hook("cleanup-hook") == 0
+    printed = capsys.readouterr()
+    assert DUCK["token"] not in printed.out + printed.err + json.dumps(state(data))
+    assert "Couldn't reach DuckDNS" in printed.err
+
+
+def test_certificate_error_text_never_carries_the_token(data, monkeypatch):
+    configure(data, DUCK)
+    out = type("R", (), {"returncode": 1, "stdout": "", "stderr": f"failed at token={DUCK['token']}\n"})
+    monkeypatch.setattr(pfctl.subprocess, "run", lambda *a, **k: out)
+    error = pfctl.get_certificate(data, "myshow.duckdns.org")
+    assert DUCK["token"] not in error and "<token>" in error
+
+
+def test_a_wrong_clock_says_to_check_the_date(data, monkeypatch):
+    use(monkeypatch, BrokenDuck("SSLError"))
+    configure(data, DUCK)
+    pfctl.tick(data, get_cert=lambda d, h: None)
+    assert "date and time" in state(data)["dns"]["error"]
+
+
+def test_https_listener_isnt_held_up_by_connections_that_never_start_tls(data):
+    # The plugin-list review (FalconChristmas/fpp-data#335), item 6.
+    import logging
+    import socket
+    pytest.importorskip("cheroot")
+    make_cert(data, "myshow.duckdns.org")
+    port = free_port()
+    (data / "portforward/listen").write_text(f"{port}\n")
+
+    def app(environ, start_response):
+        start_response("200 OK", [("Content-Type", "text/plain")])
+        return [b"hello"]
+    threading.Thread(target=serve.https_listener, args=(app, data, logging.getLogger("t"), 0.1), daemon=True).start()
+    ctx = ssl.create_default_context(cafile=str(pfctl.cert_paths(data)[0]))
+    ctx.check_hostname = False
+    for _ in range(50):
+        try:
+            urllib.request.urlopen(f"https://127.0.0.1:{port}/", context=ctx, timeout=2).read()
+            break
+        except OSError:
+            time.sleep(0.1)
+    idle = [socket.create_connection(("127.0.0.1", port)) for _ in range(2)]   # never say anything
+    start = time.time()
+    assert urllib.request.urlopen(f"https://127.0.0.1:{port}/", context=ctx, timeout=10).read() == b"hello"
+    assert time.time() - start < 4                     # was about 20 seconds (2 x the 10 s socket timeout)
+    for s in idle:
+        s.close()

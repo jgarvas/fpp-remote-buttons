@@ -115,6 +115,12 @@ def create_app(config_path=None, secrets_path=None, data_dir=None, alerts=None,
 
     app = Flask(__name__, static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = 1024
+
+    def log_exception(exc_info):
+        # Flask's own message names the address, which holds the person's link code: name the page instead.
+        log.error("error on the %s page [%s]", request.endpoint or "unknown", request.method,
+                  exc_info=exc_info)
+    app.log_exception = log_exception
     app.relay = build()
     app.relay.purge_audit()
     reload_lock = threading.Lock()

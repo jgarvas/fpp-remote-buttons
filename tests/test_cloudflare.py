@@ -231,3 +231,18 @@ def test_reinstall_leaves_the_owners_cloudflared_alone(cf):
     cf.token()
     assert cf.run("fpp_uninstall.sh", FPP_PLUGIN_REINSTALL="1").returncode == 0
     assert cf.calls_of("apt-get") == [] and (cf.cf_dir / "token.env").exists()
+
+
+def test_a_tunnel_that_wont_stop_is_reported_and_tried_again(cf, tmp_path):
+    # The plugin-list review (FalconChristmas/fpp-data#335), item 1.
+    cf.token()
+    cf.active.touch()
+    Path(f"{cf.active}.stop-fails").touch()
+    cf.conf(RemoteButtonsCloudflare="1", RemoteButtonsEnabled="1")
+    (cf.data / "breaker.json").write_text(json.dumps({"tripped": True}))
+    cf.run("apply.sh")
+    assert "didn't stop" in (cf.cf_dir / "stop.err").read_text()
+    assert any("--unit=fpp-remote-buttons-apply-retry" in c for c in cf.calls_of("systemd-run"))
+    Path(f"{cf.active}.stop-fails").unlink()
+    cf.run("apply.sh")
+    assert not (cf.cf_dir / "stop.err").exists() and "Cloudflare tunnel off by the safety switch" in cf.log()

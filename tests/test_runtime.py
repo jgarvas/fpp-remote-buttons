@@ -309,3 +309,37 @@ def test_guess_limits_follow_settings(fpp, tmp_path):
         c.get(f"/g{i}/", environ_base=scanner)
     assert c.get(f"/{NEIGHBOR}/", environ_base=scanner).status_code == 429
     assert app.guard.block_seconds == 120
+
+
+# The plugin-list review (FalconChristmas/fpp-data#335), item 6: small limits before anything is stored
+
+def test_big_uploads_and_headers_are_refused_before_they_are_read():
+    from remote_buttons.serve import waitress_options
+    import http.client
+    import threading
+    from waitress.server import create_server
+    seen = []
+
+    def app(environ, start_response):
+        seen.append(environ["PATH_INFO"])
+        start_response("200 OK", [("Content-Type", "text/plain")])
+        return [b"ok"]
+    server = create_server(app, **dict(waitress_options(0), listen="127.0.0.1:0"))
+    threading.Thread(target=server.run, daemon=True).start()
+    import socket
+
+    def ask(raw):
+        with socket.create_connection(("127.0.0.1", server.effective_port), timeout=5) as sock:
+            try:
+                sock.sendall(raw)
+            except OSError:               # the server may close as soon as it has seen enough
+                pass
+            return sock.recv(200).decode(errors="replace")
+    try:
+        # A 100 MB upload announced: refused at once, nothing spooled to a temporary file.
+        assert " 413 " in ask(b"POST /x/ HTTP/1.1\r\nHost: a\r\nContent-Length: 104857600\r\n\r\n" + b"a" * 1000)
+        assert " 431 " in ask(b"GET /y/ HTTP/1.1\r\nHost: a\r\nX-Big: " + b"a" * (64 * 1024) + b"\r\n\r\n") or \
+            " 400 " in ask(b"GET /y/ HTTP/1.1\r\nHost: a\r\nX-Big: " + b"a" * (64 * 1024) + b"\r\n\r\n")
+        assert seen == []
+    finally:
+        server.close()

@@ -296,3 +296,26 @@ def test_up_next_says_nothing_when_fpp_cannot_know():
     branch = {"mainPlaylist": [{"type": "both", "sequenceName": "A.fseq"}, {"type": "playlist", "name": "B"}]}
     assert up_next(Stub(branch), at(1)) == ""
     assert up_next(Stub(None), at(1)) == ""                                  # FPP didn't answer
+
+
+def test_link_codes_never_reach_the_log(app, monkeypatch):
+    # The plugin-list review (FalconChristmas/fpp-data#335), item 8: an unexpected error, such as a
+    # full SD card when writing the activity log, must not log the person's address.
+    import io
+    import logging
+    from remote_buttons.logsafe import HideLinks
+    out = io.StringIO()
+    handler = logging.StreamHandler(out)
+    handler.addFilter(HideLinks())
+    logging.getLogger().addHandler(handler)
+
+    def full(*a, **k):
+        raise OSError(f"No space left on device while serving /{TOKEN}/")
+    monkeypatch.setattr(app.relay, "audit", full)
+    app.testing = False
+    try:
+        assert app.test_client().get(f"/{TOKEN}/").status_code == 500
+    finally:
+        logging.getLogger().removeHandler(handler)
+    text = out.getvalue()
+    assert "error on the" in text and "No space left" in text and TOKEN not in text

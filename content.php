@@ -324,7 +324,7 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
       <details id="rb-po-help" class="border rounded p-3 mb-3">
         <summary class="fw-semibold">What is Pushover, and how do I get keys?</summary>
         <p class="mt-2"><b>Pushover</b> is a simple notification service: an app on your phone (iPhone, iPad or Android) that receives alerts sent by other programs, like this plugin.</p>
-        <p><b>Cost:</b> free for 30 days. After that, a one-time purchase for each kind of device you use (currently US$4.99 for iPhone/iPad, and the same for Android). There is no subscription, and one purchase covers all your devices of that kind. Pushover doesn't charge you automatically when the trial ends; alerts just stop until you buy.</p>
+        <p>You need a Pushover account and its app on your phone. Pushover is a separate service with its own terms, at <a href="https://pushover.net/" target="_blank" rel="noopener noreferrer">pushover.net</a>.</p>
         <ol class="mb-2">
           <li>Make a free account at <a href="https://pushover.net/signup" target="_blank" rel="noopener noreferrer">pushover.net</a>, then install the Pushover app on your phone and log in, so your phone is registered.</li>
           <li>On the <a href="https://pushover.net/" target="_blank" rel="noopener noreferrer">pushover.net</a> home page, logged in, copy <b>Your User Key</b> into <i>Pushover user key</i> below.</li>

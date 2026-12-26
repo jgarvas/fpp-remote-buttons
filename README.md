@@ -84,19 +84,8 @@ buttons on their link.
 
 ## Install
 
-Once Remote Buttons is in FPP's plugin list, open **Content Setup > Plugin Manager**, search for
-**Remote Buttons** and click Install. Then open **Content Setup > Remote Buttons**.
-
-Until it's listed, you can install it from its GitHub address. FPP only accepts an address in
-Developer mode:
-
-1. Open **Status/Control > FPP Settings**, go to the **UI** tab and set **User Interface Level**
-   to **Developer**.
-2. Open **Content Setup > Plugin Manager**, paste `https://github.com/jgarvas/fpp-remote-buttons`
-   into the search box and click Install. FPP warns that installing from an address is meant for
-   developers; that's expected for a plugin that isn't listed yet.
-3. Set **User Interface Level** back to what it was, if you like. The plugin keeps working and
-   still gets updates.
+Open **Content Setup > Plugin Manager**, search for **Remote Buttons** and click Install. Then open
+**Content Setup > Remote Buttons**.
 
 ## Getting started
 

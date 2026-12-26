@@ -24,7 +24,15 @@ def fpp(tmp_path):
     active = tmp_path / "active"
     (bin_ / "systemctl").write_text(f'''#!/bin/bash
 echo "systemctl $*" >> "{calls}"
-case "$1" in is-active|is-enabled) [ -f "{active}" ] ;; *) exit 0 ;; esac
+# "active" makes every unit look running, until this script stops that unit (a marker per unit);
+# stopping works unless a test says it doesn't (active.stop-fails).
+last="${{@: -1}}"
+case "$1" in
+  stop) [ -f "{active}.stop-fails" ] || touch "{active}.stopped.${{last}}" ;;
+  disable) if [ "$2" = --now ] && [ ! -f "{active}.stop-fails" ]; then touch "{active}.stopped.${{last}}"; fi ;;
+  start|restart|enable) rm -f "{active}.stopped.${{last}}" ;;
+esac
+case "$1" in is-active|is-enabled) [ -f "{active}" ] && [ ! -f "{active}.stopped.${{last}}" ] ;; *) exit 0 ;; esac
 ''')
     # install(1) with owner flags needs root; keep the copy and the mode, drop the owner.
     (bin_ / "install").write_text('''#!/bin/bash
