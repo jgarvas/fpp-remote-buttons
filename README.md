@@ -365,9 +365,11 @@ rule from your router, and the name itself at DuckDNS or Cloudflare if you no lo
 Plugin Manager's **Reinstall** keeps your buttons, people, links, settings and log on FPP 10.4
 and later, and removes everything else, as FPP's plugin rules ask: Tailscale and cloudflared are
 removed too if the plugin installed them. Afterwards the Status tab shows **Turn back on**. Until
-you click it, the button page and remote access stay off. Clicking it reinstalls Tailscale or
-cloudflared if needed, with the same Tailscale identity and address, so everyone's links keep
-working. **On FPP 10.0 to 10.3, Reinstall erases your buttons, people and links** (everyone needs a
+you click it, the button page and remote access stay off. Clicking it reinstalls only what your
+chosen way in needs: Tailscale (same identity and address) for Funnel, or cloudflared for a
+Cloudflare tunnel, so everyone's links keep working. Nothing is reinstalled for port forwarding or
+home only; if you choose Tailscale or Cloudflare later, it's installed then, with its saved
+identity or token. **On FPP 10.0 to 10.3, Reinstall erases your buttons, people and links** (everyone needs a
 new link), because those versions don't tell a plugin that an uninstall is part of a Reinstall.
 
 **After an FPP OS upgrade**, which replaces the system the plugin's services live on, the plugin

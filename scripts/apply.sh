@@ -241,8 +241,10 @@ tailnet_fw() {   # tailnet_fw on|off|check
 
 # Install, only when asked and only if missing: once per click on Install, so a Tailscale the owner
 # removed later stays removed. Never part of fpp_install.sh (guidelines 4.4, 14.14).
-# (removed-by-reinstall: a Reinstall took away the Tailscale the plugin had installed; it comes back.)
-if [ -z "$paused" ] && { clicked RemoteButtonsTailscaleInstall "$TS_DIR/install.done" || [ -f "$TS_DIR/removed-by-reinstall" ]; } \
+# (removed-by-reinstall: a Reinstall took away the Tailscale the plugin had installed. It comes back,
+# same identity, only while Tailscale is the chosen way in: now, or whenever the owner chooses it again.)
+if [ -z "$paused" ] && { clicked RemoteButtonsTailscaleInstall "$TS_DIR/install.done" \
+                         || { [ -f "$TS_DIR/removed-by-reinstall" ] && [ "$ACCESS" = tailscale ]; }; } \
         && ! command -v tailscale >/dev/null \
         && ! systemctl is-active --quiet fpp-remote-buttons-ts-install.service; then
     if supported_debian; then
@@ -405,7 +407,9 @@ fi
 
 # --- Cloudflare Tunnel ----------------------------------------------------------------------
 # Install, only when asked and only if missing: once per click. Never part of fpp_install.sh (guidelines 4.4, 14.14).
-if [ -z "$paused" ] && { clicked RemoteButtonsCloudflareInstall "$CF_DIR/install.done" || [ -f "$CF_DIR/removed-by-reinstall" ]; } \
+# After a Reinstall removed it (removed-by-reinstall), it comes back only while Cloudflare is the chosen way in.
+if [ -z "$paused" ] && { clicked RemoteButtonsCloudflareInstall "$CF_DIR/install.done" \
+                         || { [ -f "$CF_DIR/removed-by-reinstall" ] && [ "$ACCESS" = cloudflare ]; }; } \
         && ! command -v cloudflared >/dev/null \
         && ! systemctl is-active --quiet fpp-remote-buttons-cf-install.service; then
     if supported_debian; then

@@ -486,13 +486,17 @@ def test_uninstall_leaves_tailscale_when_it_cant_tell(ts, tmp_path):
     assert "Left Tailscale installed" in r.stdout and ts.calls_of("apt-get") == []
 
 
-def test_turn_back_on_reinstalls_only_what_a_reinstall_removed(ts, tmp_path):
+def test_turn_back_on_reinstalls_tailscale_only_for_the_chosen_way_in(ts, tmp_path):
     (tmp_path / "bin/tailscale").rename(tmp_path / "tailscale-hidden")      # removed by the Reinstall
     ts.ts_dir.mkdir(parents=True)
     (ts.ts_dir / "removed-by-reinstall").touch()
-    ts.conf(RemoteButtonsEnabled="1")                                       # no Install setting
+    installs = lambda: [c for c in ts.calls_of("systemd-run") if "--unit=fpp-remote-buttons-ts-install" in c]
+    ts.conf(RemoteButtonsEnabled="1", RemoteButtonsAccess="portforward")    # another way in: not needed
     ts.run("apply.sh")
-    assert any("--unit=fpp-remote-buttons-ts-install" in c for c in ts.calls_of("systemd-run"))
+    assert installs() == []
+    ts.conf(RemoteButtonsEnabled="1", RemoteButtonsAccess="tailscale")      # chosen (now or later): it comes back
+    ts.run("apply.sh")
+    assert len(installs()) == 1
 
 
 def test_status_says_when_the_connection_is_shared(ts, tmp_path):

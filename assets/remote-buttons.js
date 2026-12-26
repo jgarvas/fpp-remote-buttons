@@ -1008,7 +1008,7 @@
     return saved && saved.token;
   }
 
-  // Turning on, step by step: after Turn back on (which may reinstall Tailscale or cloudflared) or the
+  // Turning on, step by step: after Turn back on (which may reinstall the chosen way in's Tailscale or cloudflared) or the
   // switch, the Status tab shows what's happening until the button page and the chosen way in are up,
   // then says so, or says what failed. Without it the page only knew after a reload.
   var startup = null;      // {why, started, seen: {ts, cf}, done, timer}
@@ -1229,7 +1229,7 @@
     if (state.restore_pending) {
       badge.text('Waiting').attr('class', 'badge text-bg-warning');
       $('#rb-ts-steps').html('<li class="list-group-item">Waiting for <b>Turn back on</b> on the Status tab, after a Reinstall or an FPP ' +
-        'upgrade. Your Tailscale settings are kept' + (r.installed_by_plugin ? ', and Tailscale is reinstalled with the same address.' : '.') + '</li>');
+        'upgrade. Your Tailscale settings are kept. If Tailscale is your way in and the plugin had installed it, it\'s reinstalled with the same address.</li>');
       $('#rb-ts-extra').html('');
       return;
     }
@@ -1373,7 +1373,7 @@
     if (state.restore_pending) {
       badge.text('Waiting').attr('class', 'badge text-bg-warning');
       $('#rb-cf-steps').html('<li class="list-group-item">Waiting for <b>Turn back on</b> on the Status tab, after a Reinstall or an FPP ' +
-        'upgrade. Your tunnel token is kept' + (cf.installed_by_plugin ? ', and cloudflared is reinstalled.' : '.') + '</li>');
+        'upgrade. Your tunnel token is kept. If Cloudflare is your way in and the plugin had installed cloudflared, it\'s reinstalled.</li>');
       return;
     }
     var button = function (action, label, cls) {

@@ -234,6 +234,19 @@ def test_reinstall_removes_cloudflared_but_keeps_the_token(cf):
     assert (cf.data / "restore-pending").exists()
 
 
+def test_turn_back_on_reinstalls_cloudflared_only_for_the_chosen_way_in(cf, tmp_path):
+    (tmp_path / "bin/cloudflared").rename(tmp_path / "cloudflared-hidden")   # removed by the Reinstall
+    cf.token()
+    (cf.cf_dir / "removed-by-reinstall").touch()
+    installs = lambda: [c for c in cf.calls_of("systemd-run") if "--unit=fpp-remote-buttons-cf-install" in c]
+    cf.conf(RemoteButtonsEnabled="1", RemoteButtonsAccess="portforward")      # another way in: not needed
+    cf.run("apply.sh")
+    assert installs() == []
+    cf.conf(RemoteButtonsEnabled="1", RemoteButtonsAccess="cloudflare")       # chosen (now or later): it comes back
+    cf.run("apply.sh")
+    assert len(installs()) == 1
+
+
 def test_reinstall_leaves_the_owners_cloudflared_alone(cf):
     cf.token()
     assert cf.run("fpp_uninstall.sh", FPP_PLUGIN_REINSTALL="1").returncode == 0

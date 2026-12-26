@@ -47,8 +47,9 @@ function rbInfo($id, $text) {
       <!-- The flex layout is on an inner div: Bootstrap's d-flex (!important) would override "hidden". -->
       <div id="rb-restore" class="alert alert-warning" hidden><div class="d-flex flex-wrap align-items-center gap-3">
         <div class="flex-grow-1"><b>Remote Buttons was reinstalled, or FPP was upgraded.</b> Your buttons, people, links and
-          settings are all kept. The button page and remote access stay off until you turn them back on. This reinstalls Tailscale or
-          cloudflared if the plugin had installed it, with the same address, so everyone's links keep working.</div>
+          settings are all kept. The button page and remote access stay off until you turn them back on. If your way in is Tailscale
+          Funnel or a Cloudflare tunnel and the plugin had installed it, this reinstalls just that one (Tailscale with the same address), so
+          everyone's links keep working.</div>
         <button type="button" id="rb-restore-btn" class="buttons btn-primary">Turn back on</button>
       </div></div>
       <!-- What's happening after Turn back on or the switch, step by step, until it's done (startup in the JS). -->
@@ -272,8 +273,9 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
               SSH or your home network, and FPP's UI password wouldn't help, because the tunnel runs on this player. Remote Buttons checks the routes
               every 30 seconds and stops the tunnel, with an alert, if it publishes anything but the button page. Use two-factor sign-in on your
               Cloudflare account.</li>
-            <li>After a Reinstall or an FPP OS upgrade, <b>Turn back on</b> (Status tab) reinstalls cloudflared, if the plugin had installed it,
-              and reconnects with the token you saved.</li>
+            <li>After a Reinstall or an FPP OS upgrade, <b>Turn back on</b> (Status tab) reinstalls cloudflared, if the plugin had installed it
+              and Cloudflare is still your way in, and reconnects with the token you saved. If you chose another way in, it comes back
+              when you choose Cloudflare again.</li>
             <li>Which address leads where is set in Cloudflare (the tunnel's public hostname). This page shows those routes and warns you if the
               tunnel publishes anything other than the button page, such as FPP's own pages.</li>
             <li>Choosing <b>Home network only</b> or Tailscale later stops the tunnel. cloudflared stays installed and the token is kept.</li>
