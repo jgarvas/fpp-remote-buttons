@@ -597,15 +597,42 @@ def test_cloudflare_visitor_address_is_used_only_from_the_local_tunnel(app, fpp)
 
 
 def test_port_forwarding_test_page_and_last_visit(app):
-    """The owner's phone test for port forwarding: anyone gets the same page; an internet visit is noted."""
+    """The owner's phone test for port forwarding: open only while a test is pending, never naming the
+    plugin; the first visit from the internet is noted and closes it for good (until Test again)."""
     pf = app.relay.data / "portforward"
     pf.mkdir(exist_ok=True)
     c = app.test_client()
+    assert c.get("/rb-test", environ_base={"REMOTE_ADDR": "8.8.8.8"}).status_code == 404     # port forwarding off
+    (pf / "last-visit").unlink(missing_ok=True)
+    (pf / "listen").write_text("8443\n")
     r = c.get("/rb-test", environ_base={"REMOTE_ADDR": "192.168.1.20"})
-    assert r.status_code == 200 and b"It works" in r.data
+    # A router that loops its own address back inside: the page says this proves nothing yet.
+    assert r.status_code == 200 and b"Not tested yet" in r.data and b"Wi-Fi off" in r.data
     assert not (pf / "last-visit").exists()                       # the home network doesn't count
-    c.get("/rb-test", environ_base={"REMOTE_ADDR": "8.8.8.8"})
+    r = c.get("/rb-test", environ_base={"REMOTE_ADDR": "8.8.8.8"})
+    assert r.status_code == 200 and b"<h1>It works</h1>" in r.data
     assert abs(float((pf / "last-visit").read_text()) - time.time()) < 5
+    for page in (r.data, c.get("/rb-test", environ_base={"REMOTE_ADDR": "192.168.1.20"}).data):
+        assert b"Remote Buttons" not in page and b"remote" not in page.lower()
+    # Tested: a plain "Not found" from now on, to anyone, like an unknown address.
+    unknown = c.get("/no-such-page", environ_base={"REMOTE_ADDR": "192.168.1.20"})
+    for addr in ("8.8.8.8", "192.168.1.20", "127.0.0.1"):
+        again = c.get("/rb-test", environ_base={"REMOTE_ADDR": addr})
+        assert again.status_code == 404 and again.data == unknown.data
+    (pf / "last-visit").unlink()                                  # Test again
+    assert c.get("/rb-test", environ_base={"REMOTE_ADDR": "8.8.8.8"}).status_code == 200
+
+
+def test_apply_can_tell_the_port_is_this_button_page(app):
+    """apply.sh's check: only from this player, with the key the page writes at each start."""
+    key = app.owner_key
+    c = app.test_client()
+    ok = c.get("/rb-owner/alive", headers={"X-Remote-Buttons-Owner": key}, environ_base={"REMOTE_ADDR": "127.0.0.1"})
+    assert ok.status_code == 200 and ok.data == b"ok\n"
+    for headers, addr in (({}, "127.0.0.1"), ({"X-Remote-Buttons-Owner": "wrong"}, "127.0.0.1"),
+                          ({"X-Remote-Buttons-Owner": key}, "192.168.1.20"),
+                          ({"X-Remote-Buttons-Owner": key, "Cf-Connecting-IP": "8.8.8.8"}, "127.0.0.1")):
+        assert c.get("/rb-owner/alive", headers=headers, environ_base={"REMOTE_ADDR": addr}).status_code == 404
 
 
 def test_internet_visitors_through_a_forwarded_port_count_for_the_safety_switch(app):

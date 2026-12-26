@@ -195,22 +195,39 @@ def create_app(config_path=None, secrets_path=None, data_dir=None, alerts=None,
 
     pf_visit = {"at": 0.0}
 
+    def rb_test_open():
+        """The port forwarding test page answers only while a test is pending: port forwarding is on and
+        no visit from the internet has been seen yet (or the owner clicked Test again, which forgets it).
+        Once the Remote access tab is green it is a plain "Not found", like any unknown address."""
+        pf = Path(app.relay.data) / "portforward"
+        return (pf / "listen").exists() and not (pf / "last-visit").exists()
+
     @app.before_request
     def count_for_breaker():
         app.breaker.hit(request.headers, request.remote_addr)
-        if is_public(request.remote_addr) and time.time() - pf_visit["at"] > 60:
+        g.rb_test_open = request.path == "/rb-test" and rb_test_open()      # before this visit is noted
+        last = Path(app.relay.data) / "portforward" / "last-visit"
+        if is_public(request.remote_addr) and (time.time() - pf_visit["at"] > 60 or not last.exists()):
             # Port forwarding: the settings page shows "reached from the internet" from this.
             pf_visit["at"] = time.time()
             try:
-                (Path(app.relay.data) / "portforward" / "last-visit").write_text(f"{pf_visit['at']:.0f}\n")
+                last.write_text(f"{pf_visit['at']:.0f}\n")
             except OSError:
                 pass
 
     @app.get("/rb-test")
     def reachable():
-        # The owner's test for port forwarding: the same answer for anyone, nothing private.
-        return ("<!doctype html><meta name=viewport content='width=device-width'><title>Remote Buttons</title>"
-                "<h1>It works</h1><p>Remote Buttons is reachable from here. You can close this page.</p>")
+        # The owner's port forwarding test. It never names the plugin, so it doesn't tell a stranger what
+        # runs here. Many routers loop a request for their own address straight back inside, so from the
+        # home network it proves nothing: say so, and stay open.
+        if not g.rb_test_open:
+            abort(404)
+        page = "<!doctype html><meta name=viewport content='width=device-width'><title>Test</title>"
+        if request.remote_addr not in ("127.0.0.1", "::1") and not is_public(request.remote_addr):
+            return (page + "<h1>Not tested yet</h1><p>This request came from inside your home network, so it doesn't "
+                    "show whether the internet can reach this address. Turn your phone's Wi-Fi off and open this page "
+                    "again over mobile data.</p>")
+        return page + "<h1>It works</h1><p>This address is reachable from the internet. You can close this page.</p>"
 
     @app.before_request
     def refuse_guessers():
@@ -386,15 +403,26 @@ def create_app(config_path=None, secrets_path=None, data_dir=None, alerts=None,
         audit(link, button_id, result, button=button["label"], message=message, alert=alert)
         return jsonify(ok=result == "ok", message=message)
 
+    def from_this_player_with_key():
+        proxied = any(h in request.headers for h in ("Cf-Connecting-IP", "X-Forwarded-For", "Forwarded",
+                                                      "Tailscale-User-Login", "X-Forwarded-Host"))
+        key = request.headers.get("X-Remote-Buttons-Owner", "")
+        return (request.remote_addr in ("127.0.0.1", "::1") and not proxied
+                and hmac.compare_digest(key.encode(), app.owner_key.encode()))
+
+    @app.get("/rb-owner/alive")
+    def owner_alive():
+        """apply.sh's check that a port is this button page, and not FPP or something else. Same rules
+        as the owner's test press: only from this player, with the key; anything else is a 404."""
+        if not from_this_player_with_key():
+            abort(404)
+        return "ok\n", 200, {"Content-Type": "text/plain"}
+
     @app.post("/rb-owner/trigger/<button_id>")
     def owner_trigger(button_id):
         """A test press from the Buttons tab. Only from this player itself, never through a tunnel
         (which would carry a forwarding header), and only with the key. Anything else is a 404."""
-        proxied = any(h in request.headers for h in ("Cf-Connecting-IP", "X-Forwarded-For", "Forwarded",
-                                                      "Tailscale-User-Login", "X-Forwarded-Host"))
-        key = request.headers.get("X-Remote-Buttons-Owner", "")
-        if (request.remote_addr not in ("127.0.0.1", "::1") or proxied
-                or not hmac.compare_digest(key.encode(), app.owner_key.encode())):
+        if not from_this_player_with_key():
             abort(404)
         reload_if_changed(force=True)       # the owner may have saved a moment ago
         relay = app.relay

@@ -345,3 +345,11 @@ def test_old_pause_playlists_are_renamed_through_fpps_api():
     assert sorted(player.saved_playlists) == ["RemoteButtons_Pause_7", "fpp-remote-buttons_Pause_10", "fpp-remote-buttons_Pause_7"]
     assert migrate.is_unchanged(player.saved_playlists["fpp-remote-buttons_Pause_10"], 10)
     assert "Removed the old playlist RemoteButtons_Pause_10." in said
+
+
+def test_install_removes_the_old_record_stop_folder(fpp):
+    old = fpp.data / "recordstop"
+    old.mkdir(parents=True)
+    (old / "slowdown.wav").write_bytes(b"RIFF")
+    assert fpp.run("fpp_install.sh").returncode == 0
+    assert not old.exists()

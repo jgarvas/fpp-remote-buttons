@@ -109,6 +109,8 @@ for pair in tailscale:RemoteButtonsTailscaleInstall cloudflare:RemoteButtonsClou
     fi
 done
 rm -f "$DATA/cloudflare/tunnel.log"    # older versions' tunnel log: its status now comes from cloudflared itself
+# Tape stop was called "record stop" in early versions: its old scratch folder (two WAV files).
+if [ -d "$DATA/recordstop" ] && [ ! -L "$DATA/recordstop" ]; then rm -rf "$DATA/recordstop"; fi
 # Since 2026-12 the button page and the tunnel start with fppd (WantedBy=fppd.service), not at boot
 # by themselves: move an older install's links.
 for unit in fpp-remote-buttons.service fpp-remote-buttons-cloudflared.service; do

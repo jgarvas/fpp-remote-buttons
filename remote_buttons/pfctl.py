@@ -14,7 +14,8 @@ Files in <data dir>/portforward/:
   dns.json     provider, name and token, written by the settings page (private to fpp)
   state.json   what tick found: address, DNS result, certificate, errors (no secrets)
   listen       written by scripts/apply.sh: the port to serve HTTPS on, while publishing is on
-  last-visit   the button page notes when a request last came from the internet (the owner's test)
+  last-visit   the button page notes when a request last came from the internet (the owner's test);
+               while it is missing, the test page /rb-test answers (Test again deletes it)
   le/          certbot's account, keys and certificate
 """
 import json

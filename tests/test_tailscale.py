@@ -55,12 +55,12 @@ def ts(fpp, tmp_path):
     bin_ = tmp_path / "bin"
     calls = fpp.calls
     (bin_ / "tailscale").write_text(f'#!{sys.executable}\n' + FAKE_TAILSCALE.format(calls=calls, fake=fake))
-    # The button page's own test page answers on its port (8098 unless page-port says otherwise).
+    # The button page answers apply.sh's check on its port (8098 unless page-port says otherwise).
     (bin_ / "curl").write_text(f'''#!/bin/bash
 echo "curl $*" >> "{calls}"
 port="$(cat "{fake}/page-port" 2>/dev/null || echo 8098)"
 for a in "$@"; do
-  [ "$a" = "http://127.0.0.1:$port/rb-test" ] && echo "<h1>It works</h1><p>Remote Buttons is reachable from here.</p>"
+  [ "$a" = "http://127.0.0.1:$port/rb-owner/alive" ] && echo ok
 done
 exit 0
 ''')

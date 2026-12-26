@@ -215,6 +215,10 @@ def test_remote_actions_write_only_known_settings(media):
                          ("ts-update", "TailscaleUpdate"), ("cf-update", "CloudflareUpdate")):
         call(media, "fppremotebuttonsRemoteAction", {"action": action})       # once per click: a new number each time
         assert re.search(rf'RemoteButtons{name} = "\d{{9,}}"', (media / "config/plugin.fpp-remote-buttons").read_text()), action
+    visit = media / "plugindata/fpp-remote-buttons/portforward/last-visit"
+    visit.parent.mkdir(parents=True, exist_ok=True)
+    visit.write_text("1798267350\n")
+    assert call(media, "fppremotebuttonsRemoteAction", {"action": "pf-retest"})["ok"] and not visit.exists()   # Test again
     r = call(media, "fppremotebuttonsRemoteAction", {"action": "rm -rf /"})
     assert not r["ok"] and r["error"] == "Unknown action."
 

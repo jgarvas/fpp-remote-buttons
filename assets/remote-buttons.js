@@ -1551,7 +1551,9 @@
       fwd = '<div class="alert alert-success mb-2"><p class="mb-2"><b>The button page is public.</b> Reached from the internet at ' + esc(hhmm(pf.last_visit)) +
         '. Its address is <code class="rb-base-url">' + esc(pf.url) + '</code></p>' +
         '<p class="mb-0">That address on its own always shows "Not found", to anyone, on purpose. Only each person\'s own link opens their buttons: ' +
-        'the address plus their private code, from the People &amp; links tab. Those links now use this address and work from anywhere.</p></div>' +
+        'the address plus their private code, from the People &amp; links tab. Those links now use this address and work from anywhere.</p>' +
+        '<p class="small mb-0 mt-2">The test page is closed now, so strangers can\'t use it. After a change to your router or internet service, ' +
+        '<button type="button" class="buttons btn-outline-secondary btn-sm rb-pf-retest">Test again</button></p></div>' +
         '<details class="small"><summary>The router rule</summary>' + rule + '</details>';
     } else if (on) {
       fwd = router + test + trouble;
@@ -1932,6 +1934,7 @@
       };
       reader.readAsText(f);
     });
+    $(document).on('click', '#rb-pf-steps .rb-pf-retest', function () { remoteAction('pf-retest'); });
     $(document).on('click', '#rb-home-net .rb-home-do', function () {
       var action = $(this).data('action');
       if (action === 'home-close' && !confirm('Close the button page to your home network? It then answers only through the tunnel: ' +

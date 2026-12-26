@@ -87,11 +87,13 @@ retry_later() {
 # FPP's own ports are never published, whatever the settings say: its pages and SSH (1024 and
 # below), its web terminal (4200) and fppd (32320-32329).
 fpp_port() { [ "$1" -le 1024 ] || [ "$1" = 4200 ] || { [ "$1" -ge 32320 ] && [ "$1" -le 32329 ]; }; }
-# The button page itself answers on this port, and not FPP or anything else (its /rb-test page).
+# The button page itself answers on this port, and not FPP or anything else: its /rb-owner/alive
+# answers only on this player, with the key it writes at each start (read again each try).
 button_page_answers() {
-    local i
+    local i key
     for i in 1 2 3 4 5 6 7 8; do
-        curl -s -m 3 "http://127.0.0.1:$1/rb-test" 2>/dev/null | grep -q "Remote Buttons is reachable" && return 0
+        key="$(cat "$DATA/owner.key" 2>/dev/null)"
+        curl -s -m 3 -H "X-Remote-Buttons-Owner: $key" "http://127.0.0.1:$1/rb-owner/alive" 2>/dev/null | grep -qx ok && return 0
         sleep 1
     done
     return 1

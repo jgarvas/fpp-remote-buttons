@@ -841,6 +841,9 @@ function fppremotebuttonsRemoteAction() {
         case 'funnel-off':
             WriteSettingToFile('RemoteButtonsFunnel', '0', FPPREMOTEBUTTONS_REPO);
             break;
+        case 'pf-retest':        // Test again: forget the last visit from the internet, so the test page answers
+            @unlink(fppremotebuttonsPath('data') . '/portforward/last-visit');
+            break;
         case 'home-close':       // only takes effect with a tunnel chosen (apply.sh and serve.py check)
             WriteSettingToFile('RemoteButtonsHomeNetwork', 'closed', FPPREMOTEBUTTONS_REPO);
             break;
