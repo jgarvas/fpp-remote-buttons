@@ -366,3 +366,59 @@ def test_the_default_notice_follows_the_days_setting():
     assert default_notice(default_notice(old, 14), 1).endswith("kept for 1 day.")
     mine = "We keep a log of presses. Be nice!"
     assert default_notice(mine, 14) == mine and default_notice("", 14) == ""
+
+
+# Review item 6: connections the server turns away before the app count for the safety switch.
+
+class _CountingBreaker:
+    def __init__(self):
+        self.addrs = []
+
+    def hit(self, headers, remote_addr=None):      # the real one keeps only internet addresses
+        self.addrs.append(remote_addr)
+
+
+def _wait_for(cond, seconds=5):
+    import time
+    end = time.time() + seconds
+    while time.time() < end and not cond():
+        time.sleep(0.05)
+    return cond()
+
+
+def test_connections_refused_before_the_app_count_for_the_safety_switch():
+    import http.client
+    import socket
+    import threading
+    from remote_buttons.serve import counting_server, mark_served, waitress_options
+
+    def app(environ, start_response):
+        start_response("200 OK", [("Content-Type", "text/plain")])
+        return [b"ok"]
+    breaker = _CountingBreaker()
+    opts = dict(waitress_options(0), listen="127.0.0.1:0")
+    server = counting_server(breaker)(mark_served(app), **opts)
+    port = server.effective_port
+    def run():
+        try:
+            server.run()
+        except (OSError, ValueError):     # closed under it at the end of the test
+            pass
+    threading.Thread(target=run, daemon=True).start()
+    try:
+        for _ in range(3):                                  # normal requests: never counted
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            c.request("GET", "/")
+            assert c.getresponse().read() == b"ok"
+            c.close()
+        assert not _wait_for(lambda: breaker.addrs, 1)
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)   # a header over the limit
+        c.request("GET", "/", headers={"X-Big": "x" * (32 * 1024)})
+        assert c.getresponse().status == 431
+        c.close()
+        assert _wait_for(lambda: len(breaker.addrs) == 1)
+        socket.create_connection(("127.0.0.1", port)).close()           # connects, says nothing
+        assert _wait_for(lambda: len(breaker.addrs) == 2)
+        assert breaker.addrs == ["127.0.0.1", "127.0.0.1"]
+    finally:
+        server.close()

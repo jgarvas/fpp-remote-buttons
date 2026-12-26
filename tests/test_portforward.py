@@ -8,6 +8,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -457,6 +458,13 @@ def test_https_listener_isnt_held_up_by_connections_that_never_start_tls(data):
     def app(environ, start_response):
         start_response("200 OK", [("Content-Type", "text/plain")])
         return [b"hello"]
+
+    class Breaker:
+        addrs = []
+
+        def hit(self, headers, remote_addr=None):
+            self.addrs.append(remote_addr)
+    app.breaker = Breaker()
     threading.Thread(target=serve.https_listener, args=(app, data, logging.getLogger("t"), 0.1), daemon=True).start()
     ctx = ssl.create_default_context(cafile=str(pfctl.cert_paths(data)[0]))
     ctx.check_hostname = False
@@ -472,6 +480,18 @@ def test_https_listener_isnt_held_up_by_connections_that_never_start_tls(data):
     assert time.time() - start < 4                     # was about 20 seconds (2 x the 10 s socket timeout)
     for s in idle:
         s.close()
+    socket.create_connection(("127.0.0.1", port)).close()        # hangs up at once
+    try:                                                         # a header over the limit
+        urllib.request.urlopen(urllib.request.Request(f"https://127.0.0.1:{port}/", headers={"X-Big": "x" * 20000}),
+                               context=ctx, timeout=5)
+    except urllib.error.HTTPError as e:
+        assert e.code in (413, 431)
+    # They all count for the safety switch; the requests that reached the app don't.
+    for _ in range(50):
+        if len(app.breaker.addrs) >= 4:
+            break
+        time.sleep(0.1)
+    assert app.breaker.addrs == ["127.0.0.1"] * 4
 
 
 def test_certbots_own_logs_are_not_kept(data, monkeypatch):

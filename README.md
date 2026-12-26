@@ -284,7 +284,8 @@ Verizon home internet). If you can, prefer Tailscale Funnel or Cloudflare Tunnel
   people, so a burst of internet traffic means something is wrong: a denial-of-service attack, or
   a link posted publicly. A safety switch watches two things:
   - **requests from the internet** to the button page: by default more than 300 a minute (a few
-    people pressing buttons make a handful);
+    people pressing buttons make a handful). Connections the page turns away without answering,
+    such as oversized requests, idle connections and unfinished HTTPS handshakes, count too;
   - **CPU** used by the button page and the tunnel that carries its traffic (Tailscale or
     cloudflared): by default more than half the player's CPU for 90 seconds.
 

@@ -86,7 +86,7 @@ def main(argv=None):
         (data / "page-started").write_text(f"{time.time():.0f}\n")
     except OSError as e:
         log.warning("couldn't write page-started (%s)", e)
-    serve(app, **waitress_options(port, host))
+    serve(mark_served(app), _server=counting_server(getattr(app, "breaker", None)), **waitress_options(port, host))
     return 0
 
 
@@ -118,10 +118,12 @@ def https_listener(app, data, log, wait=30):
     except ImportError:
         log.error("port forwarding needs python3-cheroot; reinstall the plugin from Plugin Manager")
         return
-    adapter = quick_tls(BuiltinSSLAdapter)(str(cert), str(key))
+    breaker = getattr(app, "breaker", None)
+    adapter = quick_tls(BuiltinSSLAdapter, breaker)(str(cert), str(key))
     adapter.context.minimum_version = ssl.TLSVersion.TLSv1_2
-    server = wsgi.Server(("0.0.0.0", port), app, numthreads=8, server_name="remote-buttons",
+    server = wsgi.Server(("0.0.0.0", port), mark_served(app), numthreads=8, server_name="remote-buttons",
                          request_queue_size=32, timeout=10, accepted_queue_timeout=5)
+    server.ConnectionClass = counting_connection(server.ConnectionClass, breaker)
     # Requests are small; anything bigger is refused before it is read into memory.
     server.max_request_header_size = MAX_HEADER
     server.max_request_body_size = MAX_BODY
@@ -146,15 +148,19 @@ HELLO_WAIT = 1.0            # seconds for a TLS connection's first bytes
 HANDSHAKE_SECONDS = 3.0     # and for the rest of its handshake
 
 
-def quick_tls(base):
+def quick_tls(base, breaker=None):
     """cheroot does each TLS handshake in its one accepting thread, so a connection that never
     finishes its handshake holds up everyone else for the whole socket timeout. Give it a second to
-    start and a few to finish, then drop it."""
+    start and a few to finish, then drop it. A dropped one counts for the safety switch."""
     import select
 
     class QuickTLS(base):
         def wrap(self, sock):
             from cheroot import errors
+            try:
+                peer = sock.getpeername()[0]      # now: once it hangs up, the address can't be read
+            except OSError:
+                peer = None
             try:
                 ready, _, _ = select.select([sock], [], [], HELLO_WAIT)
                 if not ready:
@@ -162,9 +168,87 @@ def quick_tls(base):
                 sock.settimeout(HANDSHAKE_SECONDS)
                 return super().wrap(sock)
             except Exception:
+                count_refused(breaker, peer)
                 sock.close()
                 raise
     return QuickTLS
+
+
+# Review item 6: requests the servers turn away themselves (a header or upload over the limits, a
+# connection left idle until it is dropped, a TLS handshake that never finishes) never reach the
+# app, so the safety switch's own count (web.py, before each request) never saw them. Each
+# connection that closes without one request reaching the app now counts as one request: a normal
+# visitor's connections deliver requests, so they aren't counted twice. Only internet addresses
+# count, as for requests (Breaker.hit).
+_served = threading.local()
+
+
+def mark_served(app):
+    """The app, noting on this thread that a request reached it (the servers run each connection's
+    requests on one worker thread at a time)."""
+    def wsgi(environ, start_response):
+        _served.yes = True
+        return app(environ, start_response)
+    return wsgi
+
+
+def count_refused(breaker, addr):
+    if breaker is not None and addr:
+        try:
+            breaker.hit({}, addr)
+        except Exception:        # counting must never break a connection
+            pass
+
+
+def counting_server(breaker):
+    """waitress's create_server, with connections that count for the safety switch."""
+    def create(app, **kw):
+        from waitress.server import create_server
+        server = create_server(app, **kw)
+        if hasattr(server, "channel_class"):     # one address: a single server
+            server.channel_class = counting_channel(server.channel_class, breaker)
+        return server
+    return create
+
+
+def counting_channel(base, breaker):
+    class CountingChannel(base):
+        rb_served = rb_counted = False
+
+        def service(self):
+            _served.yes = False
+            try:
+                return super().service()
+            finally:
+                if getattr(_served, "yes", False):
+                    self.rb_served = True
+
+        def handle_close(self):
+            if not self.rb_served and not self.rb_counted:
+                self.rb_counted = True
+                count_refused(breaker, (self.addr or ("",))[0])
+            super().handle_close()
+    return CountingChannel
+
+
+def counting_connection(base, breaker):
+    class CountingConnection(base):
+        rb_served = rb_counted = False
+
+        def communicate(self):
+            _served.yes = False
+            try:
+                return super().communicate()
+            finally:
+                if getattr(_served, "yes", False):
+                    self.rb_served = True
+
+        def close(self):
+            if not self.rb_served and not self.rb_counted:
+                self.rb_counted = True
+                count_refused(breaker, self.remote_addr)
+            super().close()
+    return CountingConnection
 
 
 def waitress_options(port, host="0.0.0.0"):
