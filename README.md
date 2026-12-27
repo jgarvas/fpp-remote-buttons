@@ -506,9 +506,9 @@ Run the button page against a fake FPP:
     REMOTE_BUTTONS_CONFIG=settings.json .venv/bin/waitress-serve --listen 127.0.0.1:8098 \
       --call 'remote_buttons:create_app'
 
-Try changes on a **development** FPP, never a show player. The script checks the hostname first:
-
-    dev/deploy-dev.sh fpp@fpp-dev.local
+Try changes on a **development** FPP, never a show player: copy your working tree to
+`media/plugins/fpp-remote-buttons/` on it and run `sudo FPPDIR=/opt/fpp bash scripts/fpp_install.sh`
+there, or install your fork from its URL in Plugin Manager.
 
 ## License
 
