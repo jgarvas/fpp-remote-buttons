@@ -244,11 +244,12 @@ uninstall the plugin.
 **Only the button page is public.** Funnel shares the button page with the internet and nothing
 else; FPP's own pages stay private.
 
-**Your tailnet can see the player.** Devices on your tailnet (your own computers and phones, and
-anyone you share this player with) can open FPP's pages, just as a computer on your home Wi-Fi can.
-If this FPP is the only device in your tailnet, there's no other device that could reach it, so
-this is much less of a concern. It matters more as you add your own computers and phones, or share
-the player with someone.
+**Your other tailnet devices can't open FPP's pages.** When the plugin installed Tailscale, it
+blocks other devices on your tailnet (your own computers and phones, and anyone you share this
+player with) from FPP's pages on this player. They can still reach it by SSH and ping, on purpose,
+so you can still manage it. If you installed Tailscale yourself (or another plugin did), nothing
+changes until you choose on the Remote access tab: until then, your tailnet devices can open FPP's
+pages, just as a computer on your home Wi-Fi can.
 
 **You can lock it down.** Once the player is signed in, **Lock this player down on your tailnet**
 on the Remote access tab walks you through it: a tag in Tailscale's access policy keeps your other

@@ -242,8 +242,10 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
               <code>tailscale</code> package only, and installs it, with log upload to Tailscale turned off. Its service, <code>tailscaled</code>,
               then starts at every boot and keeps running while FPP is stopped, until you uninstall the plugin, which removes it again (only if
               the plugin installed it). A Tailscale you installed yourself is used as it is, and left in place.</li>
-            <li><b>Sign in</b> joins this player to your Tailscale account (your "tailnet"). You approve it from a link or QR code. Every device on
-              your tailnet can then reach this player, FPP's own pages included; <b>Lock this player down</b> (after signing in) explains how to stop that.</li>
+            <li><b>Sign in</b> joins this player to your Tailscale account (your "tailnet"). You approve it from a link or QR code. When the plugin
+              installed Tailscale, your other tailnet devices can't open FPP's pages on this player; they can still reach it by SSH and ping, so
+              you can manage it. A Tailscale you installed yourself is left as it is until you choose on this tab. <b>Lock this player down</b>
+              (after signing in) goes further, in Tailscale's own access policy.</li>
             <li>The plugin keeps a copy of this player's Tailscale identity in its data folder, readable only by root, so a Reinstall or an FPP OS
               upgrade brings back the same device and address. Uninstalling deletes it.</li>
             <li><b>Make public</b> adds one Funnel entry that forwards https://<i>your-player</i>.ts.net to the button page and nothing else.
