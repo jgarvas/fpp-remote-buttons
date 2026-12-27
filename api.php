@@ -878,6 +878,32 @@ function fppremotebuttonsPortForwardDns($body) {
     } else {
         return 'Choose DuckDNS or Cloudflare.';
     }
+    // DuckDNS can't say who set a name's address, and the plugin clears it whenever the port is
+    // closed. A name that already points somewhere, and that this player hasn't used, may serve
+    // something else (a camera, Home Assistant): the owner confirms first.
+    if ($provider === 'duckdns' && empty($body['confirmed'])) {
+        $used = false;
+        foreach (array('portforward/dns.json', 'portforward/dns.live') as $f) {
+            $old = fppremotebuttonsRead($f, null);
+            if (is_array($old) && ($old['provider'] ?? '') === 'duckdns' && ($old['name'] ?? '') === $name) {
+                $used = true;
+            }
+        }
+        $host = $name . '.duckdns.org';
+        $test = getenv('REMOTE_BUTTONS_TEST_DNS');      // tests: the address the name "has" ('' for none)
+        if ($used) {
+            $found = array();
+        } else if ($test !== false) {
+            $found = $test === '' ? array() : array(array('ip' => $test));
+        } else {
+            $found = @dns_get_record($host, DNS_A);
+        }
+        if (is_array($found) && count($found) > 0) {
+            return array('confirm' => "$host already points at an address (" . $found[0]['ip'] . "). If anything else uses this " .
+                "name, like a camera or Home Assistant, it stops working whenever the port is closed, because Remote Buttons then " .
+                "clears the name. Use it for Remote Buttons anyway?");
+        }
+    }
     $dir = fppremotebuttonsPath('portforward');
     if (!is_dir($dir)) {
         @mkdir($dir, 0700, true);
@@ -947,6 +973,9 @@ function fppremotebuttonsRemoteAction() {
             break;
         case 'pf-dns':
             $error = fppremotebuttonsPortForwardDns($body);
+            if (is_array($error)) {          // the page asks the owner, then sends it again with confirmed
+                return fppremotebuttonsReply(array('ok' => false, 'confirm' => $error['confirm']));
+            }
             if ($error !== null) {
                 return fppremotebuttonsReply(array('ok' => false, 'error' => $error));
             }

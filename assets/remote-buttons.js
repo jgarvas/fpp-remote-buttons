@@ -1595,6 +1595,7 @@
           '<ol class="mb-2"><li>Go to ' + link('https://www.duckdns.org/', 'duckdns.org') + ' and sign in (with Google, GitHub and others; it\'s free).</li>' +
             '<li>Under <b>domains</b>, type a name, e.g. <code>myshow</code>, and click <b>add domain</b>. You get <code>myshow.duckdns.org</code>.</li>' +
             '<li>Copy your <b>token</b>, shown near the top of the page, and enter both below.</li></ol>' +
+            '<p class="small text-body-secondary mb-2">Use a DuckDNS name just for this: it stops pointing anywhere whenever the port is closed.</p>' +
             '<div class="row g-2 mb-2"><div class="col-md-5"><div class="input-group input-group-sm"><input class="form-control" id="rb-pf-name" ' +
               'placeholder="myshow" aria-label="DuckDNS subdomain" autocomplete="off" spellcheck="false"><span class="input-group-text">.duckdns.org</span></div></div>' +
             '<div class="col-md-7"><input type="password" class="form-control form-control-sm font-monospace" id="rb-pf-token" placeholder="Token, e.g. a7c4d0ad-…" ' +
@@ -2199,11 +2200,23 @@
       if (action === 'pf-on' && !confirm('Open the port? Once your router forwards it, anyone with a person\'s link can press their buttons from anywhere.')) { return; }
       if (action === 'pf-off' && !confirm('Close the port? Links stop working away from home until you open it again.')) { return; }
       if (action === 'pf-forget' && !confirm('Enter a different name? The port closes until the new name has its certificate. ' +
-          'The old name stays at DuckDNS or Cloudflare until you delete it there.')) { return; }
+          'The old name stops pointing at your home. At Cloudflare, only the address record Remote Buttons made is removed.')) { return; }
       if (action === 'pf-dns') {
         var name = $('#rb-pf-name').val().trim(), token = $('#rb-pf-token').val().trim();
         if (!name || !token) { return fail('Enter the name and the token first.'); }
-        return remoteAction('pf-dns', {provider: pfProvider, name: name, token: token});
+        var body = {provider: pfProvider, name: name, token: token};
+        // A DuckDNS name that already points somewhere: the API asks first (api.php).
+        $('#rb-pf-steps button').prop('disabled', true);
+        return $.ajax({url: API + 'remote', method: 'POST', contentType: 'application/json', dataType: 'json',
+                       headers: {'X-Remote-Buttons': '1'}, data: JSON.stringify($.extend({action: 'pf-dns'}, body))})
+          .then(function (r) {
+            if (r && r.confirm) {
+              if (confirm(r.confirm)) { return remoteAction('pf-dns', $.extend(body, {confirmed: true})); }
+              return renderRemote();
+            }
+            if (r && r.ok === false) { fail(r.error || 'Something went wrong.'); return renderRemote(); }
+            remote = r; renderRemote(); renderLinks(); pollRemote();
+          }, function () { fail('Could not reach FPP. Try reloading this page.'); renderRemote(); });
       }
       remoteAction(action);
     });

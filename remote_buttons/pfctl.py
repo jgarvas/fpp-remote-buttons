@@ -117,15 +117,54 @@ class DuckDNS:
         self._call(clear="true")
 
 
-class Cloudflare:
-    """A hostname on the owner's own domain in Cloudflare, with an API token that may edit its DNS."""
-    API = "https://api.cloudflare.com/client/v4"
+class NameInUse(ProviderError):
+    """The name already has a record the plugin didn't make: it is never changed or deleted."""
 
-    def __init__(self, cfg):
+
+class Cloudflare:
+    """A hostname on the owner's own domain in Cloudflare, with an API token that may edit its DNS.
+
+    It only ever changes or deletes the address records it made itself: ones whose ids it saved
+    (portforward/records.json), or, after a reinstall lost those, ones with its comment (every
+    version has written it). A name with any other record (a website's address, a tunnel's CNAME)
+    is refused, and that record is left alone."""
+    API = "https://api.cloudflare.com/client/v4"
+    COMMENT = "Remote Buttons for FPP (port forwarding)"
+
+    def __init__(self, cfg, data_dir=None):
         self.host, self.token = cfg["name"], cfg["token"]
         self.s = http()
         self.s.headers["Authorization"] = f"Bearer {self.token}"
         self._zone = None
+        self.ids_file = pf_dir(data_dir) / "records.json" if data_dir else None
+        self.ids = set((read_json(self.ids_file, {}) or {}).get("ids") or []) if self.ids_file else set()
+
+    def _save_ids(self):
+        if self.ids_file:
+            try:
+                self.ids_file.parent.mkdir(parents=True, exist_ok=True)
+                write_json(self.ids_file, {"ids": sorted(self.ids)})
+            except OSError:
+                pass                         # the comment still marks them as ours
+
+    def _ours(self, r):
+        return r["type"] == "A" and (r.get("id") in self.ids or r.get("comment") == self.COMMENT)
+
+    def _records(self):
+        """(our address records, the name's other records). A TXT record on the name itself (SPF,
+        a site check) doesn't conflict; the certificate's TXT records are on _acme-challenge.<name>."""
+        zone = self.zone()
+        records = self._call("GET", f"/zones/{zone}/dns_records", params={"name": self.host}) or []
+        ours = [r for r in records if self._ours(r)]
+        others = [r for r in records if not self._ours(r) and r["type"] != "TXT"]
+        return zone, ours, others
+
+    def in_use(self, others):
+        r = others[0]
+        what = "an address" if r["type"] in ("A", "AAAA") else f"a {r['type']}"
+        hint = " (for example from a Cloudflare tunnel)" if r["type"] == "CNAME" else ""
+        return NameInUse(f"{self.host} already has {what} record{hint} that Remote Buttons didn't make. It was left as it is: "
+                         "choose another name, or delete that record in Cloudflare's DNS settings first.")
 
     def _call(self, method, path, **kw):
         try:
@@ -158,22 +197,28 @@ class Cloudflare:
         return m.group(1)
 
     def update(self):
-        ip, zone = self.public_ip(), self.zone()
-        records = self._call("GET", f"/zones/{zone}/dns_records", params={"name": self.host})
-        other = [r for r in records if r["type"] not in ("A", "TXT")]
-        if other:
-            raise ProviderError(f"{self.host} already has a {other[0]['type']} record (for example from a Cloudflare tunnel). "
-                                "Delete it in Cloudflare's DNS settings, or choose another name.")
-        a = [r for r in records if r["type"] == "A"]
-        record = {"type": "A", "name": self.host, "content": ip, "ttl": 60, "proxied": False,
-                  "comment": "Remote Buttons for FPP (port forwarding)"}
-        if a and a[0]["content"] == ip and not a[0].get("proxied"):
-            return ip, False
-        if a:
-            self._call("PUT", f"/zones/{zone}/dns_records/{a[0]['id']}", json=record)
+        ip = self.public_ip()
+        zone, ours, others = self._records()
+        if others:
+            raise self.in_use(others)
+        record = {"type": "A", "name": self.host, "content": ip, "ttl": 60, "proxied": False, "comment": self.COMMENT}
+        for extra in ours[1:]:               # a duplicate (an interrupted run): one address record only
+            self._call("DELETE", f"/zones/{zone}/dns_records/{extra['id']}")
+            self.ids.discard(extra["id"])
+        changed = bool(ours[1:])
+        if ours and ours[0]["content"] == ip and not ours[0].get("proxied") and ours[0].get("comment") == self.COMMENT:
+            self.ids.add(ours[0]["id"])
+        elif ours:
+            self._call("PUT", f"/zones/{zone}/dns_records/{ours[0]['id']}", json=record)
+            self.ids.add(ours[0]["id"])
+            changed = True
         else:
-            self._call("POST", f"/zones/{zone}/dns_records", json=record)
-        return ip, True
+            made = self._call("POST", f"/zones/{zone}/dns_records", json=record) or {}
+            if made.get("id"):
+                self.ids.add(made["id"])
+            changed = True
+        self._save_ids()
+        return ip, changed
 
     def set_txt(self, value):
         self._call("POST", f"/zones/{self.zone()}/dns_records",
@@ -186,16 +231,23 @@ class Cloudflare:
                 self._call("DELETE", f"/zones/{zone}/dns_records/{r['id']}")
 
     def clear(self):
-        """The name stops resolving: its address record (which update() made or took over) is deleted."""
-        zone = self.zone()
-        for r in self._call("GET", f"/zones/{zone}/dns_records", params={"type": "A", "name": self.host}):
+        """The name stops leading here: the address records the plugin made are deleted, and nothing
+        else. Returns the name's other records (never touched), so the caller can say it's in use."""
+        zone, ours, others = self._records()
+        for r in ours:
             self._call("DELETE", f"/zones/{zone}/dns_records/{r['id']}")
+            self.ids.discard(r["id"])
+        self._save_ids()
+        return others
 
 
 PROVIDERS = {"duckdns": DuckDNS, "cloudflare": Cloudflare}
 
 
-def provider(cfg):
+def provider(cfg, data_dir=None):
+    """data_dir: where Cloudflare keeps the ids of the records it made (see Cloudflare)."""
+    if cfg["provider"] == "cloudflare":
+        return Cloudflare(cfg, data_dir)
     return PROVIDERS[cfg["provider"]](cfg)
 
 
@@ -289,7 +341,7 @@ def clear_live(data_dir):
         return None
     if valid_config(cfg):
         try:
-            provider(cfg).clear()
+            provider(cfg, data_dir).clear()    # a record someone else made is left, and isn't an error here
         except ProviderError as e:
             return str(e)
         except Exception as e:      # never the error's own text: it could hold a URL with the token
@@ -312,7 +364,7 @@ def tick(data_dir, now=None, get_cert=get_certificate):
     if not valid_config(cfg):
         write_json(d / "state.json", {"configured": False})
         return
-    p = provider(cfg)
+    p = provider(cfg, data_dir)
     configured_at = (d / "dns.json").stat().st_mtime
     if state.get("host") != p.host:
         state = {}
@@ -326,8 +378,10 @@ def tick(data_dir, now=None, get_cert=get_certificate):
         else:
             # Closed (not opened yet, closed by the owner, or by the safety switch): the name points
             # nowhere, so nobody is led to this home's address. The call also checks the token.
-            p.clear()
+            others = p.clear()
             (d / "dns.live").unlink(missing_ok=True)
+            if others:                       # said now, before the port is ever opened
+                raise p.in_use(others)
             state["dns"] = {"ok": True, "parked": True, "at": now}
     except Unreachable as e:   # network trouble: keep the last good address, say what happened
         state["dns"] = {**(state.get("dns") or {}), "ok": False, "error": str(e), "unreachable": True, "at": now}

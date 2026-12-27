@@ -37,7 +37,8 @@ def call(media, callback, body=None, server=None, env=None):
     out = subprocess.run(
         ["php", str(ROOT / "tests/php/harness.php"), str(media), str(ROOT), sys.executable,
          callback, json.dumps(body) if body is not None else "", json.dumps(server or {})],
-        capture_output=True, text=True, timeout=60, env={**os.environ, **(env or {})})
+        capture_output=True, text=True, timeout=60,
+        env={**os.environ, "REMOTE_BUTTONS_TEST_DNS": "", **(env or {})})      # no real DNS lookups
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)
 
@@ -424,6 +425,18 @@ def test_changing_the_port(media, tmp_path):
         r = call(media, "fppremotebuttonsRemoteAction", {"action": "pf-port", "port": port}, env=env)
         assert not r["ok"] and error in r["error"], (port, r)
     assert conf(media)["RemoteButtonsPFPort"] == "45123"
+
+
+def test_a_duckdns_name_that_already_points_somewhere_is_confirmed_first(media):
+    body = {"action": "pf-dns", "provider": "duckdns", "name": "myshow", "token": DUCK_TOKEN}
+    in_use = {"REMOTE_BUTTONS_TEST_DNS": "198.51.100.20"}
+    r = call(media, "fppremotebuttonsRemoteAction", body, env=in_use)
+    assert r["ok"] is False and "myshow.duckdns.org already points at an address (198.51.100.20)" in r["confirm"]
+    assert not (media / "plugindata/fpp-remote-buttons/portforward/dns.json").exists()       # nothing saved yet
+    assert call(media, "fppremotebuttonsRemoteAction", dict(body, confirmed=True), env=in_use)["ok"]
+    assert call(media, "fppremotebuttonsRemoteAction", body, env=in_use)["ok"]                # this player's own name: no question
+    r = call(media, "fppremotebuttonsRemoteAction", dict(body, name="other"), env=in_use)
+    assert "confirm" in r
 
 
 def test_saving_the_same_port_changes_nothing(media):

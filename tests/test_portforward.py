@@ -86,6 +86,7 @@ class FakeCloudflare:
             return Reply(body={"success": True, "result": found})
         if method == "POST":
             self.records.append(dict(json, id=f"r{len(self.records)}"))
+            return Reply(body={"success": True, "result": self.records[-1]})
         if method == "PUT":
             rid = path.rsplit("/", 1)[1]
             self.records = [dict(json, id=rid) if r["id"] == rid else r for r in self.records]
@@ -167,6 +168,70 @@ def test_cloudflare_clear_deletes_only_the_address_record(monkeypatch):
     p.clear()
     assert fake.records == [other]
     p.clear()                                                     # nothing left to delete: fine
+
+
+SITE = {"id": "site", "type": "A", "name": "lights.example.com", "content": "192.0.2.80", "proxied": True}
+
+
+@pytest.mark.parametrize("theirs", [
+    SITE,                                                                          # a website's address
+    {"id": "v6", "type": "AAAA", "name": "lights.example.com", "content": "2001:db8::80"},
+    {"id": "c", "type": "CNAME", "name": "lights.example.com", "content": "x.cfargotunnel.com"},
+])
+def test_cloudflare_never_changes_or_deletes_a_record_it_didnt_make(monkeypatch, tmp_path, theirs):
+    fake = use(monkeypatch, FakeCloudflare([theirs]))
+    p = pfctl.provider(CF, tmp_path)
+    with pytest.raises(pfctl.NameInUse, match="didn't make. It was left as it is"):
+        p.update()                                                   # port open: not overwritten
+    assert p.clear() == [theirs]                                     # port closed: not deleted
+    assert fake.records == [theirs] and not [c for c in fake.calls if c[0] in ("POST", "PUT", "DELETE")]
+
+
+def test_a_txt_record_on_the_name_is_no_conflict(monkeypatch, tmp_path):
+    spf = {"id": "spf", "type": "TXT", "name": "lights.example.com", "content": "v=spf1 -all"}
+    fake = use(monkeypatch, FakeCloudflare([spf]))
+    p = pfctl.provider(CF, tmp_path)
+    p.update()
+    assert p.clear() == [] and fake.records == [spf]
+
+
+def test_cloudflare_knows_its_records_by_id_and_after_a_reinstall_by_comment(monkeypatch, tmp_path):
+    fake = use(monkeypatch, FakeCloudflare())
+    pfctl.provider(CF, tmp_path).update()
+    rid = fake.records[0]["id"]
+    assert json.loads((tmp_path / "portforward/records.json").read_text()) == {"ids": [rid]}
+    fake.records[0]["comment"] = "edited by the owner"                # still ours: its id was saved
+    fake.get = lambda url, timeout=None: Reply("ip=198.51.100.4\n")
+    assert pfctl.provider(CF, tmp_path).update() == ("198.51.100.4", True)
+    assert fake.records[0]["comment"] == pfctl.Cloudflare.COMMENT
+    (tmp_path / "portforward/records.json").unlink()                 # a reinstall: only the comment is left
+    assert pfctl.provider(CF, tmp_path).clear() == [] and fake.records == []
+    assert json.loads((tmp_path / "portforward/records.json").read_text()) == {"ids": []}
+
+
+def test_cloudflare_tidies_its_own_duplicates(monkeypatch, tmp_path):
+    mine = {"type": "A", "name": "lights.example.com", "content": "198.51.100.1", "proxied": False, "comment": pfctl.Cloudflare.COMMENT}
+    fake = use(monkeypatch, FakeCloudflare([dict(mine, id="a"), dict(mine, id="b")]))
+    assert pfctl.provider(CF, tmp_path).update() == ("203.0.113.9", True)
+    assert [(r["id"], r["content"]) for r in fake.records] == [("a", "203.0.113.9")]
+
+
+def test_a_name_in_use_is_said_on_the_tab_before_the_port_opens(monkeypatch, tmp_path):
+    fake = use(monkeypatch, FakeCloudflare([SITE]))
+    d = tmp_path / "portforward"
+    d.mkdir()
+    (d / "dns.json").write_text(json.dumps(CF))
+    monkeypatch.setattr(pfctl, "port_open", lambda data_dir: False)
+    monkeypatch.setattr(pfctl, "cert_info", lambda data_dir: None)
+    monkeypatch.setattr(pfctl, "renew_cert", lambda *a, **k: None, raising=False)
+    try:
+        pfctl.tick(tmp_path)
+    except Exception:
+        pass                                                          # the certificate step needs a player
+    state = json.loads((d / "state.json").read_text())
+    assert state["dns"]["ok"] is False and "already has an address record" in state["dns"]["error"]
+    assert fake.records == [SITE]
+    assert pfctl.clear_live(tmp_path) is None                         # switching away: nothing to retry
 
 
 def test_cloudflare_txt_record_is_added_and_removed(monkeypatch):
