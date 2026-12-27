@@ -925,6 +925,12 @@ function fppremotebuttonsRemoteAction() {
         case 'ts-disconnect':
             WriteSettingToFile('RemoteButtonsTailscaleDisconnect', (string)time(), FPPREMOTEBUTTONS_REPO);
             break;
+        case 'ts-use-buttons':   // a Tailscale the plugin installed: connected only while Remote Buttons needs it
+            WriteSettingToFile('RemoteButtonsTailscaleUse', 'buttons', FPPREMOTEBUTTONS_REPO);
+            break;
+        case 'ts-use-remote':    // ...or also used to reach this player: always left connected
+            WriteSettingToFile('RemoteButtonsTailscaleUse', 'remote', FPPREMOTEBUTTONS_REPO);
+            break;
         case 'ts-fpp-block':
             WriteSettingToFile('RemoteButtonsTailnetFPP', 'block', FPPREMOTEBUTTONS_REPO);
             break;

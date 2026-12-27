@@ -126,6 +126,11 @@ def status(data_dir, port):
         "fpp_tailscale_plugin": (Path(data_dir).parent.parent / "plugins" / "fpp-tailscale").is_dir(),
         # Other Tailscale devices and FPP (apply.sh): block, allow, ask (owner's choice pending), unavailable.
         "firewall": read(ts_dir / "firewall.state", 40).strip() or None, "userspace": False,
+        # A Tailscale the plugin installed: used only for Remote Buttons ("buttons", the default: apply.sh
+        # disconnects it while it isn't needed, and says why in down-by-plugin) or also to reach this
+        # player ("remote": always left connected).
+        "use": "remote" if updates.conf(Path(data_dir).parent.parent).get("RemoteButtonsTailscaleUse") == "remote" else "buttons",
+        "down_by_plugin": read(ts_dir / "down-by-plugin", 200).strip() or None,
         "funnel": {"on": False, "https_port": None, "url": None, "pending": False,
                    "enable_url": None, "output": "", "off_error": read(ts_dir / "funnel-off.err", 400).strip() or None},
     }

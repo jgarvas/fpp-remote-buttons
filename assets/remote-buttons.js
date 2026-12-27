@@ -1145,9 +1145,9 @@
     var days = x.latest_checked ? Math.floor((Date.now() / 1000 - x.latest_checked) / 86400) : null;
     var when = days === null ? '' : ' Checked ' + (days < 1 ? 'today' : days === 1 ? 'yesterday' : days + ' days ago') +
       '; it\'s checked once a day.';
-    if (state && !state.enabled) {          // the daily check runs only while Remote Buttons is on
-      when += ' Update checks are paused while Remote Buttons is off' +
-        (name === 'Tailscale' ? '; Tailscale stays installed and running.' : '.');
+    // The daily check runs while the program runs: cloudflared while Remote Buttons is on, Tailscale while connected.
+    if (name === 'Tailscale' ? x.state !== 'Running' : (state && !state.enabled)) {
+      when += ' Update checks are paused while ' + (name === 'Tailscale' ? 'Tailscale is disconnected.' : 'Remote Buttons is off.');
     }
     var label = x.newer ? 'Update to ' + esc(x.latest) : 'Check for updates';
     if (x.how_installed === 'other') {
@@ -1278,6 +1278,8 @@
     var link = function (url) { return '<a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + esc(url) + '</a>'; };
     var hhmm = function (t) { return new Date(t * 1000).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}); };
     var connected = r.installed && r.state === 'Running';
+    // Disconnected by the plugin while it isn't needed (used only for Remote Buttons): still signed in.
+    var parked = r.installed && r.installed_by_plugin && !!r.down_by_plugin && r.state === 'Stopped';
     var steps = [], current = -1;
     if (state.restore_pending) {
       badge.text('Waiting').attr('class', 'badge text-bg-warning');
@@ -1287,7 +1289,7 @@
       return;
     }
 
-    steps.push({title: 'A Tailscale account', done: connected,
+    steps.push({title: 'A Tailscale account', done: connected || parked,
       body: '<p class="mb-0">Make a free account at ' + link('https://login.tailscale.com/start') +
         ' if you don\'t have one. You can sign in with Google, Microsoft, Apple or GitHub. Already use Tailscale? Use that account.</p>'});
 
@@ -1312,6 +1314,10 @@
         ((r.tags || []).length ? ', tagged <code>' + esc(r.tags.join(', ')) + '</code>' : '') + '.' +
         '<span class="d-block fst-italic text-body-secondary mt-1">(Not your account? Sign it out with <code>tailscale logout</code>, ' +
         'or remove it on Tailscale\'s Machines page.)</span>';
+    } else if (parked) {
+      signin = '<p class="mb-2"><b>Signed in, and disconnected for now</b> because ' + esc(r.down_by_plugin) + '. Tailscale is used only ' +
+        'for Remote Buttons on this player, so it connects again by itself when Remote Buttons is on, Tailscale is your way in and FPP ' +
+        'is running.</p>' + useBox(r, button);
     } else if (r.auth_url) {
       signin = '<p><b>Approve this player in your Tailscale account:</b> open the link, or scan the code with your phone, and sign in.</p>' +
         '<p>' + link(r.auth_url) + '</p><div class="rb-qr-box bg-white" id="rb-ts-qr"></div>' +
@@ -1320,7 +1326,7 @@
       signin = '<p>Connects this player to your Tailscale account. You\'ll get a link and a QR code to approve it.</p>' +
         (r.installed ? button('connect', 'Sign in to Tailscale') : '');
     }
-    steps.push({title: 'Sign this player in to Tailscale', done: connected, body: signin});
+    steps.push({title: 'Sign this player in to Tailscale', done: connected || parked, body: signin});
 
     var pub, pubDone = false;
     if (safe.tripped && r.want.funnel) {
@@ -1371,7 +1377,7 @@
     // What being on a tailnet means, and the optional lockdown (content.php, #rb-ts-lock).
     var extra = '';
     if (connected) {
-      extra = tailnetBox(r, button);
+      extra = (r.installed_by_plugin ? useBox(r, button) : '') + tailnetBox(r, button);
       extra += '<p class="small text-body-secondary mt-2 mb-0">' + (r.installed_by_plugin ?
         (r.logs_off ? 'Log upload to Tailscale is turned off on this player.' : 'Turning off log upload to Tailscale…') :
         'You installed Tailscale yourself, so its settings, including log upload to Tailscale, stay as you set them.') + '</p>';
@@ -1384,6 +1390,20 @@
       }
     }
     $('#rb-ts-extra').html(extra);
+  }
+
+  // A Tailscale the plugin installed: only for Remote Buttons (disconnected while not needed), or also
+  // to reach this player remotely (always connected). Someone else's Tailscale is never touched.
+  function useBox(r, button) {
+    var remote = r.use === 'remote';
+    return '<div class="alert alert-secondary mt-3 mb-0"><p class="mb-2"><b>How do you use Tailscale on this player?</b></p>' +
+      '<p class="mb-2">' + (remote ?
+        '<b>Also to reach this player remotely.</b> Tailscale stays connected when Remote Buttons is off or FPP is stopped. ' +
+          'The button page and Funnel still go off then.' :
+        '<b>Only for Remote Buttons.</b> Tailscale disconnects whenever Remote Buttons is off, another way in is chosen or FPP is ' +
+          'stopped, and connects again by itself. If you reach this player over Tailscale, choose the other option.') + '</p>' +
+      (remote ? button('ts-use-buttons', 'Use it only for Remote Buttons', 'btn-outline-secondary btn-sm') :
+        button('ts-use-remote', 'I also use it to reach this player', 'btn-outline-primary btn-sm')) + '</div>';
   }
 
   // Other Tailscale devices and FPP. "Locked down" only when the plugin's own block is in place, which it
@@ -2160,6 +2180,8 @@
           'this updates it for everything on this player that uses it. The button page and your Tailscale access drop for a few seconds ' +
           'while it restarts.')) { return; }
       if (action === 'funnel-on' && !confirm('Publish the button page on the internet? Anyone with a person\'s link can then press their buttons from anywhere.')) { return; }
+      if (action === 'ts-use-buttons' && !confirm('Use Tailscale only for Remote Buttons? It disconnects whenever Remote Buttons is off, ' +
+          'another way in is chosen or FPP is stopped. If you reach this player over Tailscale, that cuts your access then.')) { return; }
       if (action === 'ts-fpp-block' && !confirm('Block FPP from your other Tailscale devices? You won\'t be able to open FPP\'s pages here from them ' +
           'any more (SSH still works, and people\'s links still work).')) { return; }
       if (action === 'ts-fpp-allow' && !confirm('Let your other Tailscale devices open FPP here? They can then use FPP\'s pages and settings ' +

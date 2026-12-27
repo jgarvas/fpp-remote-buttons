@@ -36,6 +36,14 @@ if args[:2] == ["status", "--json"]:
     print((fake / "status.json").read_text())
 elif args[:2] == ["serve", "status"]:
     print((fake / "serve.json").read_text())
+elif args[:1] in (["down"], ["up"]) and (fake / "status.json").exists():
+    # "down" disconnects, keeping the sign-in; "up" connects again a player that was signed in.
+    status = json.loads((fake / "status.json").read_text())
+    if args[0] == "down" and status.get("BackendState") == "Running":
+        status["BackendState"] = "Stopped"
+    elif args[0] == "up" and status.get("BackendState") == "Stopped":
+        status["BackendState"] = "Running"
+    (fake / "status.json").write_text(json.dumps(status))
 elif args[:1] == ["funnel"] and args[-1:] == ["off"]:
     if (fake / "funnel-off-fails").exists():
         sys.exit(1)
@@ -90,6 +98,7 @@ esac
         (fake / "serve.json").write_text(json.dumps(serve or {}))
     state()
     fpp.state = state
+    fpp.fake = fake
     fpp.ts_dir = fpp.data / "tailscale"
     fpp.data.mkdir(parents=True)
 
@@ -649,3 +658,86 @@ def test_install_refused_on_armv6(ts, tmp_path):
     ts.run("apply.sh")
     assert ts.calls_of("systemd-run") == []
     assert "ARMv6 processor (Raspberry Pi Zero or 1)" in (ts.ts_dir / "install.out").read_text()
+
+
+# A Tailscale the plugin installed, used only for Remote Buttons (the default): connected only while needed.
+
+def tailscale_calls(ts):
+    return [c for c in ts.calls.read_text().splitlines() if c in ("tailscale down", "tailscale up")]
+
+
+def backend(ts):
+    return json.loads((ts.fake / "status.json").read_text())["BackendState"]
+
+
+def test_only_for_buttons_disconnects_when_off_and_reconnects_when_on(ts):
+    ts.state(RUNNING)
+    ts.active.touch()
+    (ts.ts_dir).mkdir(parents=True, exist_ok=True)
+    (ts.ts_dir / "installed-by-plugin").touch()
+    ts.conf(RemoteButtonsAccess="tailscale", RemoteButtonsEnabled="0")             # turned off
+    ts.run("apply.sh")
+    assert backend(ts) == "Stopped" and tailscale_calls(ts) == ["tailscale down"]
+    assert (ts.ts_dir / "down-by-plugin").read_text().strip() == "Remote Buttons is off"
+    assert "Tailscale: disconnected, because Remote Buttons is off" in (ts.media / "logs/plugin-fpp-remote-buttons.log").read_text()
+    ts.conf(RemoteButtonsAccess="tailscale", RemoteButtonsEnabled="1")             # on again
+    ts.run("apply.sh")
+    assert backend(ts) == "Running" and tailscale_calls(ts)[-1] == "tailscale up"
+    assert not (ts.ts_dir / "down-by-plugin").exists()
+
+
+@pytest.mark.parametrize("why,conf,fppd", [
+    ("FPP is stopped", {"RemoteButtonsAccess": "tailscale", "RemoteButtonsEnabled": "1"}, "down"),
+    ("another way in is chosen", {"RemoteButtonsAccess": "portforward", "RemoteButtonsEnabled": "1"}, None),
+])
+def test_only_for_buttons_also_disconnects_while_fpp_is_stopped_or_unused(ts, why, conf, fppd):
+    ts.state(RUNNING)
+    ts.active.touch()
+    if fppd:
+        Path(f"{ts.active}.fppd-{fppd}").touch()
+    (ts.ts_dir).mkdir(parents=True, exist_ok=True)
+    (ts.ts_dir / "installed-by-plugin").touch()
+    ts.conf(**conf)
+    ts.run("apply.sh")
+    assert backend(ts) == "Stopped"
+    assert (ts.ts_dir / "down-by-plugin").read_text().strip() == why
+
+
+def test_also_for_remote_access_stays_connected(ts):
+    ts.state(RUNNING)
+    ts.active.touch()
+    Path(f"{ts.active}.fppd-down").touch()
+    (ts.ts_dir).mkdir(parents=True, exist_ok=True)
+    (ts.ts_dir / "installed-by-plugin").touch()
+    ts.conf(RemoteButtonsAccess="portforward", RemoteButtonsEnabled="0", RemoteButtonsTailscaleUse="remote")
+    ts.run("apply.sh")
+    assert backend(ts) == "Running" and tailscale_calls(ts) == []
+
+
+def test_someone_elses_tailscale_is_never_disconnected(ts):
+    ts.state(RUNNING)
+    ts.active.touch()
+    ts.conf(RemoteButtonsAccess="tailscale", RemoteButtonsEnabled="0")             # no installed-by-plugin
+    ts.run("apply.sh")
+    assert backend(ts) == "Running" and tailscale_calls(ts) == []
+
+
+def test_the_owners_own_disconnect_is_never_undone(ts):
+    # Disconnected by the owner (not by the plugin): turning Remote Buttons on doesn't connect it.
+    ts.state(dict(RUNNING, BackendState="Stopped"))
+    ts.active.touch()
+    (ts.ts_dir).mkdir(parents=True, exist_ok=True)
+    (ts.ts_dir / "installed-by-plugin").touch()
+    ts.conf(RemoteButtonsAccess="tailscale", RemoteButtonsEnabled="1")
+    ts.run("apply.sh")
+    assert backend(ts) == "Stopped" and "tailscale up" not in tailscale_calls(ts)
+
+
+def test_status_reports_the_owners_choice_and_why_it_is_disconnected(ts, tmp_path):
+    ts.state(dict(RUNNING, BackendState="Stopped"))
+    (ts.ts_dir).mkdir(parents=True, exist_ok=True)
+    (ts.ts_dir / "down-by-plugin").write_text("Remote Buttons is off\n")
+    r = run_status(ts, tmp_path)
+    assert r["use"] == "buttons" and r["down_by_plugin"] == "Remote Buttons is off"     # the default
+    ts.conf(RemoteButtonsTailscaleUse="remote")
+    assert run_status(ts, tmp_path)["use"] == "remote"

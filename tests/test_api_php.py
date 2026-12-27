@@ -231,7 +231,9 @@ def test_remote_actions_write_only_known_settings(media):
     for action, line in (("home-close", 'RemoteButtonsHomeNetwork = "closed"'),
                          ("home-open", 'RemoteButtonsHomeNetwork = "open"'),
                          ("funnel-on", 'RemoteButtonsFunnel = "1"'),
-                         ("funnel-off", 'RemoteButtonsFunnel = "0"')):
+                         ("funnel-off", 'RemoteButtonsFunnel = "0"'),
+                         ("ts-use-remote", 'RemoteButtonsTailscaleUse = "remote"'),
+                         ("ts-use-buttons", 'RemoteButtonsTailscaleUse = "buttons"')):
         assert call(media, "fppremotebuttonsRemoteAction", {"action": action})["ok"]
         assert line in (media / "config/plugin.fpp-remote-buttons").read_text()
     import re

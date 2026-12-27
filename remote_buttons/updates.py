@@ -191,14 +191,31 @@ def vendor_source(pkg, sources_dir="/etc/apt"):
     return None
 
 
+def connected():
+    """True when this player's Tailscale is connected to its tailnet."""
+    exe = binary("tailscale")
+    if not exe:
+        return False
+    try:
+        out = subprocess.run([exe, "status", "--json"], capture_output=True, text=True, timeout=20).stdout
+        return json.loads(out).get("BackendState") == "Running"
+    except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
+        return False
+
+
 def in_use(data, media):
-    """The program to check: the one the chosen way in uses, if it's on this player, while Remote
-    Buttons is on (the privacy notice says "while you use it"). Else None."""
+    """The program to check: the one the chosen way in uses, if it's on this player and running (the
+    privacy notice says "while it's your way in and running"): cloudflared while Remote Buttons is on,
+    Tailscale while it's connected, even with Remote Buttons off. Never while waiting for Turn back on."""
     c = conf(media)
-    if c.get("RemoteButtonsEnabled") != "1" or (Path(data) / "restore-pending").exists():
+    if (Path(data) / "restore-pending").exists():
         return None
     pkg = WAY_IN.get(access(c))
-    return pkg if pkg and binary(pkg) else None
+    if not pkg or not binary(pkg):
+        return None
+    if pkg == "cloudflared":
+        return pkg if c.get("RemoteButtonsEnabled") == "1" else None
+    return pkg if connected() else None
 
 
 def check(data, media=None, get=fetch, now=None):

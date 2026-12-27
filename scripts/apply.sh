@@ -19,6 +19,9 @@
 #   RemoteButtonsHomeNetwork = open / closed  with a tunnel chosen: whether the page answers on the home network
 #   RemoteButtonsTailnetFPP = block / allow    whether other Tailscale devices may open FPP on this player
 #   RemoteButtonsTailscaleDisconnect = <number> disconnect this player from Tailscale (tailscale down)
+#   RemoteButtonsTailscaleUse = buttons / remote   a Tailscale the plugin installed: only for Remote Buttons
+#                                                  (the default: disconnected while not needed), or also
+#                                                  to reach this player remotely (always left connected)
 #   (and plugindata/.../breaker.json)          the safety switch: off while "tripped" is true
 #   (and plugindata/.../restore-pending)       after a Reinstall or OS upgrade: everything that faces the
 #                                              network stays off until the owner clicks "Turn back on"
@@ -352,6 +355,39 @@ if command -v tailscale >/dev/null; then
         esac
     fi
 
+    # A Tailscale the plugin installed, used only for Remote Buttons (the default, until the owner says
+    # they also use it to reach this player): connected only while it's needed, that is while Remote
+    # Buttons is on, Tailscale is the chosen way in and FPP is running. "tailscale down" keeps the
+    # sign-in. Only a disconnect the plugin made (ts-down-by-plugin) is ever undone: never the owner's.
+    # A Tailscale someone else installed is never touched.
+    if [ -f "$TS_DIR/installed-by-plugin" ]; then
+        ts_use="$(setting RemoteButtonsTailscaleUse)"
+        [ "$ts_use" = remote ] || ts_use=buttons
+        ts_why=""
+        if [ "$ts_use" = buttons ]; then
+            if [ "$(enabled)" != "1" ]; then ts_why="Remote Buttons is off"
+            elif [ "$ACCESS" != tailscale ]; then ts_why="another way in is chosen"
+            elif fppd_stopped; then ts_why="FPP is stopped"
+            fi
+        fi
+        ts_now_state="$(ts_state)"
+        if [ -n "$ts_why" ] && [ "$ts_now_state" = Running ]; then
+            if t 20 tailscale down >/dev/null 2>&1; then
+                put "$TS_DIR/down-by-plugin" "$ts_why"
+                log "Tailscale: disconnected, because ${ts_why} (it's used only for Remote Buttons here)"
+            fi
+        elif [ -n "$ts_why" ] && [ -f "$TS_DIR/down-by-plugin" ]; then
+            put "$TS_DIR/down-by-plugin" "$ts_why"            # still down: the reason shown follows
+        elif [ -z "$ts_why" ] && [ -f "$TS_DIR/down-by-plugin" ]; then
+            if [ "$ts_now_state" = Stopped ] && t 30 tailscale up >/dev/null 2>&1; then
+                rm -f "$TS_DIR/down-by-plugin"
+                log "Tailscale: connected again"
+            elif [ "$ts_now_state" = Running ]; then
+                rm -f "$TS_DIR/down-by-plugin"
+            fi
+        fi
+    fi
+
     # Funnel: only the plugin's own entry (the one whose "/" forwards to the button page).
     want_funnel="$(setting RemoteButtonsFunnel)"
     if [ "$want_funnel" = "1" ] && [ "$ACCESS" != "tailscale" ]; then
@@ -530,12 +566,17 @@ fi
 # program is on this player, whoever installed it (remote_buttons/updates.py). A new choice, or the program appearing,
 # checks straight away; otherwise the timer checks once a day.
 UPD_TIMER=fpp-remote-buttons-updates.timer
+# While it runs: cloudflared only while Remote Buttons is on (it's stopped otherwise); Tailscale while
+# it's connected, even with Remote Buttons off (the owner may use it to reach this player). Never while
+# waiting for Turn back on.
 upd_pkg=""
-case "$ACCESS" in
-    tailscale) command -v tailscale >/dev/null && upd_pkg=tailscale ;;
-    cloudflare) command -v cloudflared >/dev/null && upd_pkg=cloudflared ;;
-esac
-if [ -n "$upd_pkg" ] && [ "$(enabled)" = "1" ]; then      # enabled: on, and not waiting for Turn back on
+if [ -z "$paused" ]; then
+    case "$ACCESS" in
+        tailscale) command -v tailscale >/dev/null && [ "$(ts_state)" = Running ] && upd_pkg=tailscale ;;
+        cloudflare) command -v cloudflared >/dev/null && [ "$(enabled)" = "1" ] && upd_pkg=cloudflared ;;
+    esac
+fi
+if [ -n "$upd_pkg" ]; then
     if [ "$upd_pkg" != "$(cat "$DATA/updates.watching" 2>/dev/null)" ]; then
         put "$DATA/updates.watching" "$upd_pkg"
         systemctl enable --now "$UPD_TIMER" 2>/dev/null && log "updates: checking once a day for a newer $upd_pkg"

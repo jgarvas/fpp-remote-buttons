@@ -27,7 +27,10 @@ def player(tmp_path, monkeypatch):
     bins = {}
     for pkg, out in (("tailscale", "1.104.2\n  tailscale commit: abc\n"), ("cloudflared", "cloudflared version 2026.10.0 (built 2026-10-01)\n")):
         exe = tmp_path / pkg
-        exe.write_text(f"#!/bin/sh\nprintf '{out}'\n")
+        # tailscale status --json: connected, unless the test writes another state to ts-state.
+        status = (f'if [ "$1" = status ]; then printf \'{{"BackendState": "%s"}}\' "$(cat {tmp_path}/ts-state 2>/dev/null || echo Running)"; exit 0; fi\n'
+                  if pkg == "tailscale" else "")
+        exe.write_text(f"#!/bin/sh\n{status}printf '{out}'\n")
         exe.chmod(0o755)
         bins[pkg] = exe
         monkeypatch.setenv("REMOTE_BUTTONS_" + pkg.upper(), str(exe))
@@ -199,13 +202,23 @@ def test_no_daily_check_while_remote_buttons_is_off(fpp):
     assert not (fpp.data / "updates.watching").exists()
 
 
-def test_the_check_itself_stands_down_while_off(player):
+def test_the_check_itself_stands_down_while_not_running(player, tmp_path):
     asked = []
-    player.conf(RemoteButtonsEnabled="0", RemoteButtonsAccess="tailscale")
+    player.conf(RemoteButtonsEnabled="0", RemoteButtonsAccess="cloudflare")       # cloudflared stops when off
     assert updates.check(player.data, get=lambda *a, **k: asked.append(a)) is None and asked == []
+    (tmp_path / "ts-state").write_text("Stopped")                                 # Tailscale disconnected
     player.conf(RemoteButtonsEnabled="1", RemoteButtonsAccess="tailscale")
+    assert updates.check(player.data, get=lambda *a, **k: asked.append(a)) is None and asked == []
+    (tmp_path / "ts-state").write_text("Running")
     (player.data / "restore-pending").touch()                                     # waiting for Turn back on
     assert updates.check(player.data, get=lambda *a, **k: asked.append(a)) is None and asked == []
+
+
+def test_a_connected_tailscale_is_checked_even_with_remote_buttons_off(player):
+    # The owner may keep Tailscale connected to reach the player: it's still running, so still checked.
+    player.conf(RemoteButtonsEnabled="0", RemoteButtonsAccess="tailscale")
+    r = updates.check(player.data, player.media, get=answers)
+    assert r and r["package"] == "tailscale"
 
 
 def test_install_and_uninstall_handle_the_timer(fpp):
