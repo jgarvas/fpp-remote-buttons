@@ -241,6 +241,12 @@
         add('todo', RA + 'not connected. Finish setting up ' + MODE_NAME[mode] + ' <span class="rb-muted">(until then, links only work on your home network)</span>', 'remote', 'Remote access');
       }
     }
+    var pfc = r && r.portforward && r.portforward.port_changed;
+    if (pfc && accessMode(r) === 'portforward' && !(r.portforward.last_visit >= pfc.at)) {
+      add('warn', '<b>You changed the port forwarding port to ' + esc(pfc.port) + '.</b> Change the rule on your router to port ' +
+          esc(pfc.port) + ' (it was ' + esc(pfc.from) + '), then test it. Everyone\'s link changed too: send each person their new ' +
+          'link from People &amp; links.', 'remote', 'Remote access');
+    }
     if (state.pushover) { add('done', 'Phone alerts are on.', 'alerts', 'Alerts'); }
     else { add('info', 'Phone alerts are off (optional).', 'alerts', 'Alerts'); }
     var icon = {done: '<span class="text-success fw-bold">✓</span>', todo: '<span class="text-warning fw-bold">→</span>',
@@ -1162,6 +1168,22 @@
     }
     return html;
   }
+  // Port forwarding's port (rb-6sl): one number, outside on the router and inside here. Changing it
+  // changes every person's link and the router rule, so the page says so before and after.
+  function pfPortEditor(pf) {
+    var port = pf.port || 8443;
+    return '<div class="small mt-2 rb-pf-port">' +
+      '<span class="rb-pf-port-show">Port <code>' + esc(port) + '</code>' +
+      ' <button type="button" class="buttons btn-outline-secondary btn-sm ms-1 rb-pf-port-edit">Change</button></span>' +
+      '<span class="rb-pf-port-form d-none"><label class="me-1" for="rb-pf-port-input">New port</label>' +
+      '<input type="number" min="1025" max="65535" class="form-control form-control-sm d-inline-block w-auto me-1" id="rb-pf-port-input" ' +
+      'value="' + esc(port) + '">' +
+      '<button type="button" class="buttons btn-primary btn-sm me-1 rb-pf-port-save">Save</button>' +
+      '<button type="button" class="buttons btn-outline-secondary btn-sm rb-pf-port-cancel">Cancel</button>' +
+      '<span class="d-block text-body-secondary mt-1">1025 to 65535, not used by anything else on this player. Changing it changes every ' +
+      'person\'s link, and the rule on your router.</span></span></div>';
+  }
+
   function pollRemote() {
     clearTimeout(remoteTimer);
     if (!$('#rb-tab-remote').hasClass('active')) { return; }
@@ -1638,11 +1660,12 @@
         ' Links still work on your home network.</div>' + button('pf-on', 'Open the port now', 'btn-outline-primary');
     } else if (on) {
       open = 'The button page listens for the internet with HTTPS on port <code>' + esc(pf.port) + '</code>. ' + button('pf-off', 'Close the port', 'btn-outline-danger btn-sm ms-1');
+      open += pfPortEditor(pf);
     } else if (want.portforward && state.enabled && autoDone) {
       open = '<p class="mb-0">Opening…</p>';
     } else {
       open = '<p>The button page, and nothing else, starts listening with HTTPS on port <code>' + esc(pf.port || 8443) + '</code>. ' +
-        'Nobody outside your home reaches it until you forward that port on your router (next step).</p>' +
+        'Nobody outside your home reaches it until you forward that port on your router (next step).</p>' + pfPortEditor(pf) +
         (!state.enabled ? '<p class="mb-0 text-body-secondary">Turn Remote Buttons on (Status tab) first.</p>' :
           autoDone ? button('pf-on', 'Open the port') : '');
     }
@@ -1651,7 +1674,7 @@
     // 4. Router rule and test
     var visited = pf.last_visit && on;
     var rule = '<table class="table table-sm w-auto mb-2"><tbody>' +
-      '<tr><th class="fw-normal text-body-secondary">Outside (external) port</th><td><code>' + esc(pf.outside_port || pf.port || 8443) + '</code></td></tr>' +
+      '<tr><th class="fw-normal text-body-secondary">Outside (external) port</th><td><code>' + esc(pf.port || 8443) + '</code></td></tr>' +
       '<tr><th class="fw-normal text-body-secondary">Inside (internal) IP address</th><td><code>' + esc(pf.lan_ip || 'this player\'s address') + '</code></td></tr>' +
       '<tr><th class="fw-normal text-body-secondary">Inside (internal) port</th><td><code>' + esc(pf.port || 8443) + '</code></td></tr>' +
       '<tr><th class="fw-normal text-body-secondary">Protocol</th><td><code>TCP</code></td></tr></tbody></table>';
@@ -2103,6 +2126,21 @@
       reader.readAsText(f);
     });
     $(document).on('click', '#rb-pf-steps .rb-pf-retest', function () { remoteAction('pf-retest'); });
+    $(document).on('click', '#rb-pf-steps .rb-pf-port-edit, #rb-pf-steps .rb-pf-port-cancel', function () {
+      var box = $(this).closest('.rb-pf-port');
+      box.find('.rb-pf-port-show, .rb-pf-port-form').toggleClass('d-none');
+      if (!box.find('.rb-pf-port-form').hasClass('d-none')) { box.find('input').trigger('focus').trigger('select'); }
+    });
+    $(document).on('click', '#rb-pf-steps .rb-pf-port-save', function () {
+      var now = (remote && remote.portforward && remote.portforward.port) || 8443;
+      var port = parseInt($('#rb-pf-port-input').val(), 10);
+      if (!(port >= 1025 && port <= 65535)) { return fail('Choose a port from 1025 to 65535.'); }
+      if (port === now) { $(this).closest('.rb-pf-port').find('.rb-pf-port-cancel').trigger('click'); return; }
+      if (!confirm('Change the port from ' + now + ' to ' + port + '?\n\nEvery person\'s link changes: send each of them their new link ' +
+          'from People & links. Their old links stop working from the internet.\n\nYou also need to change the rule on your router ' +
+          'to port ' + port + ', then test it.')) { return; }
+      remoteAction('pf-port', {port: port});
+    });
     $(document).on('click', '#rb-home-net .rb-home-do', function () {
       var action = $(this).data('action');
       if (action === 'home-close' && !confirm('Close the button page to your home network? It then answers only through the tunnel: ' +

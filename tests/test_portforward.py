@@ -600,3 +600,17 @@ def test_certbots_own_logs_are_not_kept(data, monkeypatch):
         return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})
     monkeypatch.setattr(pfctl.subprocess, "run", certbot)
     assert pfctl.get_certificate(data, "myshow.duckdns.org") is None and not logs.exists()
+
+
+def test_install_keeps_8443_for_a_setup_from_before_the_port_could_change(fpp):
+    conf = fpp.media / "config/plugin.fpp-remote-buttons"
+    fpp.run("fpp_install.sh")                                  # never set up: nothing saved, a new setup picks one
+    assert "RemoteButtonsPFPort" not in (conf.read_text() if conf.exists() else "")
+    (fpp.data / "portforward").mkdir(parents=True, exist_ok=True)
+    (fpp.data / "portforward/dns.json").write_text('{"provider": "duckdns", "name": "myshow", "token": "x"}\n')
+    conf.write_text('RemoteButtonsEnabled = "1"\n')
+    fpp.run("fpp_install.sh")
+    assert 'RemoteButtonsPFPort = "8443"' in conf.read_text()
+    conf.write_text('RemoteButtonsPFPort = "45123"\n')         # an owner's choice is never touched
+    fpp.run("fpp_install.sh")
+    assert conf.read_text() == 'RemoteButtonsPFPort = "45123"\n'

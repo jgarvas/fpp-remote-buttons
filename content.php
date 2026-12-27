@@ -302,7 +302,7 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
               so the name keeps working when your provider changes it. The token you paste stays on this player, readable only by FPP's user.</li>
             <li>It gets a free HTTPS certificate for that name from Let's Encrypt, and renews it by itself. The check is done through DNS,
               so no other port is opened, and no email address is sent.</li>
-            <li><b>Open the port</b> makes the button page, and nothing else, listen with HTTPS on the port you choose (8443 unless you change it).
+            <li><b>Open the port</b> makes the button page, and nothing else, listen with HTTPS on its own port: a random one the plugin picks when you set this up, which you can change (every person's link changes with it).
               FPP's own pages are never on that port. The forwarding rule on your router is yours to add and remove.</li>
             <li>Your home's internet address becomes public under that name. Public addresses are found by internet scanners within minutes.
               They see "Not found": each person's link is a long random code, and addresses that keep guessing are blocked for a while.</li>
@@ -625,7 +625,7 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
       <div class="modal-body">
         <svg class="rb-topo" viewBox="0 0 760 360" role="img" aria-labelledby="rb-topo-pf-desc" xmlns="http://www.w3.org/2000/svg">
           <desc id="rb-topo-pf-desc">This FPP keeps a DNS name pointed at your home. A neighbor's phone looks up that name, then connects straight
-            to your home. A rule you add on your router passes port 8443 to the button page on this FPP. Every other port stays closed.</desc>
+            to your home. A rule you add on your router passes one port to the button page on this FPP. Every other port stays closed.</desc>
           <defs>
             <marker id="rb-pf-ar-out" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="f-out" d="M0,0 L10,5 L0,10 z"/></marker>
             <marker id="rb-pf-ar-in" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="f-visit" d="M0,0 L10,5 L0,10 z"/></marker>
@@ -641,7 +641,7 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
           <rect class="router" x="460" y="196" width="18" height="148" rx="3"/>
           <text class="t-small t-bold" x="452" y="236" text-anchor="end">YOUR ROUTER</text>
           <text class="t-small t-bold t-warn" x="452" y="250" text-anchor="end">You add one rule here:</text>
-          <text class="t-small t-warn" x="452" y="263" text-anchor="end">port 8443 → this FPP</text>
+          <text class="t-small t-warn" x="452" y="263" text-anchor="end">one port → this FPP</text>
 
           <!-- the DNS name -->
           <path class="cloud" d="M232,118 C200,118 196,80 226,76 C228,48 272,40 288,60 C300,34 356,36 362,64 C396,58 408,94 388,108 C398,132 356,142 342,126 C326,144 262,142 254,124 C246,128 236,126 232,118 z"/>
@@ -660,7 +660,7 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
           <text class="t-label" x="648" y="142" text-anchor="middle">This FPP</text>
           <rect class="part-on" x="574" y="152" width="148" height="46" rx="6"/>
           <text class="t-small t-bold t-out" x="648" y="171" text-anchor="middle">Button page</text>
-          <text class="t-small t-out" x="648" y="186" text-anchor="middle">HTTPS, port 8443</text>
+          <text class="t-small t-out" x="648" y="186" text-anchor="middle">HTTPS, one port</text>
           <rect class="part-off" x="574" y="208" width="148" height="50" rx="6"/>
           <text class="t-small t-bold t-muted" x="648" y="226" text-anchor="middle">FPP's own pages, SSH,</text>
           <text class="t-small t-muted" x="648" y="239" text-anchor="middle">the rest of your network:</text>
@@ -678,7 +678,7 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
           <!-- 3. and connects straight to the home -->
           <path class="l-visit" d="M86,175 L572,175" marker-end="url(#rb-pf-ar-in)"/>
           <text class="t-step t-visit" x="270" y="166" text-anchor="middle">③ connects straight to your home</text>
-          <text class="t-small t-visit" x="270" y="192" text-anchor="middle">HTTPS on port 8443, through the rule you added</text>
+          <text class="t-small t-visit" x="270" y="192" text-anchor="middle">HTTPS, through the rule you added</text>
 
           <!-- every other port -->
           <path class="l-blocked" d="M86,310 L446,310"/>
@@ -687,7 +687,7 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
           <text class="t-small t-bad" x="250" y="330" text-anchor="middle">stays closed by your router, as it is today</text>
         </svg>
         <ul class="mt-3 mb-0">
-          <li><b>Your router is your job.</b> Port forwarding is a setting in your home router, not in FPP: you add one rule that sends port 8443
+          <li><b>Your router is your job.</b> Port forwarding is a setting in your home router, not in FPP: you add one rule that sends the button page's port
             to this FPP, and keep it working (reserve this FPP's address in the router, and add the rule again if you replace the router).
             This plugin can't see or change your router; it shows the rule to add and lets you test it.</li>
           <li><b>Visitors connect straight to your home</b>, with no company in between. Your home's internet address becomes public under the name.</li>

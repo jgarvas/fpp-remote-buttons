@@ -732,7 +732,7 @@ function fppremotebuttonsQr() {
 // GET remote: Tailscale's state for the Remote access tab (read as fpp; nothing is changed).
 function fppremotebuttonsRemote() {
     $port = intval(fppremotebuttonsSetting('RemoteButtonsPort', '8098'));
-    $outside = intval(fppremotebuttonsSetting('RemoteButtonsPFExternal', fppremotebuttonsSetting('RemoteButtonsPFPort', '8443')));
+    $outside = fppremotebuttonsPfPort();
     $data = fppremotebuttonsPath('data');
     // The three ways in, checked in one Python process: Python's start-up was most of the time, and a
     // single-core player can't run three at once (review item 23).
@@ -751,8 +751,11 @@ function fppremotebuttonsRemote() {
     $status['cloudflare'] = is_array($cf) ? $cf : array('installed' => false, 'error' => 'Could not read the Cloudflare tunnel\'s state. See the plugin log.');
     $pf = json_decode((string)$outs['pf'], true);
     $status['portforward'] = is_array($pf) ? $pf : array('configured' => false, 'error' => 'Could not read the port forwarding state. See the plugin log.');
-    $status['portforward']['port'] = intval(fppremotebuttonsSetting('RemoteButtonsPFPort', '8443'));
-    $status['portforward']['outside_port'] = $outside;
+    $status['portforward']['port'] = $outside;
+    // After the owner changes the port: until the new one is reached from the internet, the page says
+    // to change the router rule (and that everyone's link changed).
+    $changed = fppremotebuttonsRead('portforward/port-changed.json', null);
+    $status['portforward']['port_changed'] = is_array($changed) ? $changed : null;
     $status['portforward']['lan_ip'] = fppremotebuttonsLanIp();
     $status['want'] = array(
         'install' => fppremotebuttonsSetting('RemoteButtonsTailscaleInstall', '0') !== '0',
@@ -802,6 +805,52 @@ function fppremotebuttonsLanIp() {
         }
     }
     return null;
+}
+
+// Port forwarding uses one port, outside on the router and inside on this player (the router rule
+// forwards it to the same number). Setups from before it could be changed keep 8443
+// (scripts/fpp_install.sh saves it for them); a new setup gets a random one (fppremotebuttonsPfNewPort).
+function fppremotebuttonsPfPort() {
+    $port = intval(fppremotebuttonsSetting('RemoteButtonsPFPort', '8443'));
+    return ($port > 1024 && $port <= 65535) ? $port : 8443;
+}
+// TCP ports something on this player already listens on.
+function fppremotebuttonsPortsInUse() {
+    $ports = array();
+    foreach (explode("\n", (string)shell_exec('ss -Hltn 2>/dev/null')) as $line) {
+        $cols = preg_split('/\s+/', trim($line));
+        if (count($cols) >= 4 && preg_match('/:(\d+)$/', $cols[3], $m)) {
+            $ports[intval($m[1])] = true;
+        }
+    }
+    return $ports;
+}
+// Why a port can't be the port forwarding port, or null. $current: the port in use now (ours).
+function fppremotebuttonsPfPortProblem($port, $current) {
+    if ($port < 1025 || $port > 65535) {
+        return 'Choose a port from 1025 to 65535.';
+    }
+    if ($port === intval(fppremotebuttonsSetting('RemoteButtonsPort', '8098'))) {
+        return 'That is the button page\'s home network port. Choose another.';
+    }
+    if ($port >= 32320 && $port <= 32330) {
+        return 'FPP uses ports 32320 to 32330. Choose another.';
+    }
+    $inUse = fppremotebuttonsPortsInUse();
+    if ($port !== $current && isset($inUse[$port])) {
+        return "Something on this player already uses port $port. Choose another.";
+    }
+    return null;
+}
+// A random free port for a new setup: 8443 is the first port scanners try for HTTPS after 443.
+function fppremotebuttonsPfNewPort() {
+    for ($i = 0; $i < 50; $i++) {
+        $port = random_int(20000, 60000);
+        if (fppremotebuttonsPfPortProblem($port, 0) === null) {
+            return $port;
+        }
+    }
+    return 8443;
 }
 
 // Port forwarding's name and token, from the settings page. DuckDNS: the subdomain (a full
@@ -901,6 +950,9 @@ function fppremotebuttonsRemoteAction() {
             if ($error !== null) {
                 return fppremotebuttonsReply(array('ok' => false, 'error' => $error));
             }
+            if (fppremotebuttonsSetting('RemoteButtonsPFPort', '') === '') {      // a new setup: its own port
+                WriteSettingToFile('RemoteButtonsPFPort', (string)fppremotebuttonsPfNewPort(), FPPREMOTEBUTTONS_REPO);
+            }
             WriteSettingToFile('RemoteButtonsPFSetup', (string)time(), FPPREMOTEBUTTONS_REPO);    // check it now
             break;
         case 'pf-check':
@@ -912,11 +964,21 @@ function fppremotebuttonsRemoteAction() {
             WriteSettingToFile('RemoteButtonsPFSetup', (string)time(), FPPREMOTEBUTTONS_REPO);
             break;
         case 'pf-port':
-            $outside = isset($body['outside']) ? intval($body['outside']) : 0;
-            if ($outside < 1 || $outside > 65535) {
-                return fppremotebuttonsReply(array('ok' => false, 'error' => 'The outside port is a number from 1 to 65535.'));
+            // Changes everyone's link and the router rule: the page confirms first, then says so.
+            $port = isset($body['port']) ? intval($body['port']) : 0;
+            $current = fppremotebuttonsPfPort();
+            $problem = fppremotebuttonsPfPortProblem($port, $current);
+            if ($problem !== null) {
+                return fppremotebuttonsReply(array('ok' => false, 'error' => $problem));
             }
-            WriteSettingToFile('RemoteButtonsPFExternal', (string)$outside, FPPREMOTEBUTTONS_REPO);
+            if ($port !== $current) {
+                if (!is_dir(fppremotebuttonsPath('portforward'))) {
+                    @mkdir(fppremotebuttonsPath('portforward'), 0700, true);
+                }
+                WriteSettingToFile('RemoteButtonsPFPort', (string)$port, FPPREMOTEBUTTONS_REPO);
+                fppremotebuttonsWrite('portforward/port-changed.json', array('port' => $port, 'from' => $current, 'at' => time()));
+                @unlink(fppremotebuttonsPath('data') . '/portforward/last-visit');   // the test page answers again
+            }
             break;
         case 'pf-on':
             // The owner's click also resets the safety switch, as for the tunnels.

@@ -347,7 +347,8 @@ def test_port_forwarding_name_and_token_are_saved_privately(media):
     assert json.loads(saved.read_text()) == {"provider": "duckdns", "name": "myshow", "token": DUCK_TOKEN}
     assert stat.S_IMODE(saved.stat().st_mode) == 0o600
     assert "RemoteButtonsPFSetup" in conf(media)                      # wakes apply.sh to check it now
-    assert r["portforward"]["port"] == 8443 and r["portforward"]["url"] == "https://myshow.duckdns.org:8443/"
+    port = r["portforward"]["port"]                                      # a new setup: a random port, in the address
+    assert port != 8443 and r["portforward"]["url"] == f"https://myshow.duckdns.org:{port}/"
 
 
 @pytest.mark.parametrize("body, error", [
@@ -383,10 +384,52 @@ def test_port_forwarding_forget_closes_the_port(media):
     assert not (media / "plugindata/fpp-remote-buttons/portforward/dns.json").exists()
 
 
-def test_port_forwarding_outside_port(media):
-    r = call(media, "fppremotebuttonsRemoteAction", {"action": "pf-port", "outside": 443})
-    assert r["ok"] and r["portforward"]["outside_port"] == 443
-    assert not call(media, "fppremotebuttonsRemoteAction", {"action": "pf-port", "outside": 0})["ok"]
+def fake_ss(tmp_path, ports):
+    """A fake `ss -Hltn` listing these TCP ports as in use (PATH for call(env=...))."""
+    bin_ = tmp_path / "ss-bin"
+    bin_.mkdir(exist_ok=True)
+    lines = "".join(f"LISTEN 0 128 0.0.0.0:{p} 0.0.0.0:*\\n" for p in ports)
+    (bin_ / "ss").write_text(f"#!/bin/sh\nprintf '{lines}'\n")
+    (bin_ / "ss").chmod(0o755)
+    return {"PATH": f"{bin_}:{os.environ['PATH']}"}
+
+
+def test_a_new_port_forwarding_setup_gets_a_random_port(media):
+    call(media, "fppremotebuttonsRemoteAction", {"action": "pf-dns", "provider": "duckdns", "name": "myshow", "token": DUCK_TOKEN})
+    port = int(conf(media)["RemoteButtonsPFPort"])
+    assert 20000 <= port <= 60000 and not 32320 <= port <= 32330
+    call(media, "fppremotebuttonsRemoteAction", {"action": "pf-dns", "provider": "duckdns", "name": "other", "token": DUCK_TOKEN})
+    assert int(conf(media)["RemoteButtonsPFPort"]) == port                 # saving the name again keeps it
+
+
+def test_an_existing_setups_port_is_kept(media):
+    (media / "config/plugin.fpp-remote-buttons").write_text('RemoteButtonsPFPort = "8443"\n')
+    r = call(media, "fppremotebuttonsRemoteAction", {"action": "pf-dns", "provider": "duckdns", "name": "myshow", "token": DUCK_TOKEN})
+    assert conf(media)["RemoteButtonsPFPort"] == "8443" and r["portforward"]["port"] == 8443
+
+
+def test_changing_the_port(media, tmp_path):
+    (media / "config/plugin.fpp-remote-buttons").write_text('RemoteButtonsPFPort = "8443"\n')
+    pf = media / "plugindata/fpp-remote-buttons/portforward"
+    pf.mkdir(parents=True)
+    (pf / "last-visit").write_text("1700000000\n")
+    env = fake_ss(tmp_path, [22, 80, 8098, 8443, 41000])
+    r = call(media, "fppremotebuttonsRemoteAction", {"action": "pf-port", "port": 45123}, env=env)
+    assert r["ok"] and r["portforward"]["port"] == 45123 and conf(media)["RemoteButtonsPFPort"] == "45123"
+    changed = r["portforward"]["port_changed"]
+    assert changed["port"] == 45123 and changed["from"] == 8443 and changed["at"] > 1700000000
+    assert not (pf / "last-visit").exists()                               # the router test starts over
+    for port, error in ((41000, "already uses port 41000"), (8098, "home network port"), (32322, "FPP uses ports"),
+                        (443, "from 1025 to 65535"), (0, "from 1025 to 65535"), (70000, "from 1025 to 65535")):
+        r = call(media, "fppremotebuttonsRemoteAction", {"action": "pf-port", "port": port}, env=env)
+        assert not r["ok"] and error in r["error"], (port, r)
+    assert conf(media)["RemoteButtonsPFPort"] == "45123"
+
+
+def test_saving_the_same_port_changes_nothing(media):
+    (media / "config/plugin.fpp-remote-buttons").write_text('RemoteButtonsPFPort = "8443"\n')
+    r = call(media, "fppremotebuttonsRemoteAction", {"action": "pf-port", "port": 8443})
+    assert r["ok"] and r["portforward"]["port_changed"] is None
 
 
 # Export and import (the plugin's own backup)

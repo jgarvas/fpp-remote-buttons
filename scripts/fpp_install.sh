@@ -101,6 +101,13 @@ done
 systemctl daemon-reload
 systemctl enable --now fpp-remote-buttons-apply.path
 systemctl enable fpp-remote-buttons-apply.service 2>/dev/null   # also once at boot
+# Port forwarding's port became the owner's choice, and new setups get a random one. A setup from
+# before keeps the 8443 it always used, so people's links don't change.
+CONF="${MEDIADIR}/config/plugin.${REPO}"
+if [ -s "$DATA/portforward/dns.json" ] && ! grep -q '^RemoteButtonsPFPort *=' "$CONF" 2>/dev/null; then
+    printf 'RemoteButtonsPFPort = "8443"\n' >> "$CONF"
+    log "Port forwarding keeps port 8443 (it can now be changed on the Remote access tab)."
+fi
 # Install became once per click: older versions saved "1". Count that click as done, so an update
 # doesn't reinstall a Tailscale or cloudflared the owner has since removed.
 for pair in tailscale:RemoteButtonsTailscaleInstall cloudflare:RemoteButtonsCloudflareInstall; do

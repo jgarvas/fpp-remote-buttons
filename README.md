@@ -139,9 +139,11 @@ Open **Content Setup > Plugin Manager**, search for **Remote Buttons** and click
    - **Port forwarding**: enter a DuckDNS subdomain and token (or a name on your Cloudflare
      domain and an API token made from the "Edit zone DNS" template). The plugin keeps the name
      pointed at your home and gets a free HTTPS certificate from Let's Encrypt by itself. Click **Open the
-     port**, add the rule it shows to your router (outside port 8443 to this player, port 8443,
-     TCP), and open the test address on your phone with Wi-Fi off. The address is
-     `https://<name>.duckdns.org:8443/`.
+     port**, add the rule it shows to your router (one port, the same outside and inside, to this
+     player, TCP), and open the test address on your phone with Wi-Fi off. The address is
+     `https://<name>.duckdns.org:<port>/`. The plugin picks a random port when you set this up (a
+     setup from before keeps 8443); you can change it on the Remote access tab, which changes every
+     person's link and the router rule.
 
    Everyone's links then work from anywhere, on Wi-Fi or mobile data. You can use only one way in at
    a time: Tailscale Funnel, Cloudflare Tunnel or port forwarding. Switching to another one gives
@@ -290,7 +292,7 @@ which FPP's own OS images run; without it, the Remote access tab says the tunnel
 
 <p align="center">
   <img src="images/topology-portforward.png" width="760"
-       alt="Diagram: this FPP keeps a DuckDNS name pointed at your home. A neighbor's phone looks up the name, then connects straight to your home over HTTPS on port 8443, through the one rule you added to your router. Every other port stays closed.">
+       alt="Diagram: this FPP keeps a DuckDNS name pointed at your home. A neighbor's phone looks up the name, then connects straight to your home over HTTPS on the button page's port, through the one rule you added to your router. Every other port stays closed.">
 </p>
 
 1. While the port is open, the player keeps a name such as `myshow.duckdns.org` (or a name on
@@ -298,12 +300,12 @@ which FPP's own OS images run; without it, the Remote access tab says the tunnel
    minutes. When the port closes (you close it, the safety switch trips, you choose another way in
    or turn Remote Buttons off), the name stops pointing anywhere, so it leads nobody to your home.
 2. A neighbor's phone looks up that name.
-3. The phone connects **straight to your home** over HTTPS on port 8443, through the one rule
+3. The phone connects **straight to your home** over HTTPS on the button page's port, through the one rule
    you added to your router. The player serves the button page itself, with a free certificate
    it gets from Let's Encrypt and renews on its own.
 
 No outside service carries the traffic, but your home's internet address becomes visible to
-anyone who opens a link, and the open port can be found by scanners. Only port 8443 is
+anyone who opens a link, and the open port can be found by scanners. Only that one port is
 forwarded, and only to the button page; every other port stays closed. It doesn't work with
 internet providers that share one address among many homes (common with Starlink, T-Mobile and
 Verizon home internet). If you can, prefer Tailscale Funnel or Cloudflare Tunnel.
