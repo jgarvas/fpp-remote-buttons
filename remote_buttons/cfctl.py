@@ -53,14 +53,6 @@ def job_active(name):
         return False
 
 
-
-def checked(path):
-    """When the owner last checked for an update (pkg-update.sh writes the time), or None."""
-    try:
-        return int(Path(path).read_text().strip())
-    except (OSError, ValueError):
-        return None
-
 def version(cache=None):
     """cloudflared's version. Asking it takes ~0.65 s on a Pi, so the answer is kept in cache (a
     file) until the program file itself changes (an update replaces it)."""
@@ -192,7 +184,6 @@ def status(data_dir, port):
         "install_output": read(cf_dir / "install.out", 1500),
         "updating": job_active("fpp-remote-buttons-cloudflared-update.service"),
         "update_output": read(cf_dir / "update.out", 1500),
-        "update_checked": checked(cf_dir / "update.checked"),
         **updates.status(data_dir, "cloudflared"),   # the daily check: newest version, who installed it
         "version": None, "stop_error": read(cf_dir / "stop.err", 400).strip() or None,
         "token": {"saved": tid is not None, "tunnel": tid},

@@ -64,6 +64,5 @@ else
     fi
     systemctl start --no-block fpp-remote-buttons-apply.service 2>/dev/null || true
 fi
-date +%s > "$DIR/update.checked"
 # The page and FPP's banner follow the new version.
 systemctl start --no-block fpp-remote-buttons-updates.service 2>/dev/null || true

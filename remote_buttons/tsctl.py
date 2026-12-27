@@ -102,14 +102,6 @@ def job_active(name):
         return False
 
 
-
-def checked(path):
-    """When the owner last checked for an update (pkg-update.sh writes the time), or None."""
-    try:
-        return int(Path(path).read_text().strip())
-    except (OSError, ValueError):
-        return None
-
 def logs_off(defaults="/etc/default/tailscaled"):
     """True when tailscaled runs with --no-logs-no-support (no log upload to Tailscale)."""
     try:
@@ -128,7 +120,6 @@ def status(data_dir, port):
         "install_output": read(ts_dir / "install.out", 1500),
         "updating": job_active("fpp-remote-buttons-tailscale-update.service"),
         "update_output": read(ts_dir / "update.out", 1500),
-        "update_checked": checked(ts_dir / "update.checked"),
         **updates.status(data_dir, "tailscale"),     # the daily check: newest version, who installed it
         "state": None, "auth_url": None, "dns_name": None, "tailnet": None, "version": None,
         "account": None, "tags": [], "logs_off": logs_off(),
