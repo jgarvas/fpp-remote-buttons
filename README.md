@@ -215,7 +215,8 @@ swaps. The defaults were measured on a Raspberry Pi with FPP 10 and suit most sh
 
 Most home internet routers block every connection that starts on the internet, and nothing here
 changes that unless you choose port forwarding. In every mode, only the button page is reachable from
-outside. FPP's own pages, SSH and the rest of your home network are never published.
+outside. The plugin never publishes FPP's own pages, SSH or the rest of your home network; if your
+Cloudflare tunnel publishes anything else, the plugin stops the tunnel (see below).
 
 ### Tailscale Funnel
 
@@ -284,10 +285,12 @@ open. If the tunnel publishes anything but the button page, it stops the tunnel 
 you fix the routes and click **Make public** again. Protect your Cloudflare account with two-factor
 sign-in.
 
-**The tunnel can't reach the rest of your home network.** Private network routes (Cloudflare WARP)
+**The tunnel is blocked from your home network's addresses.** Private network routes (Cloudflare WARP)
 aren't visible from the player, so the plugin can't check them. Instead, it runs the tunnel with
 every home network address blocked: it can reach the button page and Cloudflare, but not your router,
-other players, cameras or computers, whatever routes your account has. This needs systemd-resolved,
+other players, cameras or computers by their home network addresses, whatever routes your account
+has. A device that also has a public IPv6 address could still be reached through a route you add
+yourself in your Cloudflare account. This needs systemd-resolved,
 which FPP's own OS images run; without it, the Remote access tab says the tunnel isn't blocked.
 
 ### Port forwarding

@@ -1485,7 +1485,7 @@
     // The tunnel runs blocked from the home network where systemd-resolved runs (scripts/apply.sh).
     var homeBlock = cf.home_blocked ?
       '<p class="small text-body-secondary mb-2"><i class="fas fa-shield-alt"></i> The tunnel can reach the button page and Cloudflare, ' +
-        'and nothing else on your home network.</p>' :
+        'and no other device on your home network by its home network address.</p>' :
       '<div class="alert alert-warning mb-2"><b>The tunnel isn\'t blocked from your home network</b>, because systemd-resolved isn\'t ' +
         'running on this player. Routes in your Cloudflare account could reach other devices at home. FPP\'s own OS images run it.</div>';
     if (safe.tripped && want.cloudflare) {

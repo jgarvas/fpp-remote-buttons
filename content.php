@@ -273,9 +273,10 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
               SSH or your home network, and FPP's UI password wouldn't help, because the tunnel runs on this player. Remote Buttons checks the routes
               every 30 seconds and stops the tunnel, with an alert, if it publishes anything but the button page. Use two-factor sign-in on your
               Cloudflare account.</li>
-            <li><b>The tunnel can't reach the rest of your home network.</b> Private network routes (Cloudflare WARP) can't be seen from this
-              player, so the tunnel runs with every home network address blocked: it reaches the button page and Cloudflare, and nothing else
-              in your home. This needs systemd-resolved, which FPP's own OS images run; this tab says so if the block isn't in place.</li>
+            <li><b>The tunnel is blocked from your home network's addresses.</b> Private network routes (Cloudflare WARP) can't be seen from this
+              player, so the tunnel runs with every home network address blocked: it reaches the button page and Cloudflare, and no other device
+              in your home by its home network address. A device that also has a public IPv6 address could still be reached through a route
+              you add yourself in your Cloudflare account. This needs systemd-resolved, which FPP's own OS images run; this tab says so if the block isn't in place.</li>
             <li>After a Reinstall or an FPP OS upgrade, <b>Turn back on</b> (Status tab) reinstalls cloudflared, if the plugin had installed it
               and Cloudflare is still your way in, and reconnects with the token you saved. If you chose another way in, it comes back
               when you choose Cloudflare again.</li>
