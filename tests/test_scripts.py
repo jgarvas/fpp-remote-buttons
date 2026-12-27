@@ -1,6 +1,7 @@
 """The install, apply and uninstall scripts, run against a fake FPP layout with systemctl stubbed."""
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -9,6 +10,7 @@ import pytest
 
 ROOT = Path(__file__).parents[1]
 UNITS = ["fpp-remote-buttons.service", "fpp-remote-buttons-apply.service", "fpp-remote-buttons-apply.path",
+         "fpp-remote-buttons-apply.timer",
          "fpp-remote-buttons-cloudflared.service", "fpp-remote-buttons-pf.service", "fpp-remote-buttons-pf.timer"]
 
 
@@ -354,3 +356,37 @@ def test_install_removes_the_old_record_stop_folder(fpp):
     (old / "slowdown.wav").write_bytes(b"RIFF")
     assert fpp.run("fpp_install.sh").returncode == 0
     assert not old.exists()
+
+
+# An emergency off is never missed
+
+def test_the_apply_service_has_no_start_limit():
+    unit = (ROOT / "systemd/fpp-remote-buttons-apply.service.in").read_text()
+    assert re.search(r"^\[Unit\][^\[]*^StartLimitIntervalSec=0$", unit, re.M | re.S)
+
+
+def test_install_recovers_a_failed_watcher_and_adds_the_backstop(fpp):
+    assert fpp.run("fpp_install.sh").returncode == 0
+    calls = fpp.systemctl()
+    reset = calls.index("systemctl reset-failed fpp-remote-buttons-apply.service fpp-remote-buttons-apply.path")
+    assert reset < calls.index("systemctl enable --now fpp-remote-buttons-apply.path")
+    assert "systemctl enable --now fpp-remote-buttons-apply.timer" in calls
+    timer = (fpp.units / "fpp-remote-buttons-apply.timer").read_text()
+    assert "OnUnitActiveSec=15min" in timer and "Unit=" not in timer        # same name: runs apply.service
+    assert fpp.run("fpp_uninstall.sh").returncode == 0
+    assert not (fpp.units / "fpp-remote-buttons-apply.timer").exists()
+    assert "systemctl disable --now fpp-remote-buttons-apply.timer" in fpp.systemctl()
+
+
+def test_a_failed_turn_off_keeps_being_retried():
+    apply = (ROOT / "scripts/apply.sh").read_text()
+    body = apply[apply.index("retry_later() {"):]
+    body = body[:body.index("\n}\n")]
+    assert "systemctl --no-block start fpp-remote-buttons-apply.service" in body   # the retry unit ends at once
+    assert "|| true" not in body and "couldn't schedule a retry" in body
+
+
+def test_the_banner_is_written_before_the_last_look_for_changes():
+    apply = (ROOT / "scripts/apply.sh").read_text()
+    last_look = apply.index('if [ "$(inputs)" != "$inputs_at_start" ]')
+    assert apply.rindex("\nwrite_banner\ntrap - EXIT\n", 0, last_look) > apply.index("trap write_banner EXIT")

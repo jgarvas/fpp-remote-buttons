@@ -5,7 +5,7 @@
 
 REPO=fpp-remote-buttons
 UNITDIR="${REMOTE_BUTTONS_UNITDIR:-/etc/systemd/system}"   # tests point this elsewhere
-for unit in fpp-remote-buttons-apply.path fpp-remote-buttons-apply.service fpp-remote-buttons.service \
+for unit in fpp-remote-buttons-apply.path fpp-remote-buttons-apply.timer fpp-remote-buttons-apply.service fpp-remote-buttons.service \
             fpp-remote-buttons-cloudflared.service fpp-remote-buttons-pf.timer fpp-remote-buttons-pf.service \
             fpp-remote-buttons-updates.timer fpp-remote-buttons-updates.service; do
     systemctl disable --now "$unit" 2>/dev/null || true

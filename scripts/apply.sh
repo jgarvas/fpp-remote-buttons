@@ -87,9 +87,12 @@ t() { if command -v timeout >/dev/null; then timeout "$@"; else shift; "$@"; fi;
 inputs() { cat "$CONF" "$DATA/breaker.json" 2>/dev/null | cksum; [ -f "$DATA/restore-pending" ] && echo paused; }
 inputs_at_start="$(inputs)"
 # A turn-off that failed is tried again in a minute, and the Remote access tab says so meanwhile.
+# --no-block: the retry unit only queues the run and ends, so when that run fails too and asks again,
+# the name is free (with a blocking start it was still running, systemd refused, and it never retried).
 retry_later() {
     systemd-run --quiet --collect --unit=fpp-remote-buttons-apply-retry --on-active=60 \
-        systemctl start fpp-remote-buttons-apply.service 2>/dev/null || true
+        systemctl --no-block start fpp-remote-buttons-apply.service 2>/dev/null \
+        || log "couldn't schedule a retry (systemd-run refused); the 15-minute backstop runs this again"
 }
 # FPP's own ports are never published, whatever the settings say: its pages and SSH (1024 and
 # below), its web terminal (4200) and fppd (32320-32329).
@@ -572,6 +575,10 @@ else
     fi
 fi
 
+# The banner, before the last look for changes: a change made while it's written (a second or more)
+# is then still seen. The EXIT trap stays only for a run that ends early.
+write_banner
+trap - EXIT
 # Something changed while this ran (see inputs above): run again, a few times at most.
 if [ "$(inputs)" != "$inputs_at_start" ] && [ "${RB_APPLY_PASS:-1}" -lt 5 ]; then
     log "settings changed while they were being applied; applying them again"

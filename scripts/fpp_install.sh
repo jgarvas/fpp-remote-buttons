@@ -91,7 +91,7 @@ if [ -f "$DATA/settings.json" ]; then
 fi
 
 for unit in fpp-remote-buttons.service fpp-remote-buttons-apply.service fpp-remote-buttons-apply.path \
-            fpp-remote-buttons-cloudflared.service fpp-remote-buttons-pf.service fpp-remote-buttons-pf.timer \
+            fpp-remote-buttons-apply.timer fpp-remote-buttons-cloudflared.service fpp-remote-buttons-pf.service fpp-remote-buttons-pf.timer \
             fpp-remote-buttons-updates.service fpp-remote-buttons-updates.timer; do
     sed -e "s|@PLUGINDIR@|${HERE}|g" -e "s|@MEDIADIR@|${MEDIADIR}|g" \
         -e "s|@LOGDIR@|${LOGDIR}|g" -e "s|@FPPDIR@|${FPPDIR}|g" \
@@ -99,8 +99,11 @@ for unit in fpp-remote-buttons.service fpp-remote-buttons-apply.service fpp-remo
     chmod 0644 "${UNITDIR}/${unit}"
 done
 systemctl daemon-reload
+# A player whose watcher already failed (systemd's start limit, before it was turned off) recovers here.
+systemctl reset-failed fpp-remote-buttons-apply.service fpp-remote-buttons-apply.path 2>/dev/null || true
 systemctl enable --now fpp-remote-buttons-apply.path
 systemctl enable fpp-remote-buttons-apply.service 2>/dev/null   # also once at boot
+systemctl enable --now fpp-remote-buttons-apply.timer 2>/dev/null || true   # the backstop
 # Port forwarding's port became the owner's choice, and new setups get a random one. A setup from
 # before keeps the 8443 it always used, so people's links don't change.
 CONF="${MEDIADIR}/config/plugin.${REPO}"

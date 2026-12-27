@@ -1,0 +1,12 @@
+# Installed by scripts/fpp_install.sh; removed on uninstall. A backstop for the .path unit: runs
+# scripts/apply.sh 15 minutes after it last ran, so a change it missed (an emergency off included)
+# still takes effect. A run with nothing to change only redraws FPP's banner. Opens no port.
+[Unit]
+Description=Remote Buttons for FPP: apply the settings again every 15 minutes, in case a change was missed
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=15min
+
+[Install]
+WantedBy=timers.target
