@@ -134,12 +134,14 @@ def test_turn_back_on_comes_before_the_update_notice(player):
 def test_who_installed_it(player):
     assert updates.how_installed("tailscale", player.data) == "other"       # a copied program, no package
     os.environ["REMOTE_BUTTONS_DPKG_INSTALLED"] = "tailscale,cloudflared"
+    for pkg in ("tailscale", "cloudflared"):                                # installing the package replaces the file
+        replace_program(player.bins[pkg], "1.0\\n")
     assert updates.how_installed("tailscale", player.data) == "other"       # a package, but no vendor source
     (player.apt / "sources.list.d" / "tailscale.list").write_text("deb https://pkgs.tailscale.com/stable/debian trixie main\n")
     (player.apt / "sources.list.d" / "old.list").write_text("# deb https://pkg.cloudflare.com/cloudflared any main\n")
     assert updates.how_installed("tailscale", player.data) == "apt"
     assert updates.how_installed("cloudflared", player.data) == "other"     # its source is commented out
-    (player.data / "tailscale").mkdir()
+    (player.data / "tailscale").mkdir(exist_ok=True)
     (player.data / "tailscale" / "installed-by-plugin").touch()
     assert updates.how_installed("tailscale", player.data) == "plugin"
 
@@ -278,3 +280,13 @@ def test_the_version_is_asked_only_when_the_program_changes(player):
     assert count.read_text().count("x") == 1
     replace_program(exe, "cloudflared version 2026.12.2 (built)\\n")
     assert updates.live_version("cloudflared", player.data) == "2026.12.2"
+
+
+def test_dpkg_is_asked_once_per_program_file_and_not_at_all_without_one(player, monkeypatch):
+    asked = []
+    monkeypatch.setattr(updates, "dpkg_installed", lambda pkg: asked.append(pkg) or True)
+    for _ in range(3):
+        updates.how_installed("cloudflared", player.data)
+    assert asked == ["cloudflared"]
+    monkeypatch.setenv("REMOTE_BUTTONS_TAILSCALE", str(player.media / "nowhere"))
+    assert updates.how_installed("tailscale", player.data) == "other" and asked == ["cloudflared"]

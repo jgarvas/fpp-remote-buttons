@@ -77,9 +77,11 @@ def installed_version(pkg):
     return m.group(1) if m else None
 
 
-def live_version(pkg, data):
-    """The installed version now, asked of the program only when its file has changed since last
-    asked (kept in <data>/<dir>/installed.json): an update by any means replaces the file."""
+def known(pkg, data, what, ask):
+    """A fact about the installed program (its version, whether dpkg has it), asked only when the
+    program file has changed since it was last asked (kept in <data>/<dir>/installed.json): an
+    update or reinstall by any means replaces the file. Asking costs 0.15 s or more on a
+    BeagleBone Black, and the Remote access tab reads these every few seconds while busy."""
     exe = binary(pkg)
     if not exe:
         return None
@@ -87,21 +89,26 @@ def live_version(pkg, data):
         st = os.stat(exe)
         key = f"{os.path.realpath(exe)}:{st.st_mtime_ns}:{st.st_size}"
     except OSError:
-        return installed_version(pkg)
+        return ask(pkg)
     cache = Path(data) / DIRS[pkg] / "installed.json"
     try:
         kept = json.loads(cache.read_text())
-        if isinstance(kept, dict) and kept.get("key") == key:
-            return kept.get("version")
+        kept = kept if isinstance(kept, dict) and kept.get("key") == key else {"key": key}
     except (OSError, ValueError):
+        kept = {"key": key}
+    if what in kept:
+        return kept[what]
+    kept[what] = ask(pkg)
+    try:
+        save(cache, kept)
+    except OSError:
         pass
-    found = installed_version(pkg)
-    if found:
-        try:
-            save(cache, {"key": key, "version": found})
-        except OSError:
-            pass
-    return found
+    return kept[what]
+
+
+def live_version(pkg, data):
+    """The installed version now (see known())."""
+    return known(pkg, data, "version", installed_version)
 
 
 def parse(version):
@@ -154,7 +161,9 @@ def how_installed(pkg, data, sources_dir="/etc/apt"):
     """
     if (Path(data) / DIRS[pkg] / "installed-by-plugin").exists():
         return "plugin"
-    managed = dpkg_installed(pkg)
+    if not binary(pkg):
+        return "other"                       # not on this player: nothing to update, and no dpkg to ask
+    managed = known(pkg, data, "dpkg", dpkg_installed)
     return "apt" if managed and vendor_source(pkg, sources_dir) else "other"
 
 
