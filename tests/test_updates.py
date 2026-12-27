@@ -187,6 +187,27 @@ def test_apply_turns_the_daily_check_on_and_off(fpp):
     assert not (fpp.data / "updates.watching").exists()
 
 
+def test_no_daily_check_while_remote_buttons_is_off(fpp):
+    fpp.data.mkdir(parents=True, exist_ok=True)
+    fake_program(fpp, "cloudflared")
+    conf(fpp, RemoteButtonsEnabled="1", RemoteButtonsAccess="cloudflare")
+    fpp.run("apply.sh")
+    assert (fpp.data / "updates.watching").exists()
+    conf(fpp, RemoteButtonsEnabled="0", RemoteButtonsAccess="cloudflare")         # turned off
+    fpp.run("apply.sh")
+    assert "systemctl disable --now fpp-remote-buttons-updates.timer" in fpp.systemctl()
+    assert not (fpp.data / "updates.watching").exists()
+
+
+def test_the_check_itself_stands_down_while_off(player):
+    asked = []
+    player.conf(RemoteButtonsEnabled="0", RemoteButtonsAccess="tailscale")
+    assert updates.check(player.data, get=lambda *a, **k: asked.append(a)) is None and asked == []
+    player.conf(RemoteButtonsEnabled="1", RemoteButtonsAccess="tailscale")
+    (player.data / "restore-pending").touch()                                     # waiting for Turn back on
+    assert updates.check(player.data, get=lambda *a, **k: asked.append(a)) is None and asked == []
+
+
 def test_install_and_uninstall_handle_the_timer(fpp):
     fpp.run("fpp_install.sh")
     assert (fpp.units / "fpp-remote-buttons-updates.timer").exists()

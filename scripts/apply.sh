@@ -516,8 +516,8 @@ else
 fi
 
 # --- A newer Tailscale or cloudflared: a check once a day -------------------------------------
-# Only while Tailscale Funnel or Cloudflare Tunnel is the chosen way in and its program is on this
-# player, whoever installed it (remote_buttons/updates.py). A new choice, or the program appearing,
+# Only while Remote Buttons is on, Tailscale Funnel or Cloudflare Tunnel is the chosen way in, and its
+# program is on this player, whoever installed it (remote_buttons/updates.py). A new choice, or the program appearing,
 # checks straight away; otherwise the timer checks once a day.
 UPD_TIMER=fpp-remote-buttons-updates.timer
 upd_pkg=""
@@ -525,7 +525,7 @@ case "$ACCESS" in
     tailscale) command -v tailscale >/dev/null && upd_pkg=tailscale ;;
     cloudflare) command -v cloudflared >/dev/null && upd_pkg=cloudflared ;;
 esac
-if [ -n "$upd_pkg" ] && [ -z "$paused" ]; then
+if [ -n "$upd_pkg" ] && [ "$(enabled)" = "1" ]; then      # enabled: on, and not waiting for Turn back on
     if [ "$upd_pkg" != "$(cat "$DATA/updates.watching" 2>/dev/null)" ]; then
         put "$DATA/updates.watching" "$upd_pkg"
         systemctl enable --now "$UPD_TIMER" 2>/dev/null && log "updates: checking once a day for a newer $upd_pkg"

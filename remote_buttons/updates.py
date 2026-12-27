@@ -192,8 +192,11 @@ def vendor_source(pkg, sources_dir="/etc/apt"):
 
 
 def in_use(data, media):
-    """The program to check: the one the chosen way in uses, if it's on this player. Else None."""
+    """The program to check: the one the chosen way in uses, if it's on this player, while Remote
+    Buttons is on (the privacy notice says "while you use it"). Else None."""
     c = conf(media)
+    if c.get("RemoteButtonsEnabled") != "1" or (Path(data) / "restore-pending").exists():
+        return None
     pkg = WAY_IN.get(access(c))
     return pkg if pkg and binary(pkg) else None
 

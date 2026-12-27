@@ -1145,6 +1145,10 @@
     var days = x.latest_checked ? Math.floor((Date.now() / 1000 - x.latest_checked) / 86400) : null;
     var when = days === null ? '' : ' Checked ' + (days < 1 ? 'today' : days === 1 ? 'yesterday' : days + ' days ago') +
       '; it\'s checked once a day.';
+    if (state && !state.enabled) {          // the daily check runs only while Remote Buttons is on
+      when += ' Update checks are paused while Remote Buttons is off' +
+        (name === 'Tailscale' ? '; Tailscale stays installed and running.' : '.');
+    }
     var label = x.newer ? 'Update to ' + esc(x.latest) : 'Check for updates';
     if (x.how_installed === 'other') {
       html += '<div class="alert alert-warning small mt-2 mb-0">' + line + when + '<br>' + esc(name) + ' on this player wasn\'t installed by ' +
