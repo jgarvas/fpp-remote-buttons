@@ -430,15 +430,15 @@ def test_only_the_chosen_way_in_is_turned_on(ts):
 
 def test_while_fpp_is_stopped_the_page_and_funnel_wait_for_it(ts, tmp_path):
     # Item 10: the public page doesn't outlive the show. Units are part of fppd (systemd stops them
-    # with it); apply.sh never starts them while FPP is stopped, and turns Funnel off, but leaves the
-    # page enabled. It never stops them itself (see the next test).
+    # with it); apply.sh never starts them while FPP is stopped, stops one still running once FPP is
+    # down, and turns Funnel off, but leaves the page enabled. (Not while FPP is starting: next test.)
     ts.state(RUNNING, OURS_443)
     ts.active.touch()
     Path(f"{ts.active}.fppd-down").touch()
     ts.conf(RemoteButtonsAccess="tailscale", RemoteButtonsFunnel="1", RemoteButtonsEnabled="1")
     ts.run("apply.sh")
     calls = ts.systemctl()
-    assert "systemctl stop fpp-remote-buttons.service" not in calls
+    assert "systemctl stop fpp-remote-buttons.service" in calls
     assert "systemctl restart fpp-remote-buttons.service" not in calls
     assert not any(c.startswith("systemctl disable") and "fpp-remote-buttons.service" in c for c in calls)
     assert "Tailscale Funnel off while FPP is stopped" in (ts.media / "logs/plugin-fpp-remote-buttons.log").read_text()

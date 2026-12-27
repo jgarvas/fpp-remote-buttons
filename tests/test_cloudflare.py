@@ -544,3 +544,17 @@ def test_the_safety_switch_copies_them_to_the_log(tmp_path, caplog):
     with caplog.at_level("WARNING"):
         b.copy_tunnel_warnings(new=lambda d: ["Connection terminated"])
     assert "cloudflared: Connection terminated" in caplog.text
+
+
+def test_the_tunnel_is_stopped_once_fpp_is_down_but_not_while_it_starts(cf):
+    cf.token()
+    cf.active.touch()                                    # the tunnel (and everything) is running
+    cf.conf(RemoteButtonsAccess="cloudflare", RemoteButtonsCloudflare="1", RemoteButtonsEnabled="1")
+    Path(f"{cf.active}.fppd-activating").touch()          # still starting: left alone
+    cf.run("apply.sh")
+    assert f"systemctl stop {UNIT}" not in cf.systemctl()
+    Path(f"{cf.active}.fppd-activating").unlink()
+    Path(f"{cf.active}.fppd-down").touch()                # down for good: stopped, if systemd didn't
+    cf.run("apply.sh")
+    assert f"systemctl stop {UNIT}" in cf.systemctl()
+    assert "Cloudflare tunnel stopped while FPP is stopped" in cf.log()

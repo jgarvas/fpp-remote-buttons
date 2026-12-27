@@ -77,11 +77,13 @@ enabled() { if [ -z "$paused" ] && [ "$(setting RemoteButtonsEnabled)" = "1" ]; 
 write_banner() { (cd "$HERE" && as_fpp $(command -v timeout >/dev/null && echo timeout 20) python3 -m remote_buttons.banner "$DATA" "${ACCESS:-home}" "$(enabled)") >/dev/null 2>&1 || true; }
 trap write_banner EXIT
 # The button page, its public ways in and the tunnel run only while FPP does: their units are part of
-# fppd.service, so systemd stops them with it and starts them with it. This script only never starts
-# them while FPP is stopped, and never stops them because of FPP: fppd stays "activating" until every
-# plugin's postStart script has finished (up to 90 s), and a page stopped then never came back.
+# fppd.service, so systemd stops them with it and starts them with it. This script never starts them
+# while FPP is stopped (or stopping), and stops any still running once FPP is down for good (inactive
+# or failed), in case systemd didn't. It never stops them while fppd is "activating": that lasts until
+# every plugin's postStart script has finished (up to 90 s), and a page stopped then never came back.
 fppd_state() { systemctl is-active fppd.service 2>/dev/null; }
 fppd_stopped() { case "$(fppd_state)" in inactive|failed|deactivating|"") return 0 ;; esac; return 1; }
+fppd_down() { case "$(fppd_state)" in inactive|failed|"") return 0 ;; esac; return 1; }
 t() { if command -v timeout >/dev/null; then timeout "$@"; else shift; "$@"; fi; }   # bounded: a hung daemon can't hang this script
 
 # systemd ignores a change to a watched file while this script runs, and doesn't start it again
@@ -145,8 +147,12 @@ fi
 # --- The button page ---------------------------------------------------------------------
 applied="${DATA}/.applied"          # what was last applied; fpp_install.sh removes it to force a restart
 if [ "$(enabled)" = "1" ] && fppd_stopped; then
-    # Waits for FPP: not started here, but left enabled, so it starts with fppd (systemd stopped it
-    # with fppd already: PartOf).
+    # Waits for FPP: not started here, but left enabled, so it starts with fppd. systemd stops it with
+    # fppd (PartOf); if FPP is down and it's somehow still running, it's stopped here.
+    if fppd_down && systemctl is-active --quiet "$SERVICE"; then
+        systemctl stop "$SERVICE" 2>/dev/null
+        log "button page stopped while FPP is stopped; it starts again with FPP"
+    fi
     systemctl enable "$SERVICE" 2>/dev/null
 elif [ "$(enabled)" = "1" ]; then
     # Closed to the home network only with a tunnel chosen; it then listens on 127.0.0.1 (serve.py decides
@@ -486,8 +492,12 @@ BindReadOnlyPaths=${RESOLVED_STUB}:/etc/resolv.conf"
     systemctl daemon-reload
 }
 if [ "$want_cf" = "1" ] && fppd_stopped; then
-    # Waits for FPP, like the button page: not started here; systemd starts it with fppd.
-    :
+    # Waits for FPP, like the button page: not started here; systemd starts it with fppd, and stops it
+    # with fppd (PartOf). If FPP is down and it's somehow still running, it's stopped here.
+    if fppd_down && systemctl is-active --quiet "$CF_UNIT"; then
+        systemctl stop "$CF_UNIT" 2>/dev/null
+        log "Cloudflare tunnel stopped while FPP is stopped; it starts again with FPP"
+    fi
 elif [ "$want_cf" = "1" ] && command -v cloudflared >/dev/null && [ -s "$CF_DIR/token.env" ]; then
     sum="$(cksum < "$CF_DIR/token.env")"
     block_changed=""; cf_home_block && block_changed=1
