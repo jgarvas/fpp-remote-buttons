@@ -128,6 +128,16 @@ for unit in fpp-remote-buttons.service fpp-remote-buttons-cloudflared.service; d
     if systemctl is-enabled --quiet "$unit" 2>/dev/null; then systemctl reenable "$unit" 2>/dev/null; fi
 done
 
+# The banner's file lives in memory, in a folder of fpp's that systemd makes again at every boot.
+TMPFILES="${REMOTE_BUTTONS_TMPFILES_DIR:-/etc/tmpfiles.d}"
+RUN_DIR="${REMOTE_BUTTONS_RUN_DIR:-/run/fpp-remote-buttons}"
+if mkdir -p "$TMPFILES" && printf 'd %s 0755 fpp fpp -\n' "$RUN_DIR" > "$TMPFILES/fpp-remote-buttons.conf"; then
+    chmod 0644 "$TMPFILES/fpp-remote-buttons.conf"
+    systemd-tmpfiles --create "$TMPFILES/fpp-remote-buttons.conf" 2>/dev/null \
+        || { mkdir -p "$RUN_DIR" && chown fpp:fpp "$RUN_DIR" && chmod 0755 "$RUN_DIR"; } || true
+fi
+rm -f "$DATA/banner.txt" "$DATA/banner.txt.tmp"      # where older versions kept it, on the SD card
+
 # The banner relay (banner/RemoteButtonsBanner.cpp): a small library fppd loads, so the plugin can show
 # its messages in FPP's banner. Built here, as fpp, against the FPP on this player (FPP rebuilds it when
 # FPP itself is updated). Optional: if it can't be built, the plugin works the same without banners,

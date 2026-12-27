@@ -36,6 +36,7 @@ def player(tmp_path, monkeypatch):
     (apt / "sources.list.d").mkdir(parents=True)
     monkeypatch.setenv("REMOTE_BUTTONS_APT_DIR", str(apt))
     monkeypatch.setenv("REMOTE_BUTTONS_DPKG_INSTALLED", "")
+    monkeypatch.setenv("REMOTE_BUTTONS_RUN_DIR", str(data))        # the banner's folder in memory
 
     class P:
         pass

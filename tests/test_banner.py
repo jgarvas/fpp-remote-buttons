@@ -64,12 +64,33 @@ def test_a_turn_off_that_failed(tmp_path):
     assert "may still be public" in msg
 
 
-def test_written_in_one_step_and_only_when_it_changes(tmp_path):
+def test_written_in_one_step_and_only_when_it_changes(tmp_path, monkeypatch):
+    monkeypatch.setenv("REMOTE_BUTTONS_RUN_DIR", str(tmp_path))
     assert banner.write(tmp_path, ["one", "two\nlines"]) is True
     assert (tmp_path / "banner.txt").read_text() == "one\ntwo lines\n"
     assert banner.write(tmp_path, ["one", "two\nlines"]) is False
     assert banner.write(tmp_path, []) is True and (tmp_path / "banner.txt").read_text() == ""
     assert not (tmp_path / "banner.txt.tmp").exists()
+
+
+def test_the_banner_lives_in_memory_and_a_missing_folder_is_no_error(tmp_path, monkeypatch):
+    monkeypatch.delenv("REMOTE_BUTTONS_RUN_DIR", raising=False)
+    assert banner.run_dir() == Path("/run/fpp-remote-buttons")
+    monkeypatch.setenv("REMOTE_BUTTONS_RUN_DIR", str(tmp_path / "missing"))
+    assert banner.write(tmp_path, ["x"]) is False
+    src = (Path(__file__).parents[1] / "banner/RemoteButtonsBanner.cpp").read_text()
+    assert '"/run/fpp-remote-buttons/banner.txt"' in src and "O_NOFOLLOW" in src and "plugindata" not in src
+
+
+def test_install_makes_the_folder_at_boot_and_uninstall_removes_it(fpp, tmp_path):
+    fpp.data.mkdir(parents=True, exist_ok=True)
+    (fpp.data / "banner.txt").write_text("old\n")
+    assert fpp.run("fpp_install.sh").returncode == 0
+    conf = (tmp_path / "tmpfiles.d/fpp-remote-buttons.conf").read_text()
+    assert conf == f"d {fpp.run_dir} 0755 fpp fpp -\n"
+    assert not (fpp.data / "banner.txt").exists()                     # the old file on the SD card goes
+    assert fpp.run("fpp_uninstall.sh").returncode == 0
+    assert not (tmp_path / "tmpfiles.d/fpp-remote-buttons.conf").exists() and not fpp.run_dir.exists()
 
 
 def test_apply_writes_the_banner_however_it_ends(fpp):
@@ -78,10 +99,10 @@ def test_apply_writes_the_banner_however_it_ends(fpp):
     fpp.data.mkdir(parents=True, exist_ok=True)
     trip(fpp.data, manual=True)
     fpp.run("apply.sh")
-    assert "emergency button" in (fpp.data / "banner.txt").read_text()
+    assert "emergency button" in (fpp.run_dir / "banner.txt").read_text()
     (fpp.data / "breaker.json").write_text(json.dumps({"tripped": False}))
     fpp.run("apply.sh")
-    assert (fpp.data / "banner.txt").read_text() == ""
+    assert (fpp.run_dir / "banner.txt").read_text() == ""
 
 
 def test_fppd_is_asked_to_load_the_relay_only_once_it_is_built(tmp_path):

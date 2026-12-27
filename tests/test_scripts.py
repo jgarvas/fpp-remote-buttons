@@ -77,6 +77,9 @@ exec /usr/bin/install "${args[@]}"
     env = {**os.environ, "FPPDIR": str(fppdir), "REMOTE_BUTTONS_UNITDIR": str(units),
            # No systemd-resolved unless a test makes one (so a Linux machine running it can't change results).
            "REMOTE_BUTTONS_RESOLVED_STUB": str(tmp_path / "stub-resolv.conf"),
+           # The banner's folder in memory (/run on a player), and its tmpfiles.d entry.
+           "REMOTE_BUTTONS_RUN_DIR": str(tmp_path / "run"),
+           "REMOTE_BUTTONS_TMPFILES_DIR": str(tmp_path / "tmpfiles.d"),
            "PATH": f"{bin_}:{system_path()}"}
     for name in ("REMOTE_BUTTONS_CLOUDFLARED", "REMOTE_BUTTONS_TAILSCALE"):
         env.pop(name, None)
@@ -86,6 +89,8 @@ exec /usr/bin/install "${args[@]}"
     f = F()
     f.media, f.units, f.env, f.calls, f.active = media, units, env, calls, active
     f.data = media / "plugindata/fpp-remote-buttons"
+    f.run_dir = tmp_path / "run"
+    f.run_dir.mkdir()
 
     def run(script, **extra):
         out = subprocess.run(["bash", str(ROOT / "scripts" / script)], env={**env, **extra},

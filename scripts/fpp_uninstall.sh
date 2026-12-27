@@ -13,6 +13,9 @@ for unit in fpp-remote-buttons-apply.path fpp-remote-buttons-apply.timer fpp-rem
     rm -rf "${UNITDIR}/${unit}.d"     # the tunnel's home network block (apply.sh)
 done
 systemctl daemon-reload 2>/dev/null || true
+# The banner's folder in memory, and the entry that makes it at boot.
+rm -f "${REMOTE_BUTTONS_TMPFILES_DIR:-/etc/tmpfiles.d}/fpp-remote-buttons.conf"
+rm -rf "${REMOTE_BUTTONS_RUN_DIR:-/run/fpp-remote-buttons}"
 # The Tailscale firewall block (apply.sh), if it was on: other Tailscale devices can open FPP again.
 for ipt in iptables ip6tables; do
     command -v "$ipt" >/dev/null || continue

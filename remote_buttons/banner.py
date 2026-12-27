@@ -3,7 +3,8 @@
 scripts/apply.sh runs this (as fpp) every time it finishes, so the banner follows every change it
 applies: a trip of the safety switch or the emergency button, one coming back by itself, Turn back on,
 and a newer Tailscale or cloudflared (remote_buttons/updates.py, which also rewrites it after its check).
-It writes plugindata/fpp-remote-buttons/banner.txt, one message per line, and the banner relay that
+It writes /run/fpp-remote-buttons/banner.txt (in memory: fppd reads it on its main loop, never from
+the SD card; scripts/fpp_install.sh makes the folder, for fpp), one message per line, and the banner relay that
 fppd loads (banner/RemoteButtonsBanner.cpp) shows each line, with a button to the plugin's page.
 An empty file means no banner. Writing it needs no network.
 
@@ -61,17 +62,25 @@ def messages(data, access, enabled):
     return out
 
 
+def run_dir():
+    return Path(os.environ.get("REMOTE_BUTTONS_RUN_DIR", "/run/fpp-remote-buttons"))   # tests point this elsewhere
+
+
 def write(data, lines):
-    """Replaces banner.txt in one step, so the relay never reads half a file."""
-    path = Path(data) / "banner.txt"
+    """Replaces banner.txt in one step, so the relay never reads half a file. False if unchanged, or
+    if the folder isn't there (no banner then, as without the relay)."""
+    path = run_dir() / "banner.txt"
     text = "".join(line.replace("\n", " ") + "\n" for line in lines)
     if read(path, 4000) == text.strip() and path.exists():
         return False
     tmp = path.with_name(path.name + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
-    with os.fdopen(fd, "w") as f:
-        f.write(text)
-    os.replace(tmp, path)
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except OSError:
+        return False
     return True
 
 
