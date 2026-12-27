@@ -115,6 +115,7 @@ class Breaker:
         self.last_cpu = self.last_time = None
         self.port = None                        # the button page's port, set by serve.py: turns on the tunnel check
         self.tunnel_seen = None                 # the tunnel's last state, logged when it changes
+        self.data_dir = Path(data_dir)
 
     # Counting
 
@@ -253,6 +254,15 @@ class Breaker:
                        "then click Make public on the Remote access tab.")
         return "tripped"
 
+    def copy_tunnel_warnings(self, new=None):
+        """cloudflared's new warnings, into the plugin's log (and so FPP's Support Zip). Only while
+        the tunnel check is on (the button page knows its port)."""
+        from . import cfctl
+        if self.port is None:
+            return
+        for line in (new or cfctl.new_warnings)(self.data_dir):
+            log.warning("cloudflared: %s", line)
+
     def run(self, stop=None):
         n = 0
         while not (stop and stop.is_set()):
@@ -267,3 +277,7 @@ class Breaker:
                     self.check_tunnel()
                 except Exception:
                     log.exception("Cloudflare tunnel check failed")
+                try:
+                    self.copy_tunnel_warnings()
+                except Exception:
+                    log.exception("couldn't copy the Cloudflare tunnel's warnings")

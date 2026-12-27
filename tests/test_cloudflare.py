@@ -471,3 +471,62 @@ def test_closing_the_home_network_restarts_the_page(cf):
     cf.conf(RemoteButtonsEnabled="1", RemoteButtonsAccess="home", RemoteButtonsHomeNetwork="closed")
     cf.run("apply.sh")                                   # no tunnel: the setting doesn't apply, open again
     assert cf.systemctl().count("systemctl restart fpp-remote-buttons.service") == before + 2
+
+
+# cloudflared's warnings go to the plugin's log (and so FPP's Support Zip)
+
+class FakeJournal:
+    def __init__(self):
+        self.entries, self.asked = [], []
+
+    def add(self, msg, priority=4):
+        self.entries.append({"__CURSOR": f"c{len(self.entries)}", "MESSAGE": msg, "PRIORITY": str(priority)})
+
+    def run(self, args, **kw):
+        self.asked.append(args)
+        if "--after-cursor" in args:
+            n = int(args[args.index("--after-cursor") + 1][1:]) + 1
+            rows = self.entries[n:]
+        elif "--since" in args:
+            rows = self.entries
+        else:
+            rows = self.entries[-1:]
+        return type("R", (), {"stdout": "".join(json.dumps(r) + "\n" for r in rows), "returncode": 0})
+
+
+def test_new_warnings_are_read_once_from_where_the_last_read_stopped(tmp_path, monkeypatch):
+    j = FakeJournal()
+    monkeypatch.setattr(cfctl.subprocess, "run", j.run)
+    j.add("old warning from before")
+    assert cfctl.new_warnings(tmp_path) == []                    # the first look only notes the place
+    j.add("Connection terminated", 3)
+    j.add("Registered tunnel connection", 6)                     # info: not copied
+    j.add("Retrying connection in up to 2s", 4)
+    assert cfctl.new_warnings(tmp_path) == ["Connection terminated", "Retrying connection in up to 2s"]
+    assert cfctl.new_warnings(tmp_path) == []                    # nothing twice
+    for i in range(30):
+        j.add(f"failure {i}", 3)
+    got = cfctl.new_warnings(tmp_path)
+    assert len(got) == 21 and got[0] == "failure 0" and got[-1].startswith("(and 10 more; see: journalctl")
+
+
+def test_an_empty_journal_notes_the_time_so_the_first_warnings_are_kept(tmp_path, monkeypatch):
+    j = FakeJournal()                                            # after a boot: nothing logged yet
+    monkeypatch.setattr(cfctl.subprocess, "run", j.run)
+    assert cfctl.new_warnings(tmp_path) == []
+    assert (tmp_path / "cloudflare/journal.cursor").read_text().startswith("since:")
+    j.add("Connection terminated", 3)
+    assert cfctl.new_warnings(tmp_path) == ["Connection terminated"]
+    assert "--since" in j.asked[-1]
+    assert cfctl.new_warnings(tmp_path) == [] and "--after-cursor" in j.asked[-1]
+
+
+def test_the_safety_switch_copies_them_to_the_log(tmp_path, caplog):
+    from remote_buttons.breaker import Breaker
+    b = Breaker(tmp_path, lambda: {})
+    b.copy_tunnel_warnings(new=lambda d: ["should not be asked"])  # the tunnel check is off: nothing
+    assert "cloudflared:" not in caplog.text
+    b.port = 8098
+    with caplog.at_level("WARNING"):
+        b.copy_tunnel_warnings(new=lambda d: ["Connection terminated"])
+    assert "cloudflared: Connection terminated" in caplog.text

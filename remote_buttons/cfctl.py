@@ -18,6 +18,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 import sys
 from pathlib import Path
 
@@ -162,6 +163,51 @@ def last_problem():
         return None
     lines = [line.strip() for line in out.splitlines() if line.strip() and not line.startswith("-- ")]
     return lines[-1][-300:] if lines else None
+
+
+def new_warnings(data_dir, limit=20):
+    """cloudflared's warnings and errors since the last call, from the system journal, so they can be
+    copied to the plugin's log (FPP's Support Zip has that, not the journal). The place reached is
+    kept in <data>/cloudflare/journal.cursor; the first call only notes where the journal ends (or,
+    with nothing in it yet, the time: FPP keeps the journal in memory, so it's empty after a boot). At most
+    `limit` lines, so a tunnel that keeps failing can't flood the log; the rest are counted."""
+    cursor_file = Path(data_dir) / "cloudflare" / "journal.cursor"
+    try:
+        cursor = cursor_file.read_text().strip()
+    except OSError:
+        cursor = ""
+    args = ["journalctl", "-u", UNIT, "-o", "json", "--no-pager"]
+    if cursor.startswith("since:"):
+        args += ["--since", "@" + cursor[6:]]
+    elif cursor:
+        args += ["--after-cursor", cursor]
+    else:
+        args += ["-n", "1"]
+    started = int(time.time())
+    try:
+        out = subprocess.run(args, capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    found, last = [], None
+    for line in out.splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        last = entry.get("__CURSOR") or last
+        msg = entry.get("MESSAGE")
+        if cursor and isinstance(msg, str) and msg.strip() and str(entry.get("PRIORITY", "6")) in "01234":
+            found.append(msg.strip()[:300])
+    keep = last or (cursor or f"since:{started}")
+    if keep != cursor:
+        try:
+            cursor_file.parent.mkdir(parents=True, exist_ok=True)
+            cursor_file.write_text(keep + "\n")
+        except OSError:
+            pass
+    if len(found) > limit:
+        found = found[:limit] + [f"(and {len(found) - limit} more; see: journalctl -u {UNIT})"]
+    return found
 
 
 def decode_token(raw):
