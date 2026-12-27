@@ -25,7 +25,6 @@ from remote_buttons import updates
 
 UNIT = "fpp-remote-buttons-cloudflared.service"
 INSTALL_JOB = "fpp-remote-buttons-cf-install.service"
-LOCAL_HOSTS = ("127.0.0.1", "localhost", "[::1]")
 TOKEN = re.compile(r"eyJ[A-Za-z0-9+/_=-]{40,}")
 # cloudflared's local status address (its --metrics flag in the unit): 127.0.0.1 only, outside the
 # 20241-20245 range a cloudflared of the owner's own picks by default.

@@ -1,7 +1,6 @@
 """The install, apply and uninstall scripts, run against a fake FPP layout with systemctl stubbed."""
 import json
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path

@@ -12,7 +12,7 @@ sys.path[:0] = [str(Path(__file__).parent), str(Path(__file__).parents[1])]
 from fake_fpp import FakeFPP  # noqa: E402
 from remote_buttons import create_app  # noqa: E402
 from remote_buttons.actions import ALLOWED_COMMANDS, is_allowed  # noqa: E402
-from remote_buttons.pins import COOKIE, hash_pin  # noqa: E402
+from remote_buttons.pins import hash_pin  # noqa: E402
 
 ROOT = Path(__file__).parents[1]
 OWNER, FAMILY, NEIGHBOR = "o" * 43, "f" * 43, "n" * 43
@@ -463,7 +463,6 @@ def test_hourly_limit_per_person(build, fpp):
 
 
 def test_friendly_wait_times():
-    import pytest as _p
     from remote_buttons.relay import wait_text
     assert wait_text(1) == "1 second" and wait_text(45) == "45 seconds" and wait_text(100) == "about 2 minutes"
 

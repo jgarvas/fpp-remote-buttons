@@ -4,7 +4,6 @@ Only these routes exist. Everything else, including any wrong token, is a 404.
 """
 import hmac
 import logging
-from datetime import datetime
 import math
 import os
 import secrets

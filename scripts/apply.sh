@@ -97,8 +97,8 @@ fpp_port() { [ "$1" -le 1024 ] || [ "$1" = 4200 ] || { [ "$1" -ge 32320 ] && [ "
 # The button page itself answers on this port, and not FPP or anything else: its /rb-owner/alive
 # answers only on this player, with the key it writes at each start (read again each try).
 button_page_answers() {
-    local i key
-    for i in 1 2 3 4 5 6 7 8; do
+    local _ key
+    for _ in 1 2 3 4 5 6 7 8; do
         key="$(cat "$DATA/owner.key" 2>/dev/null)"
         curl -s -m 3 -H "X-Remote-Buttons-Owner: $key" "http://127.0.0.1:$1/rb-owner/alive" 2>/dev/null | grep -qx ok && return 0
         sleep 1
@@ -172,7 +172,6 @@ out_file() {  # an output file in <dir> the settings page (user fpp) can read
     fpp_dir "$1"
     as_fpp /bin/sh -c 'rm -f "$1" && umask 077 && : > "$1"' out_file "$1/$2"
 }
-ts_file() { out_file "$TS_DIR" "$1"; }
 job() {       # run a long step as its own job, so it outlives this script; output to a file in <dir>
     local name="$1" dir="$2" out="$3"; shift 3
     out_file "$dir" "$out"
@@ -374,7 +373,7 @@ if command -v tailscale >/dev/null; then
     ts_now=""
     if [ "$want_funnel" = "1" ]; then
         ts_now="$(ts_state)"
-        for try in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+        for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
             case "$ts_now" in ""|NoState|Starting) sleep "${REMOTE_BUTTONS_TS_WAIT:-2}"; ts_now="$(ts_state)" ;; *) break ;; esac
         done
         case "$ts_now" in
@@ -413,7 +412,7 @@ if command -v tailscale >/dev/null; then
         systemctl stop fpp-remote-buttons-ts-funnel.service 2>/dev/null
         mine="$(py ours "$PORT") $(cat "$TS_DIR/funnel.port" 2>/dev/null)"
         for https in $(echo $mine | tr ' ' '\n' | sort -u); do
-            for try in 1 2 3; do
+            for _ in 1 2 3; do
                 if t 20 tailscale funnel --https="$https" off >/dev/null 2>&1; then
                     log "Tailscale Funnel off${safety:-} (https port $https)"; break
                 fi

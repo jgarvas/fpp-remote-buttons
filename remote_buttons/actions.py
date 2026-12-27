@@ -4,16 +4,16 @@ Risk decides what the editor warns about and when a profile's PIN is asked:
   SAFE     announcements, pause, resume
   CAUTION  anything that changes or ends the show; asks for the PIN if the profile has one
            (the emergency off button goes only in profiles that have one)
-  BLOCKED  never allowed behind a link, whatever the settings say (FPP commands not in ALLOWED_COMMANDS)
+
+FPP commands not in ALLOWED_COMMANDS are never allowed behind a link, whatever the settings say.
 """
-import re
 import time
 from pathlib import Path
 
 from . import tapestop
 from .fpp import FPPError
 
-SAFE, CAUTION, BLOCKED = "safe", "caution", "blocked"
+SAFE, CAUTION = "safe", "caution"
 
 # The only FPP commands a button may run: ones that drive the show itself. Anything else is refused,
 # including commands that run other commands (If, Trigger Command Preset...), which could reach Reboot or

@@ -200,7 +200,6 @@ def test_unwritable_log_falls_back(tmp_path, monkeypatch):
 def _serve_once(options, headers, source="127.0.0.1"):
     """Runs the real waitress server with our options and returns what the app saw."""
     import http.client
-    import socket
     from waitress.server import create_server
 
     def app(environ, start_response):
@@ -332,7 +331,6 @@ def test_guess_limits_follow_settings(fpp, tmp_path):
 
 def test_big_uploads_and_headers_are_refused_before_they_are_read():
     from remote_buttons.serve import waitress_options
-    import http.client
     import threading
     from waitress.server import create_server
     seen = []
