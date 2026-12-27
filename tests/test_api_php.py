@@ -1,5 +1,6 @@
 """The owner's API (api.php), run under PHP with FPP's helpers stubbed (tests/php/harness.php)."""
 import json
+import os
 import time
 import shutil
 import stat
@@ -32,11 +33,11 @@ def media(tmp_path):
     return tmp_path
 
 
-def call(media, callback, body=None, server=None):
+def call(media, callback, body=None, server=None, env=None):
     out = subprocess.run(
         ["php", str(ROOT / "tests/php/harness.php"), str(media), str(ROOT), sys.executable,
          callback, json.dumps(body) if body is not None else "", json.dumps(server or {})],
-        capture_output=True, text=True, timeout=60)
+        capture_output=True, text=True, timeout=60, env={**os.environ, **(env or {})})
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)
 
@@ -55,6 +56,11 @@ def test_fresh_install_state(media):
     s = call(media, "fppremotebuttonsState")
     assert s["ok"] and s["links"] == [] and not s["enabled"] and s["port"] == 8098
     assert not s["pushover"] and s["settings"]["title"] == "Remote Buttons"
+
+
+def test_state_says_fpps_mode(media):
+    assert call(media, "fppremotebuttonsState")["fpp_mode"] == "player"          # FPP didn't say: a player
+    assert call(media, "fppremotebuttonsState", env={"TEST_FPP_MODE": "remote"})["fpp_mode"] == "remote"
 
 
 def test_new_people_get_tokens_made_on_the_server(media):

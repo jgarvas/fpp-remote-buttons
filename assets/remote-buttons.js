@@ -182,6 +182,13 @@
     } else {
       add('done', 'Remote Buttons is on (switch above), and people can use their buttons.');
     }
+    if (state.fpp_mode === 'remote') {
+      // Review follow-up: Remote mode isn't supported yet. The show's player runs the show, so pause and
+      // stop pressed here do nothing to it, and the plugin can't see an announcement start.
+      add('warn', '<b>This FPP is in Remote mode.</b> Remote Buttons is meant for the show\'s main player (FPP in Player mode). ' +
+          'Here, announcements play, but the plugin can\'t tell when they start, and pause and stop don\'t apply to the show. ' +
+          'Install Remote Buttons on your player instead.');
+    }
     var n = draft.buttons.length;
     if (n) { add('done', n + ' button' + (n === 1 ? '' : 's') + '.', 'buttons', 'Buttons'); }
     else { add('todo', 'Add at least one button.', 'buttons', 'Buttons'); }

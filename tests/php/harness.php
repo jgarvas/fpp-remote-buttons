@@ -8,6 +8,7 @@ define('FPPREMOTEBUTTONS_PYTHON', $python);
 if (getenv('TEST_FPP_URL')) { define('FPPREMOTEBUTTONS_FPP_URL', getenv('TEST_FPP_URL')); }
 $settings = array('mediaDirectory' => $media, 'pluginDirectory' => dirname($pluginDir),
                   'logDirectory' => "$media/logs", 'configDirectory' => "$media/config");
+if (getenv('TEST_FPP_MODE')) { $settings['fppMode'] = getenv('TEST_FPP_MODE'); }
 
 function json($data) { return json_encode($data); }
 function ReadSettingFromFile($key, $plugin) {

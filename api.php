@@ -219,6 +219,9 @@ function fppremotebuttonsStateData() {
         'running' => $active === 'active',
         // The button page runs only while FPP does (its unit is part of fppd.service).
         'fppd' => trim((string)shell_exec('systemctl is-active fppd.service 2>/dev/null')) === 'active',
+        // FPP's mode: the plugin is for the show's player. In Remote mode announcements play, but it can't
+        // see them start, and pause and stop don't apply (the player runs the show).
+        'fpp_mode' => isset($GLOBALS['settings']['fppMode']) ? (string)$GLOBALS['settings']['fppMode'] : 'player',
         'dismissed' => (object)fppremotebuttonsRead('ui.json', array()),
         // After a Reinstall or an FPP OS upgrade: waiting for "Turn back on" (scripts/apply.sh).
         'restore_pending' => file_exists(fppremotebuttonsPath('restore-pending')),
