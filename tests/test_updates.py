@@ -196,14 +196,14 @@ def test_install_and_uninstall_handle_the_timer(fpp):
 
 # pkg-update.sh: a copy something else installed is updated only from the vendor's package source.
 
-def run_update(tmp_path, pkg, installed_by_plugin=False, dpkg_installed=True, source=None):
+def run_update(tmp_path, pkg, installed_by_plugin=False, dpkg_installed=True, source=None, status="install ok installed"):
     bin_, data = tmp_path / "bin", tmp_path / "data"
     bin_.mkdir()
     data.mkdir()
     if installed_by_plugin:
         (data / "installed-by-plugin").touch()
     calls = tmp_path / "calls"
-    (bin_ / "dpkg-query").write_text("#!/bin/bash\n" + ("case \"$*\" in *Status*) printf 'install ok installed';; *) printf '1.0';; esac\n"
+    (bin_ / "dpkg-query").write_text("#!/bin/bash\n" + (f"case \"$*\" in *Status*) printf '{status}';; *) printf '1.0';; esac\n"
                                                         if dpkg_installed else "exit 1\n"))
     for name in ("apt-get", "systemctl"):
         (bin_ / name).write_text(f'#!/bin/bash\necho "{name} $*" >> "{calls}"\n')
@@ -221,6 +221,12 @@ def run_update(tmp_path, pkg, installed_by_plugin=False, dpkg_installed=True, so
     out = subprocess.run(["bash", str(tmp_path / "pkg-update.sh"), pkg, str(data)], capture_output=True, text=True,
                          env={**os.environ, "PATH": f"{bin_}:/usr/bin:/bin"}, timeout=30)
     return out, (calls.read_text() if calls.exists() else "")
+
+
+def test_a_removed_package_with_config_left_counts_as_not_installed(tmp_path):
+    out, calls = run_update(tmp_path, "cloudflared", source="deb https://pkg.cloudflare.com/cloudflared any main\n",
+                            status="deinstall ok config-files")
+    assert out.returncode == 1 and "wasn't installed from a package" in out.stdout and "apt-get" not in calls
 
 
 def test_update_refuses_a_copy_not_installed_from_a_package(tmp_path):

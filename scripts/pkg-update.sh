@@ -15,7 +15,10 @@ case "$PKG" in
     *) echo "Unknown package: $PKG"; exit 2 ;;
 esac
 if [ ! -f "$DIR/installed-by-plugin" ]; then
-    if ! dpkg-query -W -f='${Status}' "$PKG" 2>/dev/null | grep -q "installed$"; then
+    # Read the status first: piped into grep -q under pipefail, dpkg-query could be cut off (SIGPIPE)
+    # and the pipeline fail, wrongly refusing a packaged copy.
+    status="$(dpkg-query -W -f='${Status}' "$PKG" 2>/dev/null || true)"
+    if [ "${status##* }" != installed ]; then          # "install ok installed", "hold ok installed"
         echo "$PKG on this player ($(command -v "$PKG" || echo "not found")) wasn't installed from a package, so it can't be updated here. Update it the way it was installed."
         exit 1
     fi
