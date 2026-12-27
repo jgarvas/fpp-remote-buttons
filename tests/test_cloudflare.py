@@ -321,6 +321,7 @@ def test_a_tunnel_that_wont_stop_is_reported_and_tried_again(cf, tmp_path):
     cf.token()
     cf.active.touch()
     Path(f"{cf.active}.stop-fails").touch()
+    Path(f"{cf.active}.stopped.fpp-remote-buttons-apply-retry.timer").touch()   # no retry on its way yet
     cf.conf(RemoteButtonsCloudflare="1", RemoteButtonsEnabled="1")
     (cf.data / "breaker.json").write_text(json.dumps({"tripped": True}))
     cf.run("apply.sh")
@@ -329,6 +330,17 @@ def test_a_tunnel_that_wont_stop_is_reported_and_tried_again(cf, tmp_path):
     Path(f"{cf.active}.stop-fails").unlink()
     cf.run("apply.sh")
     assert not (cf.cf_dir / "stop.err").exists() and "Cloudflare tunnel off by the safety switch" in cf.log()
+
+
+def test_a_retry_already_on_its_way_isnt_asked_for_again(cf, tmp_path):
+    cf.token()
+    cf.active.touch()                                    # every unit runs, the retry timer included
+    Path(f"{cf.active}.stop-fails").touch()
+    cf.conf(RemoteButtonsCloudflare="1", RemoteButtonsEnabled="1")
+    (cf.data / "breaker.json").write_text(json.dumps({"tripped": True}))
+    cf.run("apply.sh")
+    assert not any("--unit=fpp-remote-buttons-apply-retry" in c for c in cf.calls_of("systemd-run"))
+    assert "couldn't schedule a retry" not in cf.log()
 
 
 def test_uninstall_leaves_cloudflared_that_has_a_service_of_its_own(cf, tmp_path):

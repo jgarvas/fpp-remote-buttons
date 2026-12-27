@@ -429,15 +429,16 @@ def test_only_the_chosen_way_in_is_turned_on(ts):
 
 
 def test_while_fpp_is_stopped_the_page_and_funnel_wait_for_it(ts, tmp_path):
-    # Item 10: the public page doesn't outlive the show. Units are part of fppd; apply.sh never
-    # starts them while FPP is stopped, and turns Funnel off, but leaves the page enabled.
+    # Item 10: the public page doesn't outlive the show. Units are part of fppd (systemd stops them
+    # with it); apply.sh never starts them while FPP is stopped, and turns Funnel off, but leaves the
+    # page enabled. It never stops them itself (see the next test).
     ts.state(RUNNING, OURS_443)
     ts.active.touch()
     Path(f"{ts.active}.fppd-down").touch()
     ts.conf(RemoteButtonsAccess="tailscale", RemoteButtonsFunnel="1", RemoteButtonsEnabled="1")
     ts.run("apply.sh")
     calls = ts.systemctl()
-    assert "systemctl stop fpp-remote-buttons.service" in calls
+    assert "systemctl stop fpp-remote-buttons.service" not in calls
     assert "systemctl restart fpp-remote-buttons.service" not in calls
     assert not any(c.startswith("systemctl disable") and "fpp-remote-buttons.service" in c for c in calls)
     assert "Tailscale Funnel off while FPP is stopped" in (ts.media / "logs/plugin-fpp-remote-buttons.log").read_text()
@@ -445,6 +446,21 @@ def test_while_fpp_is_stopped_the_page_and_funnel_wait_for_it(ts, tmp_path):
     ts.state(RUNNING)
     ts.run("apply.sh")
     assert any("--unit=fpp-remote-buttons-ts-funnel" in c for c in ts.calls_of("systemd-run"))
+
+
+def test_while_fpp_is_still_starting_the_page_and_funnel_come_up(ts, tmp_path):
+    # Item 10 again: fppd stays "activating" while other plugins' postStart scripts run. The page
+    # (started with fppd) wrote page-started, which ran apply.sh: it must not stop the page then.
+    ts.state(RUNNING)
+    Path(f"{ts.active}.fppd-activating").touch()
+    ts.conf(RemoteButtonsAccess="tailscale", RemoteButtonsFunnel="1", RemoteButtonsEnabled="1")
+    ts.run("apply.sh")
+    calls = ts.systemctl()
+    assert "systemctl stop fpp-remote-buttons.service" not in calls
+    assert "systemctl restart fpp-remote-buttons.service" in calls
+    assert any("--unit=fpp-remote-buttons-ts-funnel" in c for c in ts.calls_of("systemd-run"))
+    assert any("--unit=fpp-remote-buttons-apply-retry --on-active=30" in c for c in ts.calls_of("systemd-run"))
+    assert "while FPP is stopped" not in (ts.media / "logs/plugin-fpp-remote-buttons.log").read_text()
 
 
 def test_public_off_removes_only_our_funnel_entry(ts):

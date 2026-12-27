@@ -76,21 +76,25 @@ enabled() { if [ -z "$paused" ] && [ "$(setting RemoteButtonsEnabled)" = "1" ]; 
 # again (exec, below) writes it at its own end.
 write_banner() { (cd "$HERE" && as_fpp $(command -v timeout >/dev/null && echo timeout 20) python3 -m remote_buttons.banner "$DATA" "${ACCESS:-home}" "$(enabled)") >/dev/null 2>&1 || true; }
 trap write_banner EXIT
-# The button page, its public ways in and the tunnel run only while FPP does (their units are part of
-# fppd.service, so they stop and start with it). While FPP is stopped they're stopped but stay enabled.
-fppd_up() { systemctl is-active --quiet fppd.service; }
+# The button page, its public ways in and the tunnel run only while FPP does: their units are part of
+# fppd.service, so systemd stops them with it and starts them with it. This script only never starts
+# them while FPP is stopped, and never stops them because of FPP: fppd stays "activating" until every
+# plugin's postStart script has finished (up to 90 s), and a page stopped then never came back.
+fppd_state() { systemctl is-active fppd.service 2>/dev/null; }
+fppd_stopped() { case "$(fppd_state)" in inactive|failed|deactivating|"") return 0 ;; esac; return 1; }
 t() { if command -v timeout >/dev/null; then timeout "$@"; else shift; "$@"; fi; }   # bounded: a hung daemon can't hang this script
 
 # systemd ignores a change to a watched file while this script runs, and doesn't start it again
 # afterwards. So note what it read, and at the end run again if anything changed meanwhile: an
 # emergency off pressed a second after a settings change still takes effect.
-inputs() { cat "$CONF" "$DATA/breaker.json" 2>/dev/null | cksum; [ -f "$DATA/restore-pending" ] && echo paused; }
+inputs() { cat "$CONF" "$DATA/breaker.json" "$DATA/page-started" 2>/dev/null | cksum; [ -f "$DATA/restore-pending" ] && echo paused; }
 inputs_at_start="$(inputs)"
 # A turn-off that failed is tried again in a minute, and the Remote access tab says so meanwhile.
 # --no-block: the retry unit only queues the run and ends, so when that run fails too and asks again,
 # the name is free (with a blocking start it was still running, systemd refused, and it never retried).
-retry_later() {
-    systemd-run --quiet --collect --unit=fpp-remote-buttons-apply-retry --on-active=60 \
+retry_later() {   # [seconds, default 60]
+    systemctl is-active --quiet fpp-remote-buttons-apply-retry.timer 2>/dev/null && return 0   # one is on its way
+    systemd-run --quiet --collect --unit=fpp-remote-buttons-apply-retry --on-active="${1:-60}" \
         systemctl --no-block start fpp-remote-buttons-apply.service 2>/dev/null \
         || log "couldn't schedule a retry (systemd-run refused); the 15-minute backstop runs this again"
 }
@@ -140,12 +144,9 @@ fi
 
 # --- The button page ---------------------------------------------------------------------
 applied="${DATA}/.applied"          # what was last applied; fpp_install.sh removes it to force a restart
-if [ "$(enabled)" = "1" ] && ! fppd_up; then
-    # Waits for FPP: stopped, but left enabled, so it starts again with fppd.
-    if systemctl is-active --quiet "$SERVICE"; then
-        systemctl stop "$SERVICE" 2>/dev/null
-        log "button page stopped while FPP is stopped; it starts again with FPP"
-    fi
+if [ "$(enabled)" = "1" ] && fppd_stopped; then
+    # Waits for FPP: not started here, but left enabled, so it starts with fppd (systemd stopped it
+    # with fppd already: PartOf).
     systemctl enable "$SERVICE" 2>/dev/null
 elif [ "$(enabled)" = "1" ]; then
     # Closed to the home network only with a tunnel chosen; it then listens on 127.0.0.1 (serve.py decides
@@ -361,7 +362,7 @@ if command -v tailscale >/dev/null; then
         want_funnel=0
         safety=" because Remote Buttons is off"
     fi
-    if [ "$want_funnel" = "1" ] && ! fppd_up; then
+    if [ "$want_funnel" = "1" ] && fppd_stopped; then
         want_funnel=0
         safety=" while FPP is stopped"
     fi
@@ -484,12 +485,9 @@ BindReadOnlyPaths=${RESOLVED_STUB}:/etc/resolv.conf"
     fi
     systemctl daemon-reload
 }
-if [ "$want_cf" = "1" ] && ! fppd_up; then
-    # Waits for FPP, like the button page: stopped but left enabled, so it starts again with fppd.
-    if systemctl is-active --quiet "$CF_UNIT"; then
-        systemctl stop "$CF_UNIT" 2>/dev/null
-        log "Cloudflare tunnel stopped while FPP is stopped; it starts again with FPP"
-    fi
+if [ "$want_cf" = "1" ] && fppd_stopped; then
+    # Waits for FPP, like the button page: not started here; systemd starts it with fppd.
+    :
 elif [ "$want_cf" = "1" ] && command -v cloudflared >/dev/null && [ -s "$CF_DIR/token.env" ]; then
     sum="$(cksum < "$CF_DIR/token.env")"
     block_changed=""; cf_home_block && block_changed=1
@@ -575,6 +573,9 @@ else
     fi
 fi
 
+# FPP still starting or stopping: look again in 30 s, so the page and the way in follow however it
+# ends, however long other plugins' start scripts take.
+case "$(fppd_state)" in activating|deactivating) [ "$(enabled)" = "1" ] && retry_later 30 ;; esac
 # The banner, before the last look for changes: a change made while it's written (a second or more)
 # is then still seen. The EXIT trap stays only for a run that ends early.
 write_banner

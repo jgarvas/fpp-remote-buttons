@@ -58,8 +58,11 @@ case "$1" in
   disable) if [ "$2" = --now ] && [ ! -f "{active}.stop-fails" ]; then touch "{active}.stopped.${{last}}"; fi ;;
   start|restart|enable) rm -f "{active}.stopped.${{last}}" ;;
 esac
-# fppd runs unless a test stops FPP (active.fppd-down).
-if [ "$1" = is-active ] && [ "$last" = fppd.service ]; then [ ! -f "{active}.fppd-down" ]; exit; fi
+# fppd runs unless a test stops FPP (active.fppd-down) or it's still starting (active.fppd-activating).
+if [ "$1" = is-active ] && [ "$last" = fppd.service ]; then
+  if [ -f "{active}.fppd-down" ]; then s=inactive; elif [ -f "{active}.fppd-activating" ]; then s=activating; else s=active; fi
+  [ "$2" = --quiet ] || echo "$s"; [ "$s" = active ]; exit
+fi
 case "$1" in is-active|is-enabled) [ -f "{active}" ] && [ ! -f "{active}.stopped.${{last}}" ] ;; *) exit 0 ;; esac
 ''')
     # install(1) with owner flags needs root; keep the copy and the mode, drop the owner.
