@@ -67,6 +67,9 @@ buttons on their link.
 ## Requirements
 
 - FPP 10.0 or later (any 10.x), on a Raspberry Pi or other FPP OS player.
+- Install it on the show's main player (FPP in Player mode). Players in Remote mode aren't
+  supported yet: there, announcements play but the plugin can't see them start, and pause and stop
+  don't apply.
 - To reach the buttons off your home network, or let others use them, one of:
   - a free [Tailscale](https://tailscale.com) account (no domain needed), **or**
   - a free [Cloudflare](https://www.cloudflare.com) account with a domain that uses Cloudflare,
@@ -186,6 +189,13 @@ stays loaded and the first press after a quiet spell isn't a second or two slowe
 single-core player, that first press could otherwise play a plain announcement instead). It costs
 well under 1% of one core, at low priority; in our tests the show wasn't slowed, even on a single
 core. You can turn it off to save that, at the cost of a slower first press.
+
+Why it helps: a tape stop starts by running `ffmpeg` to read the song. `ffmpeg` and the libraries
+it uses to read audio live on the SD card, which is slow. Linux keeps a copy of recently used files
+in spare memory, which is many times faster, but drops what hasn't been used for a while. The short
+read every 4 minutes keeps `ffmpeg` in that memory, so a press starts it from memory instead of the
+SD card. Reading the song took 0.3 s instead of 2.4 s on a Raspberry Pi 4, and 2.2 s instead of
+4 s on a BeagleBone Black ([PERFORMANCE.md](PERFORMANCE.md)).
 
 FPP can't slow its own playback down, so the plugin makes the slowdown and the spin-up itself:
 it reads the stretch of the song around the stopping point with `ffmpeg` (part of FPP OS) and
@@ -436,9 +446,9 @@ saved buttons can be copied in. No code is shared with either.
 
 ## Performance
 
-Measured in December 2026, most of it during a real nightly show: 25,686 channels at 40 frames a
-second from a Raspberry Pi 3B+ show player with audio, with a BeagleBone Black remote driving 912
-of the pixels. All the numbers, and how they were taken, are in [PERFORMANCE.md](PERFORMANCE.md).
+Measured in December 2026, most of it during a real nightly show of about 130,000 channels at 40
+frames a second, with audio. Its Raspberry Pi 3B+ show player sends 25,686 of those channels itself
+every frame, and a BeagleBone Black drives 912 of the pixels. All the numbers, and how they were taken, are in [PERFORMANCE.md](PERFORMANCE.md).
 
 | | BeagleBone Black (1 core, 512 MB, 32-bit) | Raspberry Pi 3B+ (4 cores, 1 GB, 64-bit) |
 |---|---|---|

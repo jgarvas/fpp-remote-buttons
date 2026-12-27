@@ -15,14 +15,18 @@ numbers and how they were taken.
 
 ## The show
 
-The real-show measurements were taken during a home Christmas show of this size:
+The real-show measurements were taken during a home Christmas show of **about 130,000 channels**
+(about 43,400 RGB pixels) across eight controllers, at **40 frames a second**, with audio:
 
-- **The show player** (the Raspberry Pi 3B+) plays sequences of **25,686 channels** (8,562 RGB
-  pixels) at **40 frames a second**, with the show's audio. Each frame it sends those channels over
+- **The show player** (the Raspberry Pi 3B+) sends **25,686 channels** itself every frame, over
   the network: 34 E1.31 universes (17,340 channels) to a Falcon F48, 11 universes (5,610
   channels) to a Falcon F16v4, and 2,736 channels by DDP to the BeagleBone Black.
-- **The BeagleBone Black** is a Remote: it follows the show player over MultiSync and drives
-  **912 pixels on 12 of its 21 pixel ports** (2,736 channels) through a K8-B cape.
+- **The other players run their own copies of each sequence**, in step with the show player over
+  MultiSync: a 20,736-pixel matrix (62,208 channels) on a Raspberry Pi 4, and BeagleBone and
+  PocketBeagle controllers with 28,002, 9,300 and 5,106 channels.
+- **The BeagleBone Black** drives **912 pixels on 12 of its 21 pixel ports** (2,736 channels)
+  through a K8-B cape, from the show player's data. It ran the plugin as a load test; the plugin
+  itself belongs on the show player (Remote mode isn't supported).
 - **The PocketBeagle 2** drives up to **3,100 pixels on 14 of its 48 ports** (9,300 channels)
   through a K16-Max cape. It wasn't measured during the show.
 
