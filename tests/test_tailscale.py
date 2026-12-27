@@ -577,7 +577,7 @@ def test_uninstall_removes_the_block(ts, tmp_path):
 
 
 # Review items 24 and 19: install once per click (a Tailscale the owner removed stays removed), and
-# Update, also once per click, only for a copy the plugin installed.
+# Update, also once per click: for any copy; pkg-update.sh refuses one it can't update.
 
 def test_install_is_once_per_click(ts, tmp_path):
     (tmp_path / "bin/tailscale").rename(tmp_path / "tailscale-hidden")
@@ -591,18 +591,17 @@ def test_install_is_once_per_click(ts, tmp_path):
     assert len(ts.calls_of("systemd-run")) == 2
 
 
-def test_update_once_per_click_only_for_our_copy(ts):
+def test_update_once_per_click_for_any_copy(ts):
     ts.state(RUNNING)
     ts.conf(RemoteButtonsTailscaleUpdate="1700000000")
-    ts.run("apply.sh")
-    assert ts.calls_of("systemd-run") == []                    # the owner's own Tailscale: not ours to update
-    (ts.ts_dir / "installed-by-plugin").touch()
-    ts.conf(RemoteButtonsTailscaleUpdate="1700000001")
-    ts.run("apply.sh")
+    ts.run("apply.sh")                                         # one the plugin didn't install: pkg-update.sh decides
     run = ts.calls_of("systemd-run")
     assert len(run) == 1 and "--unit=fpp-remote-buttons-tailscale-update" in run[0] and "scripts/pkg-update.sh tailscale" in run[0]
     ts.run("apply.sh")
-    assert len(ts.calls_of("systemd-run")) == 1
+    assert len(ts.calls_of("systemd-run")) == 1                # once per click
+    ts.conf(RemoteButtonsTailscaleUpdate="1700000001")
+    ts.run("apply.sh")
+    assert len(ts.calls_of("systemd-run")) == 2
 
 
 def test_apt_waits_for_its_lock():

@@ -1108,28 +1108,48 @@
     return r.installing || r.updating || r.connecting || (r.funnel && r.funnel.pending) ||
       (r.installed && r.state && r.state !== 'Running' && r.auth_url) || (r.want && r.want.funnel && r.state === 'Running' && !r.funnel.on);
   }
-  // Review item 19: Tailscale and cloudflared face the internet, so keep them current. The plugin
-  // updates only a copy it installed, once per click; one the owner installed is theirs to update.
+  // Review item 19: Tailscale and cloudflared face the internet, so keep them current. The plugin checks
+  // once a day for a newer version of the one in use (remote_buttons/updates.py), whoever installed it.
+  // Update updates a copy the plugin installed, or, after a warning, one installed from the vendor's
+  // package source some other way; a copy installed another way is updated the way it was installed.
   function updateBox(x, name, action) {
-    var html = '';
+    var html = '', cls = action === 'cf-update' ? 'rb-cf-do' : 'rb-ts-do', mine = x.how_installed === 'plugin';
     if (x.updating) {
-      return '<p class="mt-2 mb-0">Checking for a newer ' + esc(name) + '…</p>' + (x.update_output ?
+      return '<p class="mt-2 mb-0">Updating ' + esc(name) + '…</p>' + (x.update_output ?
         '<pre class="small border rounded p-2 mt-2 mb-0 rb-pre">' + esc(x.update_output) + '</pre>' : '');
     }
-    if (!x.installed_by_plugin) {
-      return '<p class="small text-body-secondary mt-2 mb-0">You installed ' + esc(name) + ' yourself, so keep it up to date ' +
-        'the way you installed it (for example <code>sudo apt-get update &amp;&amp; sudo apt-get install --only-upgrade ' +
-        esc(name.toLowerCase()) + '</code>).</p>';
+    var ver = x.version ? String(x.version).split('-')[0] : '';      // Tailscale's is 1.106.6-t1234abcd
+    var have = ver ? esc(name) + ' ' + esc(ver) : esc(name);
+    var line;
+    if (x.newer) {
+      line = '<b>' + esc(name) + ' ' + esc(x.latest) + ' is available.</b> This player has ' + esc(ver || 'an older version') +
+        '. It connects to the internet, so update it.';
+    } else if (x.latest) {
+      line = have + ' is the newest version.';
+    } else {
+      line = x.latest_error ? esc(x.latest_error) : 'Not checked for a newer version yet.';
     }
-    var days = x.update_checked ? Math.floor((Date.now() / 1000 - x.update_checked) / 86400) : null;
-    var when = days === null ? 'Not checked for updates from here yet.' :
-      'Last checked ' + (days < 1 ? 'today' : days === 1 ? 'yesterday' : days + ' days ago') + '.';
-    var stale = days === null || days > 60;
-    html += '<div class="d-flex flex-wrap align-items-center gap-2 mt-2">' +
-      '<button type="button" class="btn btn-sm btn-outline-secondary ' + (action === 'cf-update' ? 'rb-cf-do' : 'rb-ts-do') +
-      '" data-action="' + action + '">Check for updates</button>' +
-      '<span class="small ' + (stale ? 'text-warning-emphasis' : 'text-body-secondary') + '">' + when +
-      (stale ? ' It connects to the internet, so keep it current.' : '') + '</span></div>';
+    var days = x.latest_checked ? Math.floor((Date.now() / 1000 - x.latest_checked) / 86400) : null;
+    var when = days === null ? '' : ' Checked ' + (days < 1 ? 'today' : days === 1 ? 'yesterday' : days + ' days ago') +
+      '; it\'s checked once a day.';
+    var label = x.newer ? 'Update to ' + esc(x.latest) : 'Check for updates';
+    if (x.how_installed === 'other') {
+      html += '<div class="alert alert-warning small mt-2 mb-0">' + line + when + '<br>' + esc(name) + ' on this player wasn\'t installed by ' +
+        'Remote Buttons, and not from ' + esc(name === 'Tailscale' ? 'Tailscale' : 'Cloudflare') + '\'s package source, so it can\'t ' +
+        'be updated here. Update it the way it was installed.</div>';
+    } else if (!mine) {
+      html += '<div class="alert alert-warning small mt-2 mb-0">' + line + when + '<br>' + esc(name) + ' on this player was installed ' +
+        'some other way, not by Remote Buttons' + (x.fpp_tailscale_plugin ? ' (perhaps by the Tailscale plugin)' : '') + '. ' +
+        'Updating it here updates it for everything on this player that uses it.' +
+        '<div class="mt-2"><button type="button" class="btn btn-sm ' + (x.newer ? 'btn-warning' : 'btn-outline-secondary') + ' ' + cls +
+        '" data-action="' + action + '" data-shared="1">' + (x.newer ? 'Update anyway to ' + esc(x.latest) : 'Check for updates anyway') +
+        '</button></div></div>';
+    } else {
+      html += '<div class="d-flex flex-wrap align-items-center gap-2 mt-2">' +
+        '<button type="button" class="btn btn-sm ' + (x.newer ? 'btn-primary' : 'btn-outline-secondary') + ' ' + cls +
+        '" data-action="' + action + '">' + label + '</button>' +
+        '<span class="small ' + (x.newer || x.latest_error ? 'text-warning-emphasis' : 'text-body-secondary') + '">' + line + when + '</span></div>';
+    }
     if (x.update_output) {
       html += '<pre class="small border rounded p-2 mt-2 mb-0 rb-pre">' + esc(x.update_output) + '</pre>';
     }
@@ -2084,6 +2104,9 @@
     });
     $(document).on('click', '#rb-ts-steps .rb-ts-do, #rb-ts-extra .rb-ts-do, #rb-ts-elsewhere .rb-ts-do', function () {
       var action = $(this).data('action'), shared = remote && (remote.fpp_tailscale_plugin || !remote.installed_by_plugin);
+      if (action === 'ts-update' && $(this).data('shared') && !confirm('Update Tailscale? Remote Buttons didn\'t install it, so ' +
+          'this updates it for everything on this player that uses it. The button page and your Tailscale access drop for a few seconds ' +
+          'while it restarts.')) { return; }
       if (action === 'funnel-on' && !confirm('Publish the button page on the internet? Anyone with a person\'s link can then press their buttons from anywhere.')) { return; }
       if (action === 'ts-fpp-block' && !confirm('Block FPP from your other Tailscale devices? You won\'t be able to open FPP\'s pages here from them ' +
           'any more (SSH still works, and people\'s links still work).')) { return; }
@@ -2142,6 +2165,8 @@
     $('#rb-cf-steps').on('click', '.rb-cf-do', function () {
       var action = $(this).data('action');
       if (action === 'cf-on' && !confirm('Connect this player to your Cloudflare tunnel? Once the tunnel has a route to the button page, anyone with a person\'s link can press their buttons from anywhere.')) { return; }
+      if (action === 'cf-update' && $(this).data('shared') && !confirm('Update cloudflared? Remote Buttons didn\'t install it, so ' +
+          'this updates it for everything on this player that uses it. The tunnel drops for a few seconds while it restarts.')) { return; }
       if (action === 'cf-forget' && !confirm('Forget this tunnel token? The tunnel stops until you paste a token again. The tunnel stays in your Cloudflare account.')) { return; }
       if (action === 'cf-token') {
         var text = $('#rb-cf-token').val().trim();

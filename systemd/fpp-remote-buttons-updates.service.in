@@ -1,0 +1,30 @@
+# Installed by scripts/fpp_install.sh from systemd/fpp-remote-buttons-updates.service.in. Started by
+# its timer once a day (and by scripts/apply.sh after a choice of way in, an install or an update).
+# Asks Tailscale's or Cloudflare's package source for the newest version of the program in use, and
+# saves the answer for the Remote access tab and FPP's banner (remote_buttons/updates.py). It never
+# installs or updates anything: that is scripts/pkg-update.sh, when the owner clicks Update.
+[Unit]
+Description=Remote Buttons for FPP: check for a newer Tailscale or cloudflared
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=fpp
+Group=fpp
+WorkingDirectory=@PLUGINDIR@
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -m remote_buttons.updates check @MEDIADIR@/plugindata/fpp-remote-buttons
+TimeoutStartSec=2min
+Nice=15
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=@MEDIADIR@/plugindata/fpp-remote-buttons
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=

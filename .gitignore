@@ -14,3 +14,7 @@ art/
 
 # Private planning notes and handoff files; never published.
 docs/
+
+# The banner relay, built on the player by scripts/fpp_install.sh
+*.o
+*.so

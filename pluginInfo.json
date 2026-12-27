@@ -44,14 +44,14 @@
 			},
 			{
 				"to": "pkgs.tailscale.com",
-				"what": "this player's IP address, when downloading the tailscale package",
-				"why": "to install Tailscale when you click Install (or Turn back on), and when you check for updates",
+				"what": "this player's IP address, when downloading Tailscale or checking its newest version",
+				"why": "to install or update Tailscale when you click, and check daily for a newer one while you use it",
 				"alwaysOn": false
 			},
 			{
 				"to": "pkg.cloudflare.com",
-				"what": "this player's IP address, when downloading the cloudflared package",
-				"why": "to install cloudflared when you click Install (or Turn back on), and when you check for updates",
+				"what": "this player's IP address, when downloading cloudflared or checking its newest version",
+				"why": "to install or update cloudflared when you click, and check daily for a newer one while you use it",
 				"alwaysOn": false
 			}
 		],
@@ -103,6 +103,10 @@
 			},
 			{
 				"kind": "service",
+				"what": "fpp-remote-buttons-updates.timer/.service: daily while Tailscale or Cloudflare is your way in, checks for a newer one (installs nothing)"
+			},
+			{
+				"kind": "service",
 				"what": "fpp-remote-buttons-cloudflared.service: your Cloudflare tunnel; while on, it runs whenever FPP does and stops with it; removed on uninstall"
 			},
 			{
@@ -135,7 +139,7 @@
 			},
 			{
 				"kind": "download",
-				"what": "only if you click Install Tailscale, or Check for updates: the tailscale package, from pkgs.tailscale.com; purged on uninstall"
+				"what": "only if you click Install Tailscale, or Update: the tailscale package, from pkgs.tailscale.com; purged on uninstall if the plugin installed it"
 			},
 			{
 				"kind": "package-source",
@@ -143,7 +147,7 @@
 			},
 			{
 				"kind": "download",
-				"what": "only if you click Install cloudflared, or Check for updates: the cloudflared package, from pkg.cloudflare.com; purged on uninstall"
+				"what": "only if you click Install cloudflared, or Update: the cloudflared package, from pkg.cloudflare.com; purged on uninstall if the plugin installed it"
 			},
 			{
 				"kind": "service",

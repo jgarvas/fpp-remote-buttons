@@ -349,6 +349,19 @@ Verizon home internet). If you can, prefer Tailscale Funnel or Cloudflare Tunnel
   show keeps running, and links still work on your home network (unless you closed the button page
   to it, below). Remote access stays off until you click **Make public** (or **Open the port**) on
   the Remote access tab.
+- **FPP's banner.** When remote access has been taken off the internet (by the safety switch, the
+  emergency off button or the Cloudflare route check), when a turn-off hasn't worked yet, or when
+  Remote Buttons is waiting for **Turn back on**, a message appears in the banner at the top of every
+  FPP page, with a button that opens the plugin. It goes away by itself within a minute of the
+  problem being fixed. This needs a small library the plugin builds on the player when it's
+  installed; if it can't be built, everything works the same without the banner.
+- **Keeping Tailscale and cloudflared current.** Both connect to the internet. While one of them is
+  your way in, the plugin checks once a day for a newer version (it asks Tailscale's or Cloudflare's
+  package site, and sends nothing else), shows it on the Remote access tab and in FPP's banner, and
+  updates it only when you click **Update**. If something other than this plugin installed it, the tab
+  says so: updating it there updates it for everything on the player that uses it, so it asks first.
+  A copy that didn't come from Tailscale's or Cloudflare's package source can't be updated there;
+  update it the way it was installed.
 - **Closing the button page to your home network** (optional, with Tailscale Funnel or Cloudflare
   Tunnel). The button page normally also answers on your home network (port 8098), so home links
   keep working while the internet or the tunnel is down. **Home network access** on the Remote
@@ -478,6 +491,7 @@ every frame, and a BeagleBone Black drives 912 of the pixels. All the numbers, a
 | Cloudflare tunnel | `fpp-remote-buttons-cloudflared.service` runs `cloudflared` with your token | its own throwaway user, sandboxed |
 | Port forwarding: DNS name and certificate | `fpp-remote-buttons-pf.timer` runs `remote_buttons/pfctl.py` (certbot, DNS check) every 5 minutes | fpp, sandboxed |
 | Port forwarding: HTTPS | the button page also serves HTTPS (cheroot) on the forwarded port | `fpp-remote-buttons.service` |
+| FPP's banner | `banner/RemoteButtonsBanner.cpp`, built by `scripts/fpp_install.sh` (`Makefile`) and loaded by fppd (`callbacks.sh`); shows the lines `remote_buttons/banner.py` writes to `banner.txt` | inside fppd |
 
 Data lives in `media/plugindata/fpp-remote-buttons/`; the log is
 `logs/plugin-fpp-remote-buttons.log` (no names, tokens or keys are written there).

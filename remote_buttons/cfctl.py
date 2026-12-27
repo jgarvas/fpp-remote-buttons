@@ -21,6 +21,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from remote_buttons import updates
+
 UNIT = "fpp-remote-buttons-cloudflared.service"
 INSTALL_JOB = "fpp-remote-buttons-cf-install.service"
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "[::1]")
@@ -191,6 +193,7 @@ def status(data_dir, port):
         "updating": job_active("fpp-remote-buttons-cloudflared-update.service"),
         "update_output": read(cf_dir / "update.out", 1500),
         "update_checked": checked(cf_dir / "update.checked"),
+        **updates.status(data_dir, "cloudflared"),   # the daily check: newest version, who installed it
         "version": None, "stop_error": read(cf_dir / "stop.err", 400).strip() or None,
         "token": {"saved": tid is not None, "tunnel": tid},
         "running": False, "connections": 0, "error": None,

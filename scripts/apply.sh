@@ -71,6 +71,11 @@ fi
 paused=""
 if [ -f "$DATA/restore-pending" ]; then paused=1; fi
 enabled() { if [ -z "$paused" ] && [ "$(setting RemoteButtonsEnabled)" = "1" ]; then echo 1; else echo 0; fi; }
+# FPP's banner follows whatever this run leaves in place (remote_buttons/banner.py writes the messages,
+# the banner relay in fppd shows them). On the way out, however this script ends; a pass that runs
+# again (exec, below) writes it at its own end.
+write_banner() { (cd "$HERE" && as_fpp $(command -v timeout >/dev/null && echo timeout 20) python3 -m remote_buttons.banner "$DATA" "${ACCESS:-home}" "$(enabled)") >/dev/null 2>&1 || true; }
+trap write_banner EXIT
 # The button page, its public ways in and the tunnel run only while FPP does (their units are part of
 # fppd.service, so they stop and start with it). While FPP is stopped they're stopped but stay enabled.
 fppd_up() { systemctl is-active --quiet fppd.service; }
@@ -181,10 +186,11 @@ clicked() {   # clicked <setting> <done file>: true once for each new number the
     [ "$want" != "$(cat "$2" 2>/dev/null)" ] || return 1
     put "$2" "$want"
 }
-update_job() {   # update_job tailscale|cloudflared <dir>: the owner's Update click, for a copy we installed
+update_job() {   # update_job tailscale|cloudflared <dir>: the owner's Update click (pkg-update.sh decides
+    # whether it can: a copy the plugin installed, or one installed from the vendor's package source)
     local pkg="$1" dir="$2" setting="RemoteButtonsTailscaleUpdate"
     [ "$pkg" = cloudflared ] && setting="RemoteButtonsCloudflareUpdate"
-    if clicked "$setting" "$dir/update.done" && command -v "$pkg" >/dev/null && [ -f "$dir/installed-by-plugin" ] \
+    if clicked "$setting" "$dir/update.done" && command -v "$pkg" >/dev/null \
             && ! systemctl is-active --quiet "fpp-remote-buttons-$pkg-update.service"; then
         log "updating $pkg"
         job "fpp-remote-buttons-$pkg-update" "$dir" update.out /bin/bash "$HERE/scripts/pkg-update.sh" "$pkg" "$dir"
@@ -507,6 +513,32 @@ elif systemctl is-enabled --quiet "$CF_UNIT" 2>/dev/null || systemctl is-active 
     fi
 else
     rm -f "$CF_DIR/stop.err"
+fi
+
+# --- A newer Tailscale or cloudflared: a check once a day -------------------------------------
+# Only while Tailscale Funnel or Cloudflare Tunnel is the chosen way in and its program is on this
+# player, whoever installed it (remote_buttons/updates.py). A new choice, or the program appearing,
+# checks straight away; otherwise the timer checks once a day.
+UPD_TIMER=fpp-remote-buttons-updates.timer
+upd_pkg=""
+case "$ACCESS" in
+    tailscale) command -v tailscale >/dev/null && upd_pkg=tailscale ;;
+    cloudflare) command -v cloudflared >/dev/null && upd_pkg=cloudflared ;;
+esac
+if [ -n "$upd_pkg" ] && [ -z "$paused" ]; then
+    if [ "$upd_pkg" != "$(cat "$DATA/updates.watching" 2>/dev/null)" ]; then
+        put "$DATA/updates.watching" "$upd_pkg"
+        systemctl enable --now "$UPD_TIMER" 2>/dev/null && log "updates: checking once a day for a newer $upd_pkg"
+        systemctl start --no-block fpp-remote-buttons-updates.service 2>/dev/null || true
+    elif ! systemctl is-active --quiet "$UPD_TIMER"; then
+        systemctl enable --now "$UPD_TIMER" 2>/dev/null || true
+    fi
+else
+    if [ -e "$DATA/updates.watching" ] || systemctl is-enabled --quiet "$UPD_TIMER" 2>/dev/null; then
+        systemctl disable --now "$UPD_TIMER" 2>/dev/null || true
+        rm -f "$DATA/updates.watching"
+        log "updates: stopped checking for a newer Tailscale or cloudflared"
+    fi
 fi
 
 # --- Port forwarding: the address and certificate job ---------------------------------------

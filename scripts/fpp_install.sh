@@ -91,7 +91,8 @@ if [ -f "$DATA/settings.json" ]; then
 fi
 
 for unit in fpp-remote-buttons.service fpp-remote-buttons-apply.service fpp-remote-buttons-apply.path \
-            fpp-remote-buttons-cloudflared.service fpp-remote-buttons-pf.service fpp-remote-buttons-pf.timer; do
+            fpp-remote-buttons-cloudflared.service fpp-remote-buttons-pf.service fpp-remote-buttons-pf.timer \
+            fpp-remote-buttons-updates.service fpp-remote-buttons-updates.timer; do
     sed -e "s|@PLUGINDIR@|${HERE}|g" -e "s|@MEDIADIR@|${MEDIADIR}|g" \
         -e "s|@LOGDIR@|${LOGDIR}|g" -e "s|@FPPDIR@|${FPPDIR}|g" \
         "$HERE/systemd/${unit}.in" > "${UNITDIR}/${unit}"
@@ -116,6 +117,22 @@ if [ -d "$DATA/recordstop" ] && [ ! -L "$DATA/recordstop" ]; then rm -rf "$DATA/
 for unit in fpp-remote-buttons.service fpp-remote-buttons-cloudflared.service; do
     if systemctl is-enabled --quiet "$unit" 2>/dev/null; then systemctl reenable "$unit" 2>/dev/null; fi
 done
+
+# The banner relay (banner/RemoteButtonsBanner.cpp): a small library fppd loads, so the plugin can show
+# its messages in FPP's banner. Built here, as fpp, against the FPP on this player (FPP rebuilds it when
+# FPP itself is updated). Optional: if it can't be built, the plugin works the same without banners,
+# and callbacks.sh doesn't ask fppd to load it.
+SRC="${SRCDIR:-${FPPDIR}/src}"
+if [ -f "$SRC/makefiles/common/setup.mk" ] && command -v make >/dev/null; then
+    if [ "$(id -u)" = 0 ]; then as_fpp=(setpriv --reuid=fpp --regid=fpp --init-groups --); else as_fpp=(); fi
+    rm -f "$HERE/libfpp-remote-buttons.so"
+    if out="$(cd "$HERE" && "${as_fpp[@]}" make -s "SRCDIR=$SRC" 2>&1)"; then
+        log "Built the banner relay."
+    else
+        rm -f "$HERE/libfpp-remote-buttons.so"
+        log "Couldn't build the banner relay, so FPP's banner won't show Remote Buttons messages: $(printf '%s' "$out" | tail -n 3 | tr '\n' ' ')"
+    fi
+fi
 
 # Starts the button page again only if the owner had already turned it on (an update), so it runs
 # the new code. On a fresh install the setting is off and nothing starts; after a Reinstall or an FPP

@@ -18,6 +18,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from remote_buttons import updates
+
 FUNNEL_PORTS = (443, 8443, 10000)      # the only HTTPS ports Funnel offers
 LINK = re.compile(r"https://login\.tailscale\.com/\S+")
 
@@ -127,6 +129,7 @@ def status(data_dir, port):
         "updating": job_active("fpp-remote-buttons-tailscale-update.service"),
         "update_output": read(ts_dir / "update.out", 1500),
         "update_checked": checked(ts_dir / "update.checked"),
+        **updates.status(data_dir, "tailscale"),     # the daily check: newest version, who installed it
         "state": None, "auth_url": None, "dns_name": None, "tailnet": None, "version": None,
         "account": None, "tags": [], "logs_off": logs_off(),
         "fpp_tailscale_plugin": (Path(data_dir).parent.parent / "plugins" / "fpp-tailscale").is_dir(),
