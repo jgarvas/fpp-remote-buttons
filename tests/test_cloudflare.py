@@ -288,6 +288,20 @@ def test_uninstall_removes_cloudflared_it_installed(cf):
     assert not cf.data.exists()                                         # the token went with it
 
 
+@pytest.mark.parametrize("left", [False, True])
+def test_uninstall_says_if_a_program_couldnt_be_removed(cf, tmp_path, left):
+    # dpkg's answer after the purge, not apt-get's exit code.
+    (tmp_path / "bin/dpkg-query").write_text("#!/bin/bash\n" + (
+        'echo -n "install ok installed"\n' if left else 'echo -n "deinstall ok config-files"\n'))
+    (tmp_path / "bin/dpkg-query").chmod(0o755)
+    cf.token()
+    (cf.cf_dir / "installed-by-plugin").touch()
+    out = cf.run("fpp_uninstall.sh")
+    assert out.returncode == 0
+    said = "Couldn't remove cloudflared. Remove it yourself (apt purge cloudflared, as root)."
+    assert (said in out.stdout) is left                  # shown in Plugin Manager's uninstall output
+
+
 def test_uninstall_leaves_the_owners_cloudflared_alone(cf):
     cf.token()
     assert cf.run("fpp_uninstall.sh").returncode == 0

@@ -48,6 +48,14 @@ if command -v tailscale >/dev/null; then
     done
 fi
 say() { echo "$*"; printf '%s uninstall: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "${LOGDIR}/plugin-${REPO}.log" 2>/dev/null || true; }
+# After removing a package: dpkg's own answer, not apt's exit code. Still installed: say so.
+removed_or_say() {   # package, name
+    local status
+    status="$(dpkg-query -W -f='${Status}' "$1" 2>/dev/null || true)"
+    if [ "${status##* }" = installed ]; then
+        say "Couldn't remove $2. Remove it yourself (apt purge $1, as root)."
+    fi
+}
 # Even a Tailscale the plugin installed is left alone if something else now uses it, or if that
 # can't be told: the Tailscale plugin (fpp-tailscale), or serve/Funnel entries that aren't ours.
 ts_keep=""
@@ -81,6 +89,7 @@ elif [ -f "${TS_DIR}/installed-by-plugin" ]; then
     fi
     systemctl disable --now tailscaled 2>/dev/null || true
     DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 purge -y -qq tailscale >/dev/null 2>&1 || true
+    removed_or_say tailscale Tailscale
     rm -rf "$STATE_DIR"
     rm -f /etc/apt/keyrings/fpp-remote-buttons-tailscale.gpg \
           /etc/apt/sources.list.d/fpp-remote-buttons-tailscale.list \
@@ -127,6 +136,7 @@ if [ -n "$cf_keep" ]; then
     say "Left cloudflared installed, because ${cf_keep}. Remove it yourself if nothing needs it (apt purge cloudflared)."
 elif [ -f "${CF_DIR}/installed-by-plugin" ]; then
     DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 purge -y -qq cloudflared >/dev/null 2>&1 || true
+    removed_or_say cloudflared cloudflared
     # What the package's own scripts leave behind: its marker folder (only that marker in it) and
     # the /usr/local/bin link to the program, once the program is gone.
     for d in $CF_ETC; do
