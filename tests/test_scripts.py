@@ -398,3 +398,11 @@ def test_the_banner_is_written_before_the_last_look_for_changes():
     apply = (ROOT / "scripts/apply.sh").read_text()
     last_look = apply.index('if [ "$(inputs)" != "$inputs_at_start" ]')
     assert apply.rindex("\nwrite_banner\ntrap - EXIT\n", 0, last_look) > apply.index("trap write_banner EXIT")
+
+
+def test_when_fppd_stops_apply_looks_again_without_waiting(fpp):
+    # FPP runs each plugin's scripts/postStop.sh when fppd stops; it must be quick and never wait.
+    fpp.run("fpp_install.sh")
+    fpp.calls.unlink()
+    assert fpp.run("postStop.sh").returncode == 0
+    assert fpp.systemctl() == ["systemctl start --no-block fpp-remote-buttons-apply.service"]
