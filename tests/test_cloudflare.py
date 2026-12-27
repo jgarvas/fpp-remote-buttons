@@ -45,8 +45,17 @@ def test_routes_finds_our_address_and_flags_everything_else():
     url, others = cfctl.routes({"ingress": [FPP_UI, OURS, {"service": "http_status:404"}]}, 8098)
     assert url == "https://lights.example.com/"
     assert others == [{"hostname": "fpp.example.com", "path": "", "service": "http://localhost:80"}]
-    url, others = cfctl.routes({"ingress": [dict(OURS, path="/admin")]}, 8098)   # only part of a site
-    assert url is None and others[0]["path"] == "/admin"
+    url, others = cfctl.routes({"ingress": [dict(OURS, path="/admin")]}, 8098)   # only part of the page
+    assert url is None and others == []                                         # not public, nothing else published
+
+
+def test_a_second_name_for_the_button_page_is_no_problem():
+    second = dict(OURS, hostname="buttons2.example.com")
+    url, others, also = cfctl.scan(config(OURS, second, dict(OURS, hostname="x.example.com", path="/rb")), 8098)
+    assert url == "https://lights.example.com/" and others == []
+    assert also == ["buttons2.example.com", "x.example.com /rb"]
+    url, others, also = cfctl.scan(config(second, FPP_UI), 8098)                 # still: anything else is flagged
+    assert url == "https://buttons2.example.com/" and others[0]["service"] == "http://localhost:80"
 
 
 def test_live_reads_cloudflareds_local_status(monkeypatch):

@@ -92,17 +92,28 @@ def is_ours(service, port):
     return bool(m) and int(m.group(2)) == int(port)
 
 
-def routes(config, port):
-    """From one tunnel configuration: our public URL (or None) and every other published route."""
-    url, others = None, []
+def scan(config, port):
+    """From one tunnel configuration: our public URL (or None), every route that leads somewhere
+    else, and the other routes that lead only to the button page (a second name, or part of it by
+    path: harmless, shown on the tab). The first name without a path builds the links."""
+    url, others, also = None, [], []
     for rule in (config or {}).get("ingress") or []:
         service, host, path = rule.get("service", ""), rule.get("hostname") or "", rule.get("path") or ""
         if str(service).startswith("http_status:"):
             continue                                   # the catch-all "404" rule: publishes nothing
-        if is_ours(service, port) and host and not path and url is None:
-            url = f"https://{host}/"
+        if is_ours(service, port) and host:
+            if not path and url is None:
+                url = f"https://{host}/"
+            else:
+                also.append(host + (f" {path}" if path else ""))
         else:
             others.append({"hostname": host or "(any)", "path": path, "service": str(service)})
+    return url, others, also
+
+
+def routes(config, port):
+    """Our public URL (or None) and every route that leads anywhere but the button page."""
+    url, others, _ = scan(config, port)
     return url, others
 
 
@@ -187,7 +198,7 @@ def status(data_dir, port):
         "version": None, "stop_error": read(cf_dir / "stop.err", 400).strip() or None,
         "token": {"saved": tid is not None, "tunnel": tid},
         "running": False, "connections": 0, "error": None,
-        "url": None, "others": [], "configured": False, "on": False,
+        "url": None, "others": [], "also": [], "configured": False, "on": False,
         "home_blocked": home_blocked(),
     }
     if not result["installed"]:
@@ -199,7 +210,7 @@ def status(data_dir, port):
     connected, config = live()
     url, others = published(config, port)
     result.update(connections=connected, error=last_problem() if not connected else None,
-                  configured=config is not None, url=url, others=others,
+                  configured=config is not None, url=url, others=others, also=scan(config, port)[2],
                   on=bool(connected and url))
     return result
 

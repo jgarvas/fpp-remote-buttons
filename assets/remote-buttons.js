@@ -1497,6 +1497,8 @@
         '<code class="rb-base-url">' + esc(cf.url) + '</code></p>' +
         '<p class="mb-0">That address on its own always shows "Not found", to anyone, on purpose. Only each person\'s own link opens their ' +
         'buttons: the address plus their private code, from the People &amp; links tab. Those links now use this address and work from anywhere.</p></div>' +
+        ((cf.also || []).length ? '<p class="small text-body-secondary mb-2">Also reaches the button page: ' +
+          cf.also.map(function (h) { return '<code>' + esc(h) + '</code>'; }).join(', ') + '. Links use the address above.</p>' : '') +
         homeBlock + othersWarn + button('cf-off', 'Stop publishing', 'btn-outline-danger');
     } else if (want.cloudflare && cf.installed && saved && state.enabled) {
       badge.text('Turning on…').attr('class', 'badge text-bg-warning');
