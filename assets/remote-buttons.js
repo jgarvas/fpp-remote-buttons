@@ -1631,10 +1631,14 @@
               'aria-label="DuckDNS token" autocomplete="off" spellcheck="false"></div></div>' :
           '<p class="mb-2">Your domain must already be in your Cloudflare account. This player creates one address record (an <b>A record</b>) for the name you choose, ' +
             'and keeps it pointed at your home.</p>' +
-            '<ol class="mb-2"><li>In ' + link('https://dash.cloudflare.com/profile/api-tokens', 'Cloudflare') + ', open your profile\'s <b>API Tokens</b> ' +
-              'and click <b>Create Token</b>.</li>' +
-            '<li>Next to <b>Edit zone DNS</b>, click <b>Use template</b>. Under <b>Zone Resources</b>, choose <b>Specific zone</b> and your domain.</li>' +
-            '<li>Click <b>Continue to summary</b>, then <b>Create Token</b>, copy the token and enter it below with the name you want, e.g. <code>lights.example.com</code>. ' +
+            '<ol class="mb-2"><li>In ' + link('https://dash.cloudflare.com/profile/api-tokens', 'Cloudflare') + ' (your profile, <b>API Tokens</b>), ' +
+              'click <b>Create Token</b> and give it a name, e.g. <code>Remote Buttons</code>.</li>' +
+            '<li>Under <b>Policies</b>, click <b>Edit zone DNS</b>. It adds a zone policy with <b>DNS Write</b>, the only permission needed. ' +
+              'Click its pencil and choose your domain, so the token can change only that domain.</li>' +
+            '<li>Leave <b>Token expiration</b> at <b>No expiration</b>: this player uses the token every 5 minutes and to renew the certificate, ' +
+              'so a token that expires stops port forwarding without warning. Leave <b>Client IP address filtering</b> empty, because your home\'s address can change.</li>' +
+            '<li>Click <b>Continue to summary</b>, check it names your domain, then <b>Create token</b>. Copy the token straight away: Cloudflare shows it only once. ' +
+              'Enter it below with the name you want, e.g. <code>lights.example.com</code>. ' +
               'Pick a name that isn\'t used yet (not one used by a Cloudflare tunnel).</li></ol>' +
             '<div class="row g-2 mb-2"><div class="col-md-5"><input class="form-control form-control-sm" id="rb-pf-name" placeholder="lights.example.com" ' +
               'aria-label="Name for the button page" autocomplete="off" spellcheck="false"></div>' +
@@ -1724,11 +1728,13 @@
     var fwd;
     if (visited) {
       if (!badge.hasClass('text-bg-danger')) { badge.text('Public').attr('class', 'badge text-bg-success'); }
-      fwd = '<div class="alert alert-success mb-2"><p class="mb-2"><b>The button page is public.</b> Reached from the internet at ' + esc(hhmm(pf.last_visit)) +
+      fwd = '<div class="alert alert-success mb-2"><p class="mb-2"><b>The button page is public.</b> Reached from the internet ' + (new Date(pf.last_visit * 1000).toDateString() === new Date().toDateString() ? 'at ' + esc(hhmm(pf.last_visit)) :
+        'on ' + esc(new Date(pf.last_visit * 1000).toLocaleDateString([], {month: 'short', day: 'numeric'})) + ' at ' + esc(hhmm(pf.last_visit))) +
         '. Its address is <code class="rb-base-url">' + esc(pf.url) + '</code></p>' +
         '<p class="mb-0">That address on its own always shows "Not found", to anyone, on purpose. Only each person\'s own link opens their buttons: ' +
         'the address plus their private code, from the People &amp; links tab. Those links now use this address and work from anywhere.</p>' +
-        '<p class="small mb-0 mt-2">The test page is closed now, so strangers can\'t use it. After a change to your router or internet service, ' +
+        '<p class="small mb-0 mt-2">The test page is closed now, so strangers can\'t use it. A new name on the same port doesn\'t need ' +
+        'another test, because the router rule is the same. After a change to your router or internet service, ' +
         '<button type="button" class="buttons btn-outline-secondary btn-sm rb-pf-retest">Test again</button></p></div>' +
         '<details class="small"><summary>The router rule</summary>' + rule + '</details>';
     } else if (on) {

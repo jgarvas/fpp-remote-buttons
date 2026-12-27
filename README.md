@@ -137,7 +137,9 @@ Open **Content Setup > Plugin Manager**, search for **Remote Buttons** and click
      Service URL `http://127.0.0.1:8098`. The plugin reads the address from the tunnel and warns you if the tunnel
      publishes anything else. **Or:**
    - **Port forwarding**: enter a DuckDNS subdomain and token (or a name on your Cloudflare
-     domain and an API token made from the "Edit zone DNS" template; use a name with no records yet:
+     domain and an API token: in Cloudflare, **Create Token**, click **Edit zone DNS** (DNS Write), use
+     its pencil to choose your domain, leave it with no expiration, and copy it, as it's shown only once;
+     use a name with no records yet:
      the plugin refuses one that has records it didn't make, and never changes or deletes them). Use a
      DuckDNS name just for this. The plugin keeps the name
      pointed at your home and gets a free HTTPS certificate from Let's Encrypt by itself. Click **Open the
