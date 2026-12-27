@@ -1317,7 +1317,7 @@
     } else if (parked) {
       signin = '<p class="mb-2"><b>Signed in, and disconnected for now</b> because ' + esc(r.down_by_plugin) + '. Tailscale is used only ' +
         'for Remote Buttons on this player, so it connects again by itself when Remote Buttons is on, Tailscale is your way in and FPP ' +
-        'is running.</p>' + useBox(r, button);
+        'is running.</p>' + useBox(r);
     } else if (r.auth_url) {
       signin = '<p><b>Approve this player in your Tailscale account:</b> open the link, or scan the code with your phone, and sign in.</p>' +
         '<p>' + link(r.auth_url) + '</p><div class="rb-qr-box bg-white" id="rb-ts-qr"></div>' +
@@ -1377,7 +1377,7 @@
     // What being on a tailnet means, and the optional lockdown (content.php, #rb-ts-lock).
     var extra = '';
     if (connected) {
-      extra = (r.installed_by_plugin ? useBox(r, button) : '') + tailnetBox(r, button);
+      extra = (r.installed_by_plugin ? useBox(r) : '') + tailnetBox(r, button);
       extra += '<p class="small text-body-secondary mt-2 mb-0">' + (r.installed_by_plugin ?
         (r.logs_off ? 'Log upload to Tailscale is turned off on this player.' : 'Turning off log upload to Tailscale…') :
         'You installed Tailscale yourself, so its settings, including log upload to Tailscale, stay as you set them.') + '</p>';
@@ -1394,16 +1394,19 @@
 
   // A Tailscale the plugin installed: only for Remote Buttons (disconnected while not needed), or also
   // to reach this player remotely (always connected). Someone else's Tailscale is never touched.
-  function useBox(r, button) {
+  function useBox(r) {
     var remote = r.use === 'remote';
+    var opt = function (value, title, text) {
+      var id = 'rb-ts-use-' + value, on = (value === 'remote') === remote;
+      return '<div class="form-check' + (value === 'buttons' ? ' mb-2' : ' mb-0') + '">' +
+        '<input class="form-check-input rb-ts-use" type="radio" name="rb-ts-use" id="' + id + '" value="' + value + '"' + (on ? ' checked' : '') + '>' +
+        '<label class="form-check-label" for="' + id + '"><b>' + title + '</b> ' + text + '</label></div>';
+    };
     return '<div class="alert alert-secondary mt-3 mb-0"><p class="mb-2"><b>How do you use Tailscale on this player?</b></p>' +
-      '<p class="mb-2">' + (remote ?
-        '<b>Also to reach this player remotely.</b> Tailscale stays connected when Remote Buttons is off or FPP is stopped. ' +
-          'The button page and Funnel still go off then.' :
-        '<b>Only for Remote Buttons.</b> Tailscale disconnects whenever Remote Buttons is off, another way in is chosen or FPP is ' +
-          'stopped, and connects again by itself. If you reach this player over Tailscale, choose the other option.') + '</p>' +
-      (remote ? button('ts-use-buttons', 'Use it only for Remote Buttons', 'btn-outline-secondary btn-sm') :
-        button('ts-use-remote', 'I also use it to reach this player', 'btn-outline-primary btn-sm')) + '</div>';
+      opt('buttons', 'Only for Remote Buttons.', 'Tailscale disconnects whenever Remote Buttons is off, another way in is chosen or FPP ' +
+        'is stopped, and connects again by itself.') +
+      opt('remote', 'Also to reach this player remotely.', 'Tailscale stays connected all the time, for SSH or FPP\'s pages from away. ' +
+        'The button page and Funnel still go off with Remote Buttons or FPP.') + '</div>';
   }
 
   // Other Tailscale devices and FPP. "Locked down" only when the plugin's own block is in place, which it
@@ -2174,14 +2177,21 @@
           'home network links stop working, and if the tunnel is down nobody can press buttons, at home either.')) { return; }
       remoteAction(action);
     });
+    $(document).on('change', '.rb-ts-use', function () {
+      var value = $(this).val();
+      if (value === 'buttons' && !confirm('Use Tailscale only for Remote Buttons? It disconnects whenever Remote Buttons is off, ' +
+          'another way in is chosen or FPP is stopped. If you reach this player over Tailscale, that cuts your access then.')) {
+        $('#rb-ts-use-remote').prop('checked', true);
+        return;
+      }
+      remoteAction(value === 'remote' ? 'ts-use-remote' : 'ts-use-buttons');
+    });
     $(document).on('click', '#rb-ts-steps .rb-ts-do, #rb-ts-extra .rb-ts-do, #rb-ts-elsewhere .rb-ts-do', function () {
       var action = $(this).data('action'), shared = remote && (remote.fpp_tailscale_plugin || !remote.installed_by_plugin);
       if (action === 'ts-update' && $(this).data('shared') && !confirm('Update Tailscale? Remote Buttons didn\'t install it, so ' +
           'this updates it for everything on this player that uses it. The button page and your Tailscale access drop for a few seconds ' +
           'while it restarts.')) { return; }
       if (action === 'funnel-on' && !confirm('Publish the button page on the internet? Anyone with a person\'s link can then press their buttons from anywhere.')) { return; }
-      if (action === 'ts-use-buttons' && !confirm('Use Tailscale only for Remote Buttons? It disconnects whenever Remote Buttons is off, ' +
-          'another way in is chosen or FPP is stopped. If you reach this player over Tailscale, that cuts your access then.')) { return; }
       if (action === 'ts-fpp-block' && !confirm('Block FPP from your other Tailscale devices? You won\'t be able to open FPP\'s pages here from them ' +
           'any more (SSH still works, and people\'s links still work).')) { return; }
       if (action === 'ts-fpp-allow' && !confirm('Let your other Tailscale devices open FPP here? They can then use FPP\'s pages and settings ' +

@@ -242,7 +242,7 @@ When the plugin installs Tailscale, it turns off Tailscale's log upload. Tailsca
 plugin installed Tailscale, it disconnects this player from your tailnet whenever Remote Buttons is
 off, another way in is chosen, or FPP is stopped, and connects it again by itself (it stays signed
 in). If you also use Tailscale to reach this player from away, for SSH or FPP's pages, choose
-**I also use it to reach this player** on the Remote access tab: it then stays connected all the
+**Also to reach this player remotely** on the Remote access tab: it then stays connected all the
 time. The button page and Funnel go off with Remote Buttons or FPP either way. A Tailscale you
 installed yourself (or another plugin did) is never disconnected by the plugin.
 

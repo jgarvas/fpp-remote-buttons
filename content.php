@@ -253,7 +253,7 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
             <li>Choosing <b>Home network only</b> later turns that Funnel entry off. Tailscale stays installed and signed in.</li>
             <li>When the plugin installed Tailscale, it connects only while Remote Buttons needs it: it disconnects (staying signed in)
               whenever Remote Buttons is off, another way in is chosen or FPP is stopped. If you also use Tailscale to reach this player,
-              choose <b>I also use it to reach this player</b> after signing in, and it stays connected. A Tailscale you installed yourself is never disconnected.</li>
+              choose <b>Also to reach this player remotely</b> after signing in, and it stays connected. A Tailscale you installed yourself is never disconnected.</li>
             <li>Public addresses are found by internet scanners within minutes. They see "Not found": each person's link is a long random code,
               and addresses that keep guessing are blocked for a while.</li>
           </ul>
