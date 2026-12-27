@@ -8,6 +8,7 @@ import logging
 import logging.handlers
 import os
 import re
+import socket
 import ssl
 import sys
 import threading
@@ -120,10 +121,11 @@ def https_listener(app, data, log, wait=30):
         return
     breaker = getattr(app, "breaker", None)
     adapter = quick_tls(BuiltinSSLAdapter, breaker)(str(cert), str(key))
+    deadlines = Deadlines()
     adapter.context.minimum_version = ssl.TLSVersion.TLSv1_2
     server = wsgi.Server(("0.0.0.0", port), mark_served(app), numthreads=8, server_name="remote-buttons",
                          request_queue_size=32, timeout=10, accepted_queue_timeout=5)
-    server.ConnectionClass = counting_connection(server.ConnectionClass, breaker)
+    server.ConnectionClass = counting_connection(server.ConnectionClass, breaker, deadlines)
     # Requests are small; anything bigger is refused before it is read into memory.
     server.max_request_header_size = MAX_HEADER
     server.max_request_body_size = MAX_BODY
@@ -146,32 +148,80 @@ MAX_HEADER = 16 * 1024      # a phone's request headers are well under this
 MAX_BODY = 8 * 1024         # the page posts only a PIN or nothing
 HELLO_WAIT = 1.0            # seconds for a TLS connection's first bytes
 HANDSHAKE_SECONDS = 3.0     # and for the rest of its handshake
+REQUEST_SECONDS = 10.0      # for the handshake and a whole request, however slowly it trickles in
 
 
 def quick_tls(base, breaker=None):
-    """cheroot does each TLS handshake in its one accepting thread, so a connection that never
-    finishes its handshake holds up everyone else for the whole socket timeout. Give it a second to
-    start and a few to finish, then drop it. A dropped one counts for the safety switch."""
-    import select
-
+    """cheroot does the TLS handshake in its one accepting thread, so one slow connection held up
+    everyone else. Here the accepting thread only sets TLS up, without a byte sent or read, and the
+    handshake happens in the connection's own worker thread (finish_tls, from counting_connection),
+    so a slow one only holds up itself."""
     class QuickTLS(base):
         def wrap(self, sock):
             from cheroot import errors
             try:
-                peer = sock.getpeername()[0]      # now: once it hangs up, the address can't be read
-            except OSError:
-                peer = None
-            try:
-                ready, _, _ = select.select([sock], [], [], HELLO_WAIT)
-                if not ready:
-                    raise errors.FatalSSLAlert("no TLS handshake within a second")
-                sock.settimeout(HANDSHAKE_SECONDS)
-                return super().wrap(sock)
-            except Exception:
+                s = self.context.wrap_socket(sock, server_side=True, do_handshake_on_connect=False)
+            except Exception as e:
+                try:
+                    peer = sock.getpeername()[0]
+                except OSError:
+                    peer = None
                 count_refused(breaker, peer)
                 sock.close()
-                raise
+                raise errors.FatalSSLAlert("couldn't start TLS") from e
+            return s, {"wsgi.url_scheme": "https", "HTTPS": "on"}    # cheroot's own reads the finished handshake
     return QuickTLS
+
+
+def finish_tls(sock):
+    """The handshake, in the connection's worker thread: a second to start, a few to finish.
+    False if it didn't (the connection is then closed, and counts for the safety switch)."""
+    import select
+    try:
+        ready, _, _ = select.select([sock], [], [], HELLO_WAIT)
+        if not ready:
+            return False
+        old = sock.gettimeout()
+        sock.settimeout(HANDSHAKE_SECONDS)
+        try:
+            sock.do_handshake()
+        finally:
+            sock.settimeout(old)
+        return True
+    except (ssl.SSLError, OSError, ValueError):
+        return False
+
+
+class Deadlines:
+    """A time limit on each connection's handshake and request together. cheroot's timeout applies
+    to each read, so a visitor trickling a byte every few seconds could hold a worker thread for as
+    long as it liked. A light thread looks four times a second and shuts down any connection past
+    its limit, which ends the worker's read at once."""
+    def __init__(self, limit=None, every=0.25):
+        self.limit = REQUEST_SECONDS if limit is None else limit
+        self.every, self.lock, self.due = every, threading.Lock(), {}
+        threading.Thread(target=self._watch, daemon=True, name="rb-deadlines").start()
+
+    def start(self, sock):
+        with self.lock:
+            self.due[id(sock)] = (sock, time.monotonic() + self.limit)
+
+    def done(self, sock):
+        with self.lock:
+            self.due.pop(id(sock), None)
+
+    def _watch(self):
+        while True:
+            time.sleep(self.every)
+            now = time.monotonic()
+            with self.lock:
+                late = [k for k, (_, t) in self.due.items() if t <= now]
+                socks = [self.due.pop(k)[0] for k in late]
+            for s in socks:
+                try:
+                    socket.socket.shutdown(s, socket.SHUT_RDWR)   # the plain socket's: leaves TLS state alone
+                except OSError:
+                    pass
 
 
 # Review item 6: requests the servers turn away themselves (a header or upload over the limits, a
@@ -231,15 +281,24 @@ def counting_channel(base, breaker):
     return CountingChannel
 
 
-def counting_connection(base, breaker):
+def counting_connection(base, breaker, deadlines=None):
     class CountingConnection(base):
-        rb_served = rb_counted = False
+        rb_served = rb_counted = rb_tls = False
 
         def communicate(self):
             _served.yes = False
+            sock = self.socket
+            if deadlines:
+                deadlines.start(sock)
             try:
+                if not self.rb_tls and isinstance(sock, ssl.SSLSocket):
+                    if not finish_tls(sock):
+                        return False                     # closed by cheroot, counted in close()
+                    self.rb_tls = True
                 return super().communicate()
             finally:
+                if deadlines:
+                    deadlines.done(sock)
                 if getattr(_served, "yes", False):
                     self.rb_served = True
 

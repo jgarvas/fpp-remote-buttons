@@ -654,6 +654,91 @@ def test_https_listener_isnt_held_up_by_connections_that_never_start_tls(data):
     assert app.breaker.addrs == ["127.0.0.1"] * 4
 
 
+def start_https(data, breaker=None):
+    """The HTTPS listener on a free port with a test certificate and a tiny app. (port, TLS context)"""
+    import logging
+    pytest.importorskip("cheroot")
+    make_cert(data, "myshow.duckdns.org")
+    port = free_port()
+    (data / "portforward/listen").write_text(f"{port}\n")
+
+    def app(environ, start_response):
+        start_response("200 OK", [("Content-Type", "text/plain")])
+        return [b"hello"]
+    app.breaker = breaker
+    threading.Thread(target=serve.https_listener, args=(app, data, logging.getLogger("t"), 0.1), daemon=True).start()
+    ctx = ssl.create_default_context(cafile=str(pfctl.cert_paths(data)[0]))
+    ctx.check_hostname = False
+    for _ in range(50):
+        try:
+            urllib.request.urlopen(f"https://127.0.0.1:{port}/", context=ctx, timeout=2).read()
+            return port, ctx
+        except OSError:
+            time.sleep(0.1)
+    pytest.fail("the listener didn't start")
+
+
+def timed_get(port, ctx, timeout=15):
+    start = time.time()
+    body = urllib.request.urlopen(f"https://127.0.0.1:{port}/", context=ctx, timeout=timeout).read()
+    return body, time.time() - start
+
+
+def test_a_handshake_that_never_finishes_holds_up_nobody_else(data):
+    # Item 6: cheroot did handshakes in its one accepting thread, so this one held everyone up for
+    # the 3-second handshake limit. Now it waits in its own worker thread.
+    import socket
+    port, ctx = start_https(data)
+    stuck = []
+    for _ in range(3):
+        s = socket.create_connection(("127.0.0.1", port))
+        s.sendall(b"\x16\x03\x01\x00\xc8\x01")        # the start of a ClientHello, then nothing
+        stuck.append(s)
+    body, took = timed_get(port, ctx)
+    assert body == b"hello" and took < 1.0
+    for s in stuck:
+        s.close()
+
+
+def test_a_request_trickled_in_is_cut_off_at_the_time_limit(data, monkeypatch):
+    import socket
+    monkeypatch.setattr(serve, "REQUEST_SECONDS", 2.0)
+    port, ctx = start_https(data)
+    raw = ctx.wrap_socket(socket.create_connection(("127.0.0.1", port)), server_hostname="myshow.duckdns.org")
+    raw.settimeout(10)
+    start, closed_at = time.time(), None
+    for ch in b"GET / HTTP/1.1\r\nHost: x\r\nX-Slow: " + b"a" * 20:
+        try:
+            raw.sendall(bytes([ch]))
+        except OSError:
+            closed_at = time.time()
+            break
+        time.sleep(0.3)                  # each byte well inside the 10 s per-read timeout
+    if closed_at is None:
+        try:
+            closed_at = time.time() if raw.recv(100) in (b"",) else None
+        except OSError:
+            closed_at = time.time()
+    assert closed_at is not None and closed_at - start < 4    # cut at about 2 s, not left to trickle on
+    raw.close()
+
+
+def test_eight_slow_visitors_dont_keep_a_ninth_out_past_the_limit(data, monkeypatch):
+    import socket
+    monkeypatch.setattr(serve, "REQUEST_SECONDS", 2.0)
+    port, ctx = start_https(data)
+    slow = []
+    for _ in range(8):                   # one per worker thread: each starts a request and stalls
+        s = ctx.wrap_socket(socket.create_connection(("127.0.0.1", port)), server_hostname="myshow.duckdns.org")
+        s.sendall(b"GET / HTTP/1.1\r\nHost: x\r\n")
+        slow.append(s)
+    time.sleep(0.3)
+    body, took = timed_get(port, ctx)
+    assert body == b"hello" and took < 3.5          # served once the stalled ones hit the 2 s limit
+    for s in slow:
+        s.close()
+
+
 def test_certbots_own_logs_are_not_kept(data, monkeypatch):
     # Item 9: one log file for the plugin.
     configure(data, DUCK)
