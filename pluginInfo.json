@@ -2,7 +2,7 @@
 	"repoName": "fpp-remote-buttons",
 	"name": "Remote Buttons",
 	"author": "Jeff Garvas",
-	"description": "Allow your neighbors to play courtesy messages for your visitors if they block a driveway or play music too loudly. Remote Buttons lets you create internet-accessible, one-click show control buttons to share with neighbors and family—or just use yourself. Play an announcement over the show, pause, resume, start a playlist, stop, or run specific FPP commands, and only the button page is published, not FPP's own web UI. With Cloudflare Tunnel, your Cloudflare account decides what's published: the plugin stops the tunnel if it publishes more, and blocks it from your home network. Remote access uses Tailscale Funnel, Cloudflare Tunnel, or a port you forward on your router, with dynamic DNS (DuckDNS or Cloudflare) & a Let's Encrypt certificate. Only when you click Install, Tailscale comes from pkgs.tailscale.com and cloudflared from pkg.cloudflare.com; you sign Tailscale in at login.tailscale.com in your own browser.\n\nYou choose which buttons each person sees, with an optional PIN for risky functions. The names you give the people you invite are kept on this player. Page openings, button presses and PIN attempts are logged on this player, with the person's name and IP address, for 30 days by default, and optional phone alerts can be sent via Pushover. Works with the Announcement Assistant plugin if installed, though it isn't required.",
+	"description": "Allow your neighbors to play courtesy messages for your visitors if they block a driveway or play music too loudly. Remote Buttons lets you create internet-accessible, one-click show control buttons to share with neighbors and family—or just use yourself. Play an announcement over the show, pause, resume, start a playlist, stop, or run specific FPP commands, and only the button page is published, not FPP's own web UI. With Cloudflare Tunnel, your Cloudflare account decides what's published: the plugin stops the tunnel if it publishes more, and blocks it from your home network. Remote access uses Tailscale Funnel, Cloudflare Tunnel, or a port you forward on your router, with dynamic DNS (DuckDNS or Cloudflare) & a Let's Encrypt certificate. Tailscale comes from pkgs.tailscale.com and cloudflared from pkg.cloudflare.com, only when you click Install or Update; while one is your way in, the plugin also checks there daily for a newer version. You sign Tailscale in at login.tailscale.com in your own browser.\n\nYou choose which buttons each person sees, with an optional PIN for risky functions. The names you give the people you invite are kept on this player. Page openings, button presses and PIN attempts are logged on this player, with the person's name and IP address, for 30 days by default, and optional phone alerts can be sent via Pushover. Works with the Announcement Assistant plugin if installed, though it isn't required.",
 	"homeURL": "https://github.com/jgarvas/fpp-remote-buttons",
 	"srcURL": "https://github.com/jgarvas/fpp-remote-buttons.git",
 	"bugURL": "https://github.com/jgarvas/fpp-remote-buttons/issues",
@@ -31,7 +31,7 @@
 				"alwaysOn": false
 			},
 			{
-				"to": "DuckDNS (duckdns.org) or Cloudflare's DNS API (api.cloudflare.com), the one you choose",
+				"to": "DuckDNS (duckdns.org), or Cloudflare (api.cloudflare.com, plus www.cloudflare.com to learn your home IP)",
 				"what": "your DNS name, token and home IP every 5 min while the port is open; a record for the certificate",
 				"why": "to keep the button page's name pointed at your home, if you choose port forwarding",
 				"alwaysOn": false
@@ -115,7 +115,7 @@
 			},
 			{
 				"kind": "network",
-				"what": "if you choose port forwarding: the button page (only) listens for the internet with HTTPS on port 8443 (changeable); you add the router rule"
+				"what": "if you choose port forwarding: only the button page listens for HTTPS from the internet, on one port (random, changeable); you add the router rule"
 			},
 			{
 				"kind": "network",
