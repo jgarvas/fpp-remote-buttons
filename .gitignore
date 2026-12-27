@@ -17,4 +17,5 @@ docs/
 
 # The banner relay, built on the player by scripts/fpp_install.sh
 *.o
+*.d
 *.so
