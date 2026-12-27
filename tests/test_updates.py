@@ -246,3 +246,35 @@ def test_update_updates_another_copy_from_the_vendor_source(tmp_path):
     assert "wasn't installed by Remote Buttons" in out.stdout
     assert "--only-upgrade" in calls and "vendor.list" in calls
     assert "systemctl start --no-block fpp-remote-buttons-updates.service" in calls     # the page follows
+
+
+# An update made outside the plugin (apt upgrade, another plugin) counts straight away.
+
+def replace_program(exe, version_line):
+    import time as _t
+    _t.sleep(0.01)                                           # a new modification time, as a real update makes
+    exe.write_text(f"#!/bin/sh\nprintf '{version_line}'\n")
+    exe.chmod(0o755)
+
+
+def test_a_manual_update_clears_the_notice_and_the_banner(player):
+    player.conf(RemoteButtonsEnabled="1", RemoteButtonsAccess="tailscale")
+    updates.check(player.data, player.media, get=answers)
+    assert "A newer Tailscale" in (player.data / "banner.txt").read_text()
+    replace_program(player.bins["tailscale"], "1.106.6\\n")   # the owner ran apt upgrade
+    assert updates.notice(player.data, "tailscale") is None
+    s = updates.status(player.data, "tailscale")               # the Remote access tab reads status
+    assert s["newer"] is False
+    assert (player.data / "banner.txt").read_text() == ""      # and the banner follows at once
+    assert json.loads((player.data / "tailscale" / "latest.json").read_text())["installed"] == "1.106.6"
+
+
+def test_the_version_is_asked_only_when_the_program_changes(player):
+    exe, count = player.bins["cloudflared"], player.data / "asked"
+    exe.write_text(f"#!/bin/sh\necho x >> '{count}'\nprintf 'cloudflared version 2026.10.0 (built)\\n'\n")
+    exe.chmod(0o755)
+    for _ in range(3):
+        assert updates.live_version("cloudflared", player.data) == "2026.10.0"
+    assert count.read_text().count("x") == 1
+    replace_program(exe, "cloudflared version 2026.12.2 (built)\\n")
+    assert updates.live_version("cloudflared", player.data) == "2026.12.2"

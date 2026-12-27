@@ -77,6 +77,33 @@ def installed_version(pkg):
     return m.group(1) if m else None
 
 
+def live_version(pkg, data):
+    """The installed version now, asked of the program only when its file has changed since last
+    asked (kept in <data>/<dir>/installed.json): an update by any means replaces the file."""
+    exe = binary(pkg)
+    if not exe:
+        return None
+    try:
+        st = os.stat(exe)
+        key = f"{os.path.realpath(exe)}:{st.st_mtime_ns}:{st.st_size}"
+    except OSError:
+        return installed_version(pkg)
+    cache = Path(data) / DIRS[pkg] / "installed.json"
+    try:
+        kept = json.loads(cache.read_text())
+        if isinstance(kept, dict) and kept.get("key") == key:
+            return kept.get("version")
+    except (OSError, ValueError):
+        pass
+    found = installed_version(pkg)
+    if found:
+        try:
+            save(cache, {"key": key, "version": found})
+        except OSError:
+            pass
+    return found
+
+
 def parse(version):
     """'1.106.6' or '2026.12.2' as numbers, for comparing; () if it isn't one."""
     m = re.match(r"\s*v?(\d+(?:\.\d+)*)", str(version or ""))
@@ -169,7 +196,7 @@ def check(data, media=None, get=fetch, now=None):
     pkg = in_use(data, media)
     result = None
     if pkg:
-        result = {"package": pkg, "checked": int(now or time.time()), "installed": installed_version(pkg),
+        result = {"package": pkg, "checked": int(now or time.time()), "installed": live_version(pkg, data),
                   "latest": None, "error": None}
         try:
             result["latest"] = latest_version(pkg, get)
@@ -190,20 +217,31 @@ def saved(data, pkg):
 
 
 def notice(data, access_now):
-    """The banner line for a newer version of the program the chosen way in uses, or None."""
+    """The banner line for a newer version of the program the chosen way in uses, or None. Compared
+    with the version installed now, so an update made outside the plugin counts straight away."""
     pkg = WAY_IN.get(access_now)
     r = saved(data, pkg) if pkg else None
-    if not r or not binary(pkg) or not newer(r.get("latest"), r.get("installed")):
+    have = live_version(pkg, data) if r else None
+    if not r or not newer(r.get("latest"), have):
         return None
-    return (f"A newer {NAMES[pkg]} is available ({r['latest']}; this player has {r['installed']}). It connects to "
+    return (f"A newer {NAMES[pkg]} is available ({r['latest']}; this player has {have}). It connects to "
             f"the internet, so update it on Remote Buttons' Remote access tab.")
 
 
 def status(data, pkg):
-    """What the Remote access tab shows about updates for pkg."""
+    """What the Remote access tab shows about updates for pkg. If the program changed since the last
+    check (updated or reinstalled some other way), the saved answer and FPP's banner follow now."""
     r = saved(data, pkg) or {}
+    have = live_version(pkg, data) if r else None
+    if r and have and have != r.get("installed"):
+        r["installed"] = have
+        try:
+            save(Path(data) / DIRS[pkg] / "latest.json", r)
+            refresh_banner(Path(data), Path(data).parent.parent)
+        except OSError:
+            pass
     return {"latest": r.get("latest"), "latest_checked": r.get("checked"), "latest_error": r.get("error"),
-            "newer": newer(r.get("latest"), r.get("installed")), "how_installed": how_installed(pkg, data)}
+            "newer": newer(r.get("latest"), have), "how_installed": how_installed(pkg, data)}
 
 
 def save(path, obj):
