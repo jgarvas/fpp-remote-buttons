@@ -45,13 +45,13 @@
 			{
 				"to": "pkgs.tailscale.com",
 				"what": "this player's IP address, when downloading Tailscale or checking its newest version",
-				"why": "to install or update Tailscale when you click, and check daily for a newer one while you use it",
+				"why": "to install or update Tailscale when you click, and check daily for updates while it's connected",
 				"alwaysOn": false
 			},
 			{
 				"to": "pkg.cloudflare.com",
 				"what": "this player's IP address, when downloading cloudflared or checking its newest version",
-				"why": "to install or update cloudflared when you click, and check daily for a newer one while you use it",
+				"why": "to install or update cloudflared when you click, and check daily for updates while it's running",
 				"alwaysOn": false
 			}
 		],
