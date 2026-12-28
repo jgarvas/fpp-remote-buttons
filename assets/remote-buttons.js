@@ -7,7 +7,7 @@
   var state = null;      // the last reply from GET state
   var draft = null;      // the settings being edited
   var editing = null;    // {index, button} while the button editor is open
-  var lists = {playlists: [], music: [], commands: [], effects: [], aaSlots: null};
+  var lists = {playlists: [], music: [], commands: [], effects: [], aaSlots: null, bass: null};
 
   var TYPES = {
     announce: {name: 'Announcement', risk: 'safe', help: 'Plays an audio file over the show. Either ducks the show (lowers the show volume while the announcement plays, so the announcement stands out) or tape-stops it.'},
@@ -16,6 +16,7 @@
     resume: {name: 'Resume the show (old)', risk: 'safe', help: 'No longer needed: pause and playlist buttons become "Resume show now" by themselves while they run.'},
     playlist: {name: 'Play a playlist', risk: 'caution', help: 'Interrupts the show with a playlist; the show continues when it ends. While it plays, this button becomes "Resume show now".'},
     stop: {name: 'Stop the show', risk: 'caution', help: 'Ends the show for tonight.'},
+    bass: {name: 'Bass reduction', risk: 'safe', help: 'Turns the bass down in the show\'s audio, for visitors who play the show so loud that it\'s felt in nearby homes. While it\'s on, this button becomes "Restore normal bass". Needs FPP\'s EQ set up once (see the setup guide).'},
     effect: {name: 'Turn an effect on or off', risk: 'caution', help: 'Turns one of FPP\'s effects on, off, or the other way from how it is now. An effect that is turned on loops in the background, over whatever else is playing, until it is turned off.'},
     command: {name: 'FPP command', risk: 'caution', help: 'Runs one FPP command. FPP does not report whether it worked.'},
     offline: {name: 'Emergency off: take buttons off the internet', risk: 'caution', help: 'Turns off remote access (Tailscale Funnel, Cloudflare Tunnel or port forwarding) until you click Make public on the Remote access tab. The show keeps running, and links still work on your home network. Always sends a high-priority alert. Only allowed in a profile that has a PIN.'}
@@ -118,6 +119,7 @@
       lists.commands = (r || []).map(function (c) { return c.name; }).filter(function (n) { return ALLOWED_COMMANDS.indexOf(n) >= 0; });
     });
     $.getJSON('/api/plugin/fpp-AnnouncementAssistant/slots').done(function (r) { lists.aaSlots = r; });
+    loadBass();
   }
 
   function renderAll() {
@@ -162,6 +164,20 @@
     $('#rb-hours-start').val(hours ? hours.start : '17:00').prop('disabled', !hours);
     $('#rb-hours-end').val(hours ? hours.end : '23:00').prop('disabled', !hours);
   }
+  // The bass reduction setup guide's live checklist (content.php, #rb-bass-guide).
+  function renderGuideSteps() {
+    var b = lists.bass, st = (b && b.steps) || {};
+    var rows = [['advanced', 'Media Backend is Advanced (Full PipeWire)'], ['eq_on', 'A sound card in an output group has its EQ turned on'],
+                ['applied', 'The EQ is applied (Save & Apply)'], ['running', 'FPP\'s audio is running the EQ']];
+    var html = !b ? '<li class="list-group-item">Checking FPP\'s audio settings…</li>' : rows.map(function (r) {
+      return '<li class="list-group-item rb-check"><span class="rb-check-icon">' +
+        (st[r[0]] ? '<span class="text-success fw-bold">✓</span>' : '<span class="text-body-secondary">○</span>') + '</span>' +
+        '<span class="rb-check-text">' + esc(r[1]) + '</span></li>';
+    }).join('') + '<li class="list-group-item">' + (b.ready ? '<b>Ready.</b> Bass reduction works on ' +
+      esc((b.cards || []).map(function (c) { return c.name; }).join(', ')) + '.' : esc(b.reason)) + '</li>';
+    $('#rb-bass-guide-steps').html(html);
+  }
+
   // Status tab: what's set up and what still needs doing, each with a link to the right tab.
   function renderChecklist() {
     var items = [];
@@ -247,6 +263,20 @@
           esc(pfc.port) + ' (it was ' + esc(pfc.from) + '), then test it. Everyone\'s link changed too: send each person their new ' +
           'link from People &amp; links.', 'remote', 'Remote access');
     }
+    // Bass reduction is optional, so it never makes the list look unfinished, unless a button uses it
+    // and FPP's EQ isn't working for it any more (those buttons are hidden or do nothing then).
+    if (lists.bass) {
+      var bassUsers = draft.buttons.filter(usesBass);
+      if (lists.bass.ready) {
+        add('done', 'Bass reduction is ready <span class="rb-muted">(' + esc((lists.bass.cards || []).map(function (c) { return c.name; }).join(', ')) + ')</span>.', 'buttons', 'Buttons');
+      } else if (bassUsers.length) {
+        add('warn', '<b>Bass reduction isn\'t working</b>, so ' + bassUsers.map(function (b) { return '"' + esc(b.label) + '"'; }).join(', ') +
+            ' can\'t turn the bass down. ' + esc(lists.bass.reason) + ' <a href="#" class="rb-bass-guide-open">Setup guide</a>', 'buttons', 'Buttons');
+      } else {
+        add('info', 'Bass reduction isn\'t set up <span class="rb-muted">(optional; only needed for buttons that lower the bass)</span>. ' +
+            '<a href="#" class="rb-bass-guide-open">Setup guide</a>');
+      }
+    }
     if (state.pushover) { add('done', 'Phone alerts are on.', 'alerts', 'Alerts'); }
     else { add('info', 'Phone alerts are off (optional).', 'alerts', 'Alerts'); }
     var icon = {done: '<span class="text-success fw-bold">✓</span>', todo: '<span class="text-warning fw-bold">→</span>',
@@ -312,6 +342,11 @@
 
   function describe(b) {
     var text = describeAction(b), a = b.action || {};
+    if (b.bass && bassWhens(a).length) {
+      var w = bassWhens(a).filter(function (x) { return x[0] === (b.bass.when || 'now'); })[0];
+      text += '; also reduces the bass (' + bassLabel(b.bass.strength || 'light').split(' (')[0].toLowerCase() + ', ' + w[1].toLowerCase() +
+        ((b.bass.when || 'now') === 'during' ? '' : ', ' + bassUntilText(b.bass)) + ')';
+    }
     return b.effect && effectWhens(a).length ? text + '; also turns on ' + effectSummary(b.effect, a) : text;
   }
   function describeAction(b) {
@@ -331,6 +366,7 @@
       case 'command': return 'Runs ' + a.command;
       case 'effect': return {on: 'Turns on ', off: 'Turns off ', toggle: 'Turns on or off '}[a['do'] || 'toggle'] + a.effect;
       case 'offline': return 'Takes the buttons off the internet until you turn remote access back on';
+      case 'bass': return 'Reduces the bass (' + bassLabel(a.strength || 'light').split(' (')[0].toLowerCase() + ', ' + bassUntilText(a) + ')';
     }
     return '';
   }
@@ -572,6 +608,100 @@
     b.effect = fx;
   }
 
+  // Bass reduction (remote_buttons/bass.py): FPP's EQ turned down. lists.bass says whether FPP's EQ is set
+  // up ({ready, reason, steps, strengths}); null until known.
+  var BASS_STRENGTHS = ['light', 'medium', 'strong'];
+  var BASS_UNTILS = [['restore', 'Until someone restores it'], ['song', 'Until the song playing now ends'], ['time', 'For some minutes']];
+  function loadBass() {
+    return call('GET', 'bass').then(function (r) {
+      lists.bass = r;
+      if (state) { renderChecklist(); renderGuideSteps(); }
+      if (editing) { readEditor(); renderEditor(); }
+    }, function () { lists.bass = {ready: false, reason: 'Couldn\'t check FPP\'s audio settings.', steps: {}, strengths: {}}; });
+  }
+  function bassReady() { return !!(lists.bass && lists.bass.ready); }
+  function bassLabel(k) { return ((lists.bass || {}).strengths || {})[k] || ({light: 'Light', medium: 'Medium', strong: 'Strong'})[k]; }
+  function usesBass(b) { return (b.action || {}).type === 'bass' || !!b.bass; }
+  function bassWhens(a) {
+    var t = a.type;
+    if (t === 'announce' || t === 'aa') {
+      return [['now', 'Right away'], ['during', 'Only while the announcement plays'], ['after', 'After the announcement']];
+    }
+    if (t === 'playlist') {
+      return [['now', 'Right away'], ['during', 'Only while the playlist plays'], ['after', 'When the playlist ends']];
+    }
+    return [];
+  }
+  function bassUntilText(x) {
+    if (x.until === 'time') { return 'for ' + x.minutes + ' min'; }
+    return x.until === 'song' ? 'until the song ends' : 'until restored';
+  }
+  function bassNotReady() {
+    return '<div class="alert alert-secondary py-2 mb-2">Bass reduction needs a one-time audio setup in FPP. ' +
+      esc((lists.bass || {}).reason || '') + ' <a href="#" class="rb-bass-guide-open">Open the setup guide</a>.</div>';
+  }
+  function bassHoldFields(prefix, x, help) {
+    var until = x.until || 'restore';
+    return field(prefix + '-strength', 'How strong', '<select class="form-select" id="' + prefix + '-strength">' +
+            options(BASS_STRENGTHS, x.strength || 'light', BASS_STRENGTHS.map(bassLabel)) + '</select>', '', 6,
+            'How much bass comes out. Light takes out the deepest rumble and keeps the music full. Strong takes out almost all the bass. ' +
+            'Click Test to hear it through the show for 10 seconds.') +
+      (help === 'during' ? '' :
+        field(prefix + '-until', 'How long', '<select class="form-select" id="' + prefix + '-until">' +
+              options(BASS_UNTILS.map(function (u) { return u[0]; }), until, BASS_UNTILS.map(function (u) { return u[1]; })) + '</select>', '', 4,
+              'Until restored: the button becomes "Restore normal bass" on the phone. Until the song ends: back to normal when the next song starts. For some minutes: back to normal by itself.') +
+        (until === 'time' ? field(prefix + '-minutes', 'Minutes', '<input type="number" class="form-control" id="' + prefix + '-minutes" min="1" max="1440" value="' +
+                                  esc(x.minutes || 10) + '">', '', 2, 'How long the bass stays down.') : ''));
+  }
+  function readBassHold(prefix, x) {
+    var out = {strength: $('#' + prefix + '-strength').val() || x.strength || 'light'};
+    var until = $('#' + prefix + '-until').length ? $('#' + prefix + '-until').val() : (x.until || 'restore');
+    if (until && until !== 'restore') { out.until = until; }
+    if (until === 'time') {
+      var m = parseInt($('#' + prefix + '-minutes').val(), 10);
+      out.minutes = Math.min(1440, Math.max(1, isNaN(m) ? (x.minutes || 10) : m));
+    }
+    if (out.strength === 'light') { delete out.strength; }
+    return out;
+  }
+  function bassTestButton() {
+    return '<div class="col-12"><button type="button" class="btn btn-sm btn-outline-primary" id="rb-e-bass-test"' + (bassReady() ? '' : ' disabled') + '>' +
+      '<i class="fas fa-volume-down me-1"></i>Test this strength through FPP for 10 seconds</button></div>';
+  }
+  function bassSection(b) {
+    var a = b.action || {}, whens = bassWhens(a);
+    if (!whens.length) { return ''; }
+    var x = b.bass || {}, on = !!b.bass, when = x.when || 'now';
+    var open = editing.bassOpen === undefined ? on : editing.bassOpen;
+    var ready = bassReady();
+    return '<div class="col-12"><details id="rb-e-bass"' + (open ? ' open' : '') + '><summary>Also reduce the bass' +
+      (on ? ': <span class="text-body-secondary">' + esc(bassLabel(x.strength || 'light').split(' (')[0] + ', ' +
+        whens.filter(function (w) { return w[0] === when; })[0][1].toLowerCase() + (when === 'during' ? '' : ', ' + bassUntilText(x))) + '</span>' : ' (optional)') +
+      (ready ? '' : info('Grayed out until FPP\'s EQ is set up for bass reduction. See the setup guide on the Buttons tab.')) + '</summary>' +
+      '<div class="form-text mb-2">Turns the bass down in the show\'s audio with this button, for visitors who play the show so loud that it\'s felt in nearby homes.</div>' +
+      (ready ? '' : bassNotReady()) +
+      '<fieldset' + (ready || on ? '' : ' disabled') + '><div class="row g-3">' +
+      '<div class="col-12"><div class="form-check"><input class="form-check-input" type="checkbox" id="rb-e-bass-on"' + (on ? ' checked' : '') + '>' +
+      '<label class="form-check-label" for="rb-e-bass-on">Reduce the bass when this button is pressed</label></div></div>' +
+      (on ? field('rb-e-bass-when', 'When', '<select class="form-select" id="rb-e-bass-when">' +
+            options(whens.map(function (w) { return w[0]; }), when, whens.map(function (w) { return w[1]; })) + '</select>', '', 6,
+            'Right away: when the button is pressed. Only while it plays: back to normal when the announcement (or playlist) ends. After: once it has ended.') +
+        bassHoldFields('rb-e-bass', x, when === 'during' ? 'during' : '') + bassTestButton() : '') +
+      '</div></fieldset></details></div>';
+  }
+  function readBass(b) {
+    if (!bassWhens(b.action || {}).length) { delete b.bass; return; }
+    var el = $('#rb-e-bass-on');
+    if (!el.length) { return; }
+    if (!el.prop('checked')) { delete b.bass; return; }
+    var prev = b.bass || {}, when = $('#rb-e-bass-when').val() || prev.when || 'now';
+    var x = when === 'during' ? {} : readBassHold('rb-e-bass', prev);
+    var strength = $('#rb-e-bass-strength').val() || prev.strength;
+    if (strength && strength !== 'light') { x.strength = strength; }
+    if (when !== 'now') { x.when = when; }
+    b.bass = x;
+  }
+
   // The closed "Fine-tune tape stop" section. Empty fields mean the default.
   function tuneKeys(keys) {
     return TAPESTOP_TUNE.filter(function (k) { return !keys || keys.indexOf(k.key) >= 0; });
@@ -614,12 +744,17 @@
     var types = Object.keys(TYPES).filter(function (k) {
       return (k !== 'aa' || lists.aaSlots || a.type === 'aa') && (k !== 'resume' || a.type === 'resume');
     });
+    var bassOff = !bassReady() && a.type !== 'bass';
+    var typeOptions = options(types, a.type, types.map(function (k) {
+      return TYPES[k].name + (k === 'bass' && bassOff ? ' (needs FPP\'s EQ set up)' : '');
+    }));
+    if (bassOff) { typeOptions = typeOptions.replace('<option value="bass">', '<option value="bass" disabled>'); }
     var html =
       field('rb-e-label', 'Label', '<input class="form-control" id="rb-e-label" maxlength="60" value="' + esc(b.label) + '">', '', 6,
             'The words on the button, as people see it on their phone. Keep it to a few words.') +
-      field('rb-e-type', 'What it does', '<select class="form-select" id="rb-e-type">' +
-            options(types, a.type, types.map(function (k) { return TYPES[k].name; })) + '</select>', esc(t.help), 6,
-            'The action this button performs. Actions marked "caution" can change or end the show, so give them only to people you trust.');
+      field('rb-e-type', 'What it does', '<select class="form-select" id="rb-e-type">' + typeOptions + '</select>', esc(t.help), 6,
+            'The action this button performs. Actions marked "caution" can change or end the show, so give them only to people you trust.' +
+            (bassOff ? ' Bass reduction is grayed out until FPP\'s EQ is set up for it: see the setup guide on the Buttons tab.' : ''));
     if (a.type === 'announce') {
       var vol = a.volume === undefined ? 100 : a.volume;
       html += field('rb-e-file', 'Audio file', '<div class="input-group">' + pick('rb-e-file', lists.music, a.file) +
@@ -703,6 +838,9 @@
         field('rb-e-do', 'Each press', '<select class="form-select" id="rb-e-do">' +
               options(['toggle', 'on', 'off'], a['do'] || 'toggle', ['Turns it on or off (toggle)', 'Turns it on', 'Turns it off']) + '</select>', '', 6,
               'Toggle turns the effect off if FPP is running it, otherwise on. Make separate On and Off buttons if you would rather people choose.');
+    } else if (a.type === 'bass') {
+      html += (bassReady() ? '' : '<div class="col-12">' + bassNotReady() + '</div>') +
+        bassHoldFields('rb-e-bass', a, '') + bassTestButton();
     } else if (a.type === 'command') {
       html += field('rb-e-command', 'Command', pick('rb-e-command', lists.commands, a.command),
                     'Commands that reach beyond the show (reboot, scripts, settings, files…) are not offered.', 6,
@@ -710,6 +848,7 @@
         field('rb-e-args', 'Arguments, one per line', '<textarea class="form-control" id="rb-e-args" rows="3">' + esc((a.args || []).join('\n')) + '</textarea>', '', 6,
               'The command\'s settings, one per line, in the order FPP lists them for that command. Check them with FPP\'s Run FPP Command button first.');
     }
+    html += bassSection(b);
     html += effectSection(b);
     html +=
       field('rb-e-color', 'Color', '<div class="d-flex align-items-center gap-3">' +
@@ -771,6 +910,8 @@
     } else if (type === 'effect') {
       a.effect = val('#rb-e-effect');
       a['do'] = val('#rb-e-do') || 'toggle';
+    } else if (type === 'bass') {
+      $.extend(a, same ? readBassHold('rb-e-bass', b.action) : {});
     } else if (type === 'command') {
       a.command = val('#rb-e-command');
       a.args = (val('#rb-e-args') || '').split('\n').map(function (x) { return x.trim(); }).filter(Boolean);
@@ -787,6 +928,8 @@
       delete b.action.mode; delete b.action.after; delete b.action.tapestop;
     }
     if (type === 'announce' && a.mode === 'tapestop' && !a.tapestop) { delete b.action.tapestop; }
+    if (type === 'bass') { b.action = a; }      // only what's on screen: strength, until, minutes
+    readBass(b);
     readEffect(b);
     b.label = $('#rb-e-label').val().trim();
     if ($('#rb-e-color-auto').prop('checked')) { delete b.color; } else { b.color = $('#rb-e-color').val(); }
@@ -1951,6 +2094,21 @@
     $('#rb-editor-fields').on('change', '#rb-e-type, #rb-e-mode, #rb-e-room, #rb-e-after', function () { readEditor(); renderEditor(); });
     $('#rb-editor-fields').on('toggle', '#rb-e-tune', function () { editing.tuneOpen = this.open; });
     $('#rb-editor-fields').on('toggle', '#rb-e-fx', function () { editing.fxOpen = this.open; });
+    $('#rb-editor-fields').on('toggle', '#rb-e-bass', function () { editing.bassOpen = this.open; });
+    $('#rb-editor-fields').on('change', '#rb-e-bass-on, #rb-e-bass-when, #rb-e-bass-until', function () { readEditor(); renderEditor(); });
+    $(document).on('click', '#rb-e-bass-test', function () {
+      var btn = $(this).prop('disabled', true);
+      call('POST', 'bass-test', {strength: $('#rb-e-bass-strength').val() || 'light'}).then(function (r) {
+        toast(r.message + ' It goes back to normal by itself.');
+      }, fail).always(function () { setTimeout(function () { btn.prop('disabled', false); }, 10000); });
+    });
+    $(document).on('click', '.rb-bass-guide-open', function (e) {
+      e.preventDefault();
+      renderGuideSteps();
+      bootstrap.Modal.getOrCreateInstance(document.getElementById('rb-bass-guide')).show();
+      loadBass();
+    });
+    $('#rb-bass-guide-recheck').on('click', function () { loadBass(); });
     $('#rb-editor-fields').on('change', '#rb-e-fx-when, #rb-e-fx-name', function () { readEditor(); renderEditor(); });
     $('#rb').on('click', '.rb-listen', function () {
       var from = $(this).data('from');

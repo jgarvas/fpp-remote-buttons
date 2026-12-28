@@ -111,6 +111,8 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
           <button type="button" id="rb-bb-open" class="buttons btn-outline-secondary text-nowrap"
                   title="Copy buttons you already made in the Big Buttons plugin">Copy from Big Buttons</button>
 <?php } ?>
+          <button type="button" class="buttons btn-outline-secondary text-nowrap rb-bass-guide-open"
+                  title="How to set up FPP's EQ so buttons can turn the bass down (optional)">Bass reduction setup</button>
           <button type="button" id="rb-add-button" class="buttons btn-outline-success text-nowrap">Add a button</button>
         </div>
       </div>
@@ -534,6 +536,76 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
             Tailscale</b> and the computer is signed in as an admin. If a link stops working, paste your saved
             policy back and click Save.</li>
         </ol>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="buttons btn-outline-secondary" data-bs-dismiss="modal">Close</button>
+      </div>
+    </div></div>
+  </div>
+
+  <div class="modal fade" id="rb-bass-guide" tabindex="-1" aria-labelledby="rb-bass-guide-title" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable"><div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="rb-bass-guide-title">Setting up bass reduction (optional)</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <p>Bass reduction lets a button take the bass out of the show's audio, for visitors who play the show so loud that
+          it's felt in nearby homes. It uses the EQ in FPP 10's <b>Advanced</b> audio, which takes a one-time change in FPP.
+          Only buttons that lower the bass need it.</p>
+        <svg class="rb-topo" viewBox="0 0 760 210" role="img" aria-labelledby="rb-bass-desc" xmlns="http://www.w3.org/2000/svg">
+          <desc id="rb-bass-desc">The show's audio goes into FPP's output group, through the EQ on your transmitter's sound card,
+            then to the FM transmitter or speakers. A bass reduction button turns that EQ's bass down while it is on.</desc>
+          <defs>
+            <marker id="rb-ar-bass" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="f-out" d="M0,0 L10,5 L0,10 z"/></marker>
+          </defs>
+          <rect class="home" x="8" y="8" width="744" height="194" rx="14"/>
+          <text class="t-zone t-home" x="28" y="30">THIS FPP (ADVANCED AUDIO)</text>
+          <rect class="box" x="28" y="60" width="140" height="80" rx="10"/>
+          <text class="t-label" x="98" y="96" text-anchor="middle">The show</text>
+          <text class="t-small t-muted" x="98" y="114" text-anchor="middle">songs, announcements</text>
+          <path class="l-out" d="M170,100 L214,100" marker-end="url(#rb-ar-bass)"/>
+          <rect class="box" x="218" y="60" width="140" height="80" rx="10"/>
+          <text class="t-label" x="288" y="92" text-anchor="middle">Output group</text>
+          <text class="t-small t-muted" x="288" y="110" text-anchor="middle">step 3 and 4:</text>
+          <text class="t-small t-muted" x="288" y="123" text-anchor="middle">holds your card</text>
+          <path class="l-out" d="M360,100 L404,100" marker-end="url(#rb-ar-bass)"/>
+          <rect class="part-on" x="408" y="48" width="170" height="104" rx="10"/>
+          <text class="t-label t-out" x="493" y="74" text-anchor="middle">Sound card + EQ</text>
+          <text class="t-small t-out" x="493" y="94" text-anchor="middle">steps 5 to 7: EQ on, flat</text>
+          <text class="t-small t-bold t-out" x="493" y="118" text-anchor="middle">a bass button turns</text>
+          <text class="t-small t-bold t-out" x="493" y="131" text-anchor="middle">its bass down, then back</text>
+          <path class="l-out" d="M580,100 L624,100" marker-end="url(#rb-ar-bass)"/>
+          <rect class="box" x="628" y="60" width="112" height="80" rx="10"/>
+          <text class="t-label" x="684" y="92" text-anchor="middle">FM</text>
+          <text class="t-label" x="684" y="110" text-anchor="middle">transmitter</text>
+          <text class="t-small t-muted" x="684" y="126" text-anchor="middle">or speakers</text>
+          <text class="t-small t-muted" x="380" y="186" text-anchor="middle">Input Mixing, the Routing Matrix and the live graph aren't needed for this: leave them as they are.</text>
+        </svg>
+        <ol class="mt-3">
+          <li value="0"><b>Back up first.</b> In FPP, go to <b>Status/Control &gt; FPP Backups</b>, make a backup and download it.
+            It holds Media Backend and your sound card choice, but not FPP's Advanced audio groups: if you already use Advanced audio
+            with several cards, delays or EQ, also take a screenshot of its Output Audio Groups page.</li>
+          <li><b>FPP Settings &gt; Audio/Video</b>: set <b>Media Backend</b> to <b>Advanced (Full PipeWire)</b>.</li>
+          <li><b>Reboot</b> FPP.</li>
+          <li>Under <b>PipeWire Audio</b>, click <b>Configure Output Audio Groups</b>.</li>
+          <li><b>Check which sound card is in the group.</b> The first time, FPP makes a group with the card you had chosen in Simple
+            mode. If you used Advanced audio before, FPP keeps that old group, which may hold a different card: make sure the card
+            that feeds your transmitter or speakers is in it.</li>
+          <li>Click <b>EQ</b> on that card's row.</li>
+          <li>Tick <b>Parametric EQ</b>, and leave the bands flat: Remote Buttons does the turning down. The EQ button turns blue.</li>
+          <li>Click <b>Save &amp; Apply</b>. The audio stops for a moment while FPP restarts it, so do this while the show is off.
+            Then play a song and check it sounds as before.</li>
+        </ol>
+        <div class="d-flex align-items-center gap-2 mb-2">
+          <h6 class="mb-0 me-auto">What Remote Buttons sees now</h6>
+          <button type="button" class="btn btn-sm btn-outline-primary" id="rb-bass-guide-recheck">Check again</button>
+        </div>
+        <ul class="list-group mb-3" id="rb-bass-guide-steps"></ul>
+        <p class="mb-1"><b>To undo the setup</b>, set Media Backend back to <b>Simple</b> and reboot. Simple mode ignores the Advanced
+          settings, so your audio is as it was. Restoring your FPP backup does the same.</p>
+        <p class="mb-0 text-body-secondary">Remote Buttons changes FPP's EQ only while a reduction is on, through FPP's own API, and
+          never saves it: your saved EQ is what "normal" goes back to.</p>
       </div>
       <div class="modal-footer">
         <button type="button" class="buttons btn-outline-secondary" data-bs-dismiss="modal">Close</button>

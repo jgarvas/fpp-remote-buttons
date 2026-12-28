@@ -13,6 +13,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import actions
+from . import bass as bass_mod
 from .tapestop import TapeStop
 from .effects import EffectKeeper
 from . import effects as effects_mod
@@ -92,6 +93,7 @@ class Relay:
         if not media and self.data.parent.name == "plugindata":
             media = self.data.parent.parent
         self.media_dir = Path(media or "/home/fpp/media")
+        self.eq_conf = cfg.get("eq_conf") or bass_mod.CONF     # FPP's generated audio config (tests override)
         if cfg.get("timezone"):
             self.tz = ZoneInfo(cfg["timezone"])
         elif previous and previous.tz is not None:
@@ -138,6 +140,8 @@ class Relay:
             self.tapestop.relay = self
             self.effects = previous.effects
             self.effects.relay = self
+            self.bass = previous.bass
+            self.bass.relay = self
         else:
             self.last_press = {}
             self.recent = {}                    # link id -> times of that person's recent presses
@@ -145,6 +149,7 @@ class Relay:
             self.tapestop = TapeStop(self)
             self.pins = PinGuard(self.data)
             self.effects = EffectKeeper(self)
+            self.bass = bass_mod.BassKeeper(self)
         # A removed person's lockout and hourly count go with them, so a new person whose link gets
         # the same id (ids come from names) doesn't start out locked or capped.
         known = {link.get("id") for link in self.links}
@@ -167,6 +172,11 @@ class Relay:
             if "effect" in b:
                 try:
                     effects_mod.check(b["effect"], self.actions[bid].type)
+                except ValueError as e:
+                    raise ValueError(f"button {bid}: {e}") from None
+            if "bass" in b:
+                try:
+                    bass_mod.check_option(b["bass"], self.actions[bid].type)
                 except ValueError as e:
                     raise ValueError(f"button {bid}: {e}") from None
         if not self.profiles:
@@ -280,6 +290,7 @@ class Relay:
         result, message = action.run(link)
         if result == "ok":
             self.effects.pressed(button_id)
+            self.bass.pressed(button_id)
             self.last_press[button_id] = now
             if per_hour:
                 self.recent[link["id"]].append(now)
@@ -297,10 +308,13 @@ class Relay:
             return self.resume(self.owner_link())       # it is "Resume show now" on the phone too
         if volume is not None and action.type == "announce":
             result, message = action.run(self.owner_link(), volume=volume)
+        elif action.type == "bass":         # a test goes back to normal by itself
+            result, message = action.run(self.owner_link(), seconds=bass_mod.TEST_SECONDS)
         else:
             result, message = action.run(self.owner_link())
         if result == "ok":
             self.effects.pressed(button_id)
+            self.bass.pressed(button_id, test=True)
         return result, message
 
     def audit(self, who, action, result, ip=None, detail=None, button=None, message=None,
@@ -377,6 +391,23 @@ class Relay:
             return next((b for b in visible if self.actions[b].type == "playlist"
                          and self.actions[b].spec["playlist"] == name), None)
         return None
+
+    def bass_restore_with(self, link):
+        """While bass is reduced: the id of this link's button that restores it, or None. The button
+        that turned it on, if this person has it; otherwise their first bass button."""
+        st = self.bass.state()
+        if not st:
+            return None
+        visible = [b["id"] for b in self.visible(link)]
+        if st["button"] in visible:
+            return st["button"]
+        return next((b for b in visible if self.actions[b].type == "bass"), None)
+
+    def can_restore_bass(self, link, button_id):
+        """A press of "Restore normal bass": with a bass button, or the button that turned it on."""
+        if not self.bass.state() or not self.allowed(link, button_id):
+            return False
+        return self.actions[button_id].type == "bass" or self.bass.active_for(button_id)
 
     def resume(self, link):
         """Ends a pause, or a playlist button's playlist this person may start. Never counts toward

@@ -26,6 +26,11 @@
   button.action.resuming { background: #1f6b43 !important; color: #fff !important; }
   button.action.resuming::after { content: none; }
   button.action small { display: block; font-weight: 400; font-size: .8rem; opacity: .9; }
+  /* While the bass is reduced: the button that did it restores it. */
+  button.action.bass-on, #bassrestore { background: #1f6b43 !important; color: #fff !important; }
+  button.action.bass-on::after { content: none; }
+  #bassline { color: #a9b6c4; margin: -1rem 0 1rem; font-size: .85rem; min-height: 0; }
+  #bassline:empty { display: none; }
   /* An effect button whose effect is on: a light bulb and a warm glow. */
   button.action.effect.lit { box-shadow: 0 0 0 3px #ffd54a, 0 0 1.25rem rgba(255, 213, 74, .55); }
   button.action.effect.lit::before { content: "💡 "; }
@@ -51,6 +56,8 @@
   <h1>{{ title }}</h1>
   <p id="state">Checking the show…</p>
   <p id="detail"></p>
+  <p id="bassline" role="status"></p>
+  <button type="button" id="bassrestore" hidden>Restore normal bass</button>
   {% for b in buttons %}
   <button type="button" class="action {{ b.kind }}{{ ' lock' if b.pin }}" data-id="{{ b.id }}" data-label="{{ b.label }}" data-confirm="{{ b.confirm }}"{{ ' hidden' if b.kind == 'resume' }}>{{ b.label }}</button>
   {% endfor %}
@@ -68,6 +75,9 @@
   let endsAt = 0, upNext = "";   // while a song plays: when it ends (ms) and the song after it
   const messageEl = document.getElementById("message");
   const buttons = [...document.querySelectorAll("button.action")];
+  const basslineEl = document.getElementById("bassline");
+  const bassRestore = document.getElementById("bassrestore");
+  let bassEndsAt = 0, bassText = "";   // while the bass is reduced: when it ends (ms, if timed) and what to say
   const pinbox = document.getElementById("pinbox");
   const pinInput = document.getElementById("pin");
   let waiting = null;   // the button to press again once the PIN is accepted
@@ -93,7 +103,7 @@
     };
     setTimeout(step, 2000);
   }
-  function busy(on) { buttons.forEach(x => x.disabled = on); }
+  function busy(on) { buttons.forEach(x => x.disabled = on); document.getElementById("bassrestore").disabled = on; }
 
   async function refresh() {
     if (document.hidden) return;
@@ -112,6 +122,7 @@
       upNext = s.state === "playing" ? s.next || "" : "";
       tick();
       showResume(s);
+      showBass(s.bass || null);
       showLit(s.lit || []);
       clearIfDone(s);
     } catch { stateEl.textContent = "Can't reach the server."; endsAt = 0; upNext = ""; tick(); clearIfDone(null); }
@@ -149,6 +160,50 @@
       if (kind === "resume") b.hidden = !s.can_resume || !!resumeWith;
     }
   }
+  // While the bass is reduced: a line saying so (with the time left), and the button that did it becomes
+  // "Restore normal bass" (bass.restore_with). If that is an announcement, a separate restore button shows.
+  function showBass(bass) {
+    const by = bass ? bass.restore_with : null;
+    let shown = false;
+    for (const b of buttons) {
+      const on = !!by && b.dataset.id === by && b.classList.contains("bass");
+      if (on) shown = true;
+      b.classList.toggle("bass-on", on);
+      if (on) {
+        b.textContent = "Restore normal bass";
+        const note = document.createElement("small"); note.textContent = "Bass is turned down"; b.appendChild(note);
+      } else if (!b.classList.contains("resuming") && b.textContent !== b.dataset.label) {
+        b.textContent = b.dataset.label;
+      }
+    }
+    bassRestore.hidden = !by || shown;
+    bassRestore.dataset.id = by || "";
+    bassText = bass ? ({restore: "until someone restores it", song: "until this song ends", during: "while the announcement plays"}[bass.until] || "") : "";
+    bassEndsAt = bass && bass.until === "time" && bass.left != null ? Date.now() + bass.left * 1000 : 0;
+    bassTick(!!bass);
+  }
+  function bassTick(on) {
+    if (on === false || (!bassText && !bassEndsAt)) { basslineEl.textContent = on ? "Bass is turned down." : ""; return; }
+    if (bassEndsAt) {
+      const left = Math.max(0, Math.round((bassEndsAt - Date.now()) / 1000));
+      basslineEl.textContent = `Bass is turned down: ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} left.`;
+      if (left === 0) { bassEndsAt = 0; setTimeout(refresh, 1500); }
+    } else {
+      basslineEl.textContent = `Bass is turned down ${bassText}.`;
+    }
+  }
+  async function restoreBass(id) {
+    busy(true);
+    show("Sending…", "");
+    try {
+      const r = await fetch("api/trigger/" + encodeURIComponent(id) + "?restore_bass=1", { method: "POST" });
+      const d = await r.json();
+      show(d.message, d.ok ? "good" : "bad");
+    } catch { show("No answer from the server. Check your connection and try again.", "bad"); }
+    busy(false);
+    refresh();
+    follow();
+  }
   // Effect buttons: lit (bulb and glow) while FPP runs their effect; aria-pressed says so to screen readers.
   function showLit(lit) {
     for (const b of buttons) {
@@ -160,6 +215,7 @@
   }
   async function press(b, confirmed) {
     if (b.classList.contains("resuming")) return resume(b);
+    if (b.classList.contains("bass-on")) return restoreBass(b.dataset.id);
     if (!confirmed && b.dataset.confirm && !confirm(b.dataset.confirm)) return;
     busy(true);
     show("Sending…", "");
@@ -206,6 +262,7 @@
   function closePin() { pinbox.hidden = true; waiting = null; }
 
   buttons.forEach(b => b.addEventListener("click", () => press(b, false)));
+  bassRestore.addEventListener("click", () => restoreBass(bassRestore.dataset.id));
   document.getElementById("pinok").addEventListener("click", sendPin);
   document.getElementById("pincancel").addEventListener("click", () => { closePin(); show("", ""); });
   pinInput.addEventListener("keydown", e => { if (e.key === "Enter") sendPin(); });
@@ -213,6 +270,7 @@
   refresh();
   setInterval(refresh, 10000);
   setInterval(tick, 1000);
+  setInterval(() => { if (bassEndsAt) bassTick(true); }, 1000);
 </script>
 </body>
 </html>

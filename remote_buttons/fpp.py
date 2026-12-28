@@ -58,6 +58,28 @@ class FPP:
         slots = self._json("/api/pipewire/audio/stream/volumes").get("slots")
         return slots if isinstance(slots, dict) else {}
 
+    def audio_groups(self):
+        """FPP's Advanced audio output groups, as saved (each member may have an "eq"); [] if none."""
+        groups = self._json("/api/pipewire/audio/groups")
+        groups = groups.get("groups") if isinstance(groups, dict) else None
+        return groups if isinstance(groups, list) else []
+
+    def audio_sinks(self):
+        """PipeWire's audio sinks now: {node name: index}. A sink's index changes when FPP's audio restarts."""
+        sinks = self._json("/api/pipewire/audio/sinks")
+        return {s["name"]: str(s.get("index")) for s in sinks if isinstance(s, dict) and isinstance(s.get("name"), str)} \
+            if isinstance(sinks, list) else {}
+
+    def eq_update(self, group, card, channels, bands):
+        """Change a card's running EQ at once, without restarting FPP's audio and without saving it."""
+        try:
+            reply = self._request("POST", "/api/pipewire/audio/eq/update",
+                                  json={"groupId": group, "cardId": card, "channels": channels, "bands": bands}).json()
+        except (requests.RequestException, ValueError) as e:
+            raise FPPError(str(e)) from e
+        if not isinstance(reply, dict) or reply.get("status") != "OK":
+            raise FPPError(f"FPP didn't change the EQ: {reply.get('message') if isinstance(reply, dict) else reply}")
+
     def command(self, name, *args):
         try:
             self._request("POST", "/api/command", json={"command": name, "args": list(args)})

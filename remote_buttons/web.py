@@ -13,6 +13,7 @@ from pathlib import Path
 
 from flask import Flask, abort, g, jsonify, redirect, render_template, request
 
+from . import bass as bass_mod
 from .alerts import Alerts
 from .breaker import Breaker, is_public
 from .config import load
@@ -24,7 +25,7 @@ log = logging.getLogger("remote-buttons")
 
 DEFAULT_COLORS = {"aa": "#245c9c", "announce": "#245c9c", "pause": "#7a5200", "resume": "#1f6b43",
                   "playlist": "#e8edf2", "stop": "#a32626", "command": "#4b5563", "effect": "#5b3f99",
-                  "offline": "#7f1d1d"}
+                  "bass": "#0f5e66", "offline": "#7f1d1d"}
 
 
 def text_color(background):
@@ -103,8 +104,12 @@ def create_app(config_path=None, secrets_path=None, data_dir=None, alerts=None,
         return relay
 
     def cut_off(reason, delay):
-        """The emergency off button. Waits a moment so the reply gets back through the tunnel first."""
-        timer = threading.Timer(delay, lambda: app.breaker.cut(reason))
+        """The emergency off button. Waits a moment so the reply gets back through the tunnel first.
+        Normal sound comes back too, in case bass reduction was the trouble."""
+        def cut():
+            app.breaker.cut(reason)
+            app.relay.bass.restore("emergency off")
+        timer = threading.Timer(delay, cut)
         timer.daemon = True
         timer.start()
 
@@ -172,6 +177,8 @@ def create_app(config_path=None, secrets_path=None, data_dir=None, alerts=None,
         # Logged with the presses, and sent through Pushover if keys are saved; never "quiet".
         relay = app.relay
         relay.audit("Safety switch", "safety", "off" if urgent else "on", message=message)
+        if urgent:      # taken off the internet: whatever someone turned down comes back
+            relay.bass.restore("the safety switch turned remote access off")
         alerts.send({"time": relay.now().isoformat(timespec="seconds"), "who": "Remote Buttons",
                      "action": "safety", "result": "off" if urgent else "on",
                      "title": title, "message": message, "alert": "high" if urgent else "normal"})
@@ -308,7 +315,15 @@ def create_app(config_path=None, secrets_path=None, data_dir=None, alerts=None,
             except FPPError:
                 pass
 
+        # bass: while bass is reduced, what the phone shows, and which of this person's buttons is
+        # "Restore normal bass" (restore_with; None if they can't restore it).
+        bass = relay.bass.state(s)
+        if bass:
+            bass["restore_with"] = relay.bass_restore_with(link)
+
         def answer(**kw):
+            if bass:
+                kw["bass"] = bass
             return jsonify(announcing=bool(announcing), lit=lit, **kw)
         # resume_with: which of this person's buttons shows "Resume show now" (see Relay.resume_button).
         if relay.tapestop.held(s):
@@ -368,6 +383,16 @@ def create_app(config_path=None, secrets_path=None, data_dir=None, alerts=None,
         if not relay.allowed(link, button_id):
             abort(404)
         button = relay.buttons[button_id]
+        if request.args.get("restore_bass") == "1":
+            # "Restore normal bass": anyone with a bass button, or the button that turned it on. No PIN,
+            # and it never counts toward a wait or hourly cap, like "Resume show now".
+            if not relay.can_restore_bass(link, button_id):
+                return jsonify(ok=False, message="Bass is already back to normal.")
+            alert = relay.alert_for(link, button_id)
+            relay.bass.restore(f"{link['name']} pressed Restore normal bass")
+            message = "Normal bass is back."
+            audit(link, "bass-restore", "ok", button="Restore normal bass", message=message, alert=alert)
+            return jsonify(ok=True, message=message)
         if request.args.get("resume") == "1":
             # A pause, playlist or tape-stop button showing "Resume show now". Anyone who can start
             # the interruption can end it: no PIN, and it never counts toward a wait or hourly cap.
@@ -442,6 +467,34 @@ def create_app(config_path=None, secrets_path=None, data_dir=None, alerts=None,
             return jsonify(ok=False, message=message), 502
         relay.audit(link["name"], button_id, result, "this player", button=button["label"], message=message)
         return jsonify(ok=result == "ok", result=result, message=message)
+
+    @app.post("/rb-owner/bass")
+    def owner_bass():
+        """From the settings page, on this player only, with the key (as a test press):
+        {"strength"} tests a strength for a few seconds, before the button is saved;
+        {"restore": true} puts normal bass back."""
+        if not from_this_player_with_key():
+            abort(404)
+        relay = app.relay
+        body = request.get_json(silent=True) or {}
+        body = body if isinstance(body, dict) else {}
+        if body.get("restore"):
+            done = relay.bass.restore("the owner restored it from the settings page")
+            return jsonify(ok=True, message="Normal bass is back." if done else "Bass was already normal.")
+        strength = body.get("strength")
+        if strength not in bass_mod.STRENGTHS:
+            return jsonify(ok=False, message="Choose a strength."), 400
+        current = relay.bass.state()
+        if current and current.get("source") != "test":
+            return jsonify(ok=False, message="A button has the bass turned down right now. Restore normal bass first.")
+        try:
+            result, message = relay.bass.reduce(strength, "time", seconds=bass_mod.TEST_SECONDS, source="test")
+        except bass_mod.NotReady as e:
+            return jsonify(ok=False, message=str(e))
+        except FPPError as e:
+            return jsonify(ok=False, message=f"FPP didn't take the change: {e}"), 502
+        relay.audit("Owner (test)", "bass-test", result, "this player", message=message)
+        return jsonify(ok=result == "ok", message=message)
 
     @app.after_request
     def headers(resp):

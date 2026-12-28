@@ -59,6 +59,9 @@ are only examples. Each button can:
   turns off an effect it didn't turn on;
 - **run an FPP show command** (effects, overlays, volume, outputs, playlists);
 - play an **Announcement Assistant** slot, if you use that plugin (it isn't required);
+- **reduce the bass** in the show's audio, for visitors who play the show so loud that the bass
+  is felt inside neighbors' homes (optional; needs a one-time audio setup in FPP, see
+  [Bass reduction](#bass-reduction));
 - **take the buttons off the internet** in an emergency (see [Keeping the show safe](#keeping-the-show-safe)).
 
 FPP's own web interface is never shown to the people you invite. They can only press the
@@ -212,6 +215,56 @@ announcement the usual way.
 **Fine-tune tape stop**, a closed section in the button editor, sets the stop time and spin-up
 time and how each curves, the quiet around the announcement, and the timing of the
 swaps. The defaults were measured on a Raspberry Pi with FPP 10 and suit most shows.
+
+## Bass reduction
+
+Some visitors turn the show up so loud, with deep bass, that it can be felt inside the houses
+around them. Bass reduction takes the bass out of the audio the show sends to your speakers or FM
+transmitter, so there is little left for their stereo to boost. Nothing else about the show
+changes, and normal sound comes back by itself.
+
+It can be a button of its own ("Reduce bass"), or an option on an announcement, Announcement
+Assistant or playlist button: turned down when the button is pressed, only while the announcement
+plays, or once it has played. Each button chooses:
+
+- **how strong**: Light (−18 dB below 100 Hz) takes out the deepest rumble and keeps the music
+  full, and is the default; Medium (−24 dB below 150 Hz); Strong (−30 dB below 200 Hz, and −12 dB
+  at 250 Hz) takes out almost all the bass. **Test** in the button editor plays it through the show
+  for 10 seconds;
+- **how long**: until someone restores it, until the song playing now ends, or for some minutes.
+
+While the bass is down, the button that did it becomes **Restore normal bass** on the phone, with
+the time left. Another bass button can still be pressed, and replaces it. Normal bass also comes
+back when Remote Buttons is turned off, with the emergency off button or the safety switch, and
+whenever FPP's audio restarts.
+
+### Setting it up
+
+Bass reduction uses the EQ built into FPP 10's Advanced audio. FPP's default Simple audio has no
+EQ, so it takes a one-time change in FPP. It's optional: the Status tab only mentions it, and only
+buttons that use it need it.
+
+0. **Back up first.** In FPP, go to **Status/Control > FPP Backups**, make a backup and download it.
+   (The backup holds Media Backend and your sound card choice, but not FPP's Advanced audio groups.
+   If you already use Advanced audio with several cards, delays or EQ, also take a screenshot of
+   its Output Audio Groups page.)
+1. **FPP Settings > Audio/Video**: set **Media Backend** to **Advanced (Full PipeWire)**.
+2. **Reboot** FPP.
+3. Under **PipeWire Audio**, click **Configure Output Audio Groups**.
+4. **Check which sound card is in the group.** The first time, FPP makes a group with the card you
+   had chosen in Simple mode. If you used Advanced audio before, FPP keeps that old group, which may
+   hold a different card: make sure the card that feeds your transmitter or speakers is in it.
+5. Click **EQ** on that card's row.
+6. Tick **Parametric EQ**, and leave the bands flat: Remote Buttons does the turning down.
+7. Click **Save & Apply**. The audio stops for a moment while FPP restarts it, so do this while the
+   show is off. Then play a song and check it sounds as before.
+
+The plugin checks each step and shows what's missing in the button editor and the setup guide
+(Buttons tab). It changes FPP's EQ only while a reduction is on, through FPP's own API, and never
+saves it: your saved EQ is what "normal" goes back to.
+
+**To undo the setup**, set Media Backend back to **Simple** and reboot. Simple mode ignores the
+Advanced settings, so the audio is as it was. Restoring your FPP backup does the same.
 
 ## How remote access works
 

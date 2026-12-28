@@ -8,6 +8,7 @@ import logging
 import logging.handlers
 import os
 import re
+import signal
 import socket
 import ssl
 import sys
@@ -83,6 +84,12 @@ def main(argv=None):
     if getattr(app, "breaker", None) is not None:
         app.breaker.port = port              # lets the safety switch check the Cloudflare tunnel's routes
     threading.Thread(target=https_listener, args=(app, data, log), daemon=True).start()
+    def stopping(signum, frame):
+        # Remote Buttons turned off, or FPP stopping: put back anything the buttons changed in FPP's
+        # sound (bass reduction), then stop as usual.
+        app.relay.bass.shutdown()
+        raise SystemExit(0)
+    signal.signal(signal.SIGTERM, stopping)
     try:     # tells the apply service the page is back (e.g. with FPP), so it can put Funnel back
         (data / "page-started").write_text(f"{time.time():.0f}\n")
     except OSError as e:

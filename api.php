@@ -17,6 +17,8 @@ function getEndpointsfppremotebuttons() {
         array('POST', 'pushover-test', 'fppremotebuttonsTestPushover'),
         array('POST', 'trigger', 'fppremotebuttonsTrigger'),
         array('POST', 'clip-volume', 'fppremotebuttonsClipVolume'),
+        array('GET', 'bass', 'fppremotebuttonsBassStatus'),
+        array('POST', 'bass-test', 'fppremotebuttonsBassTest'),
         array('POST', 'service', 'fppremotebuttonsSetService'),
         array('GET', 'activity', 'fppremotebuttonsActivity'),
         array('POST', 'activity-clear', 'fppremotebuttonsClearActivity'),
@@ -50,6 +52,7 @@ function fppremotebuttonsPost() {
         'pin' => 'fppremotebuttonsSetPin', 'pushover' => 'fppremotebuttonsSetPushover',
         'pushover-test' => 'fppremotebuttonsTestPushover', 'trigger' => 'fppremotebuttonsTrigger',
         'clip-volume' => 'fppremotebuttonsClipVolume',
+        'bass-test' => 'fppremotebuttonsBassTest',
         'service' => 'fppremotebuttonsSetService', 'activity-clear' => 'fppremotebuttonsClearActivity',
         'qr' => 'fppremotebuttonsQr', 'dismiss' => 'fppremotebuttonsDismiss',
         'export' => 'fppremotebuttonsExport', 'import' => 'fppremotebuttonsImport',
@@ -649,6 +652,51 @@ function fppremotebuttonsTrigger() {
         return fppremotebuttonsReply(array('ok' => false, 'error' => 'The button page didn\'t answer. It may still be starting; try again in a moment.'));
     }
     fppremotebuttonsLog('owner tested button ' . $id . ': ' . (isset($result['result']) ? $result['result'] : 'error'));
+    return fppremotebuttonsReply(array('ok' => !empty($result['ok']), 'message' => $result['message'],
+                                       'error' => empty($result['ok']) ? $result['message'] : null));
+}
+
+// GET bass: whether FPP's EQ is set up for bass reduction (remote_buttons/bass.py readiness), for the
+// button editor, the setup guide and the Status checklist. Read through FPP's API by the Python tool.
+function fppremotebuttonsBassStatus() {
+    $settings = fppremotebuttonsRead('settings.json', array());
+    $fpp = isset($settings['fpp']) && is_array($settings['fpp']) ? $settings['fpp'] : array('url' => 'http://127.0.0.1');
+    $out = fppremotebuttonsTool('bass-status', json_encode(array('fpp' => $fpp)));
+    $result = $out === null ? null : json_decode($out, true);
+    if (!is_array($result)) {
+        return fppremotebuttonsReply(array('ok' => true, 'ready' => false, 'steps' => (object)array(), 'cards' => array(),
+                                           'reason' => 'Couldn\'t check FPP\'s audio settings.', 'strengths' => (object)array()));
+    }
+    return fppremotebuttonsReply($result);
+}
+
+// POST bass-test {strength}: the button editor's Test, through the running button page, which turns the
+// bass down for a few seconds and then back to normal by itself.
+function fppremotebuttonsBassTest() {
+    $body = fppremotebuttonsBody();
+    $strength = isset($body['strength']) ? (string)$body['strength'] : '';
+    if (!in_array($strength, array('light', 'medium', 'strong'), true)) {
+        return fppremotebuttonsReply(array('ok' => false, 'error' => 'Choose a strength.'));
+    }
+    $off = array('ok' => false, 'error' => 'Remote Buttons is off. Turn it on (Status tab) to test.');
+    if (fppremotebuttonsSetting('RemoteButtonsEnabled', '0') !== '1') {
+        return fppremotebuttonsReply($off);
+    }
+    $key = @file_get_contents(fppremotebuttonsPath('data') . '/owner.key');
+    if ($key === false || trim($key) === '') {
+        return fppremotebuttonsReply($off);
+    }
+    $send = json_encode(array('strength' => $strength));
+    $ctx = stream_context_create(array('http' => array(
+        'method' => 'POST', 'timeout' => 20, 'ignore_errors' => true, 'content' => $send,
+        'header' => "X-Remote-Buttons-Owner: " . trim($key) . "\r\nContent-Type: application/json\r\n" .
+                    "Content-Length: " . strlen($send) . "\r\n")));
+    $port = intval(fppremotebuttonsSetting('RemoteButtonsPort', '8098'));
+    $reply = @file_get_contents('http://127.0.0.1:' . $port . '/rb-owner/bass', false, $ctx);
+    $result = $reply === false ? null : json_decode($reply, true);
+    if (!is_array($result) || !isset($result['message'])) {
+        return fppremotebuttonsReply(array('ok' => false, 'error' => 'The button page didn\'t answer. It may still be starting; try again in a moment.'));
+    }
     return fppremotebuttonsReply(array('ok' => !empty($result['ok']), 'message' => $result['message'],
                                        'error' => empty($result['ok']) ? $result['message'] : null));
 }

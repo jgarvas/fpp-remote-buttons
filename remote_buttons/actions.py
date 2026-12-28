@@ -1,7 +1,7 @@
 """What a button does. Each action checks its own settings and knows how risky it is.
 
 Risk decides what the editor warns about and when a profile's PIN is asked:
-  SAFE     announcements, pause, resume
+  SAFE     announcements, pause, resume, bass reduction
   CAUTION  anything that changes or ends the show; asks for the PIN if the profile has one
            (the emergency off button goes only in profiles that have one)
 
@@ -10,6 +10,7 @@ FPP commands not in ALLOWED_COMMANDS are never allowed behind a link, whatever t
 import time
 from pathlib import Path
 
+from . import bass as bass_mod
 from . import tapestop
 from .fpp import FPPError
 
@@ -352,6 +353,36 @@ class Effect(Action):
         return "ok", f"{name} is off."
 
 
+class Bass(Action):
+    """Turns the bass down in the show's audio through FPP's EQ: until someone restores it, until
+    the song ends, or for some minutes (see bass.py). While it's on, the button that turned it on
+    becomes "Restore normal bass" on the phone. Hidden from people until FPP's EQ is set up."""
+    type = "bass"
+    uses_hours = True
+
+    def validate(self):
+        bass_mod.check_hold(self.spec, "")
+        extra = set(self.spec) - {"type", "strength", "until", "minutes"}
+        if extra:
+            raise ValueError(f"unknown settings: {', '.join(sorted(extra))}")
+
+    def ready(self):
+        return self.relay.bass.ready()
+
+    def run(self, link, seconds=None):
+        """seconds: the owner's test from the Buttons tab, which turns it back to normal by itself."""
+        s = self.spec
+        try:
+            if seconds is not None:
+                return self.relay.bass.reduce(s.get("strength", bass_mod.DEFAULT_STRENGTH), "time", seconds=seconds,
+                                              button=self.relay.button_of(self), source="test")
+            return self.relay.bass.reduce(s.get("strength", bass_mod.DEFAULT_STRENGTH), s.get("until", "restore"),
+                                          s.get("minutes"), button=self.relay.button_of(self))
+        except bass_mod.NotReady as e:
+            self.relay.log.warning("bass reduction not possible: %s", e)
+            return "not_ready", "Bass reduction isn't working right now. Please tell the show's owner."
+
+
 class Offline(Action):
     """Emergency off: takes the button page off the internet (every way in: Funnel, Cloudflare,
     port forwarding) until the owner clicks Make public. The show keeps running, and links keep
@@ -374,7 +405,7 @@ def is_allowed(command):
 
 
 TYPES = {cls.type: cls for cls in (AnnouncementAssistant, Announcement, Pause, Resume, Playlist, Stop, Command,
-                                       Effect, Offline)}
+                                       Effect, Bass, Offline)}
 
 
 def build(spec, relay):

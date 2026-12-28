@@ -1,6 +1,6 @@
 """An effect that goes with another button: "also turn on an effect".
 
-A button (announcement, Announcement Assistant, pause, playlist or stop) may carry
+A button (announcement, Announcement Assistant, pause, playlist, stop or bass reduction) may carry
     "effect": {"name": "QR Sign", "when": "during" | "now" | "after", "minutes": 10}
 - during: on when the press works, off again when the button's activity ends;
 - now:    on when the press works, and left on;
@@ -29,6 +29,7 @@ WHENS = {
     "pause": ("during", "now", "after"),
     "playlist": ("during", "now", "after"),
     "stop": ("now", "after"),
+    "bass": ("during", "now", "after"),
 }
 GRACE = 20          # seconds an activity may take to show in FPP's status before it counts as over
 LONGEST = 6 * 3600  # stop watching an activity after this long, whatever happens
@@ -117,6 +118,8 @@ class EffectKeeper:
             return {"kind": "pause"}
         if action.type == "playlist":
             return {"kind": "playlist", "playlist": action.spec["playlist"]}
+        if action.type == "bass":
+            return {"kind": "bass", "button": self.relay.button_of(action)}
         return {"kind": "stopped"}
 
     def _turn_on(self, name, button_id):
@@ -189,7 +192,7 @@ class EffectKeeper:
             active = self._active(job["watch"], status)
             if active:
                 job["seen"] = True
-            if job["watch"]["kind"] in ("stopped", "tapestop"):
+            if job["watch"]["kind"] in ("stopped", "tapestop", "bass"):
                 over = not active       # these are known at once; no waiting for them to show up
             else:
                 over = (job["seen"] and not active) or (not job["seen"] and now - job["since"] > GRACE)
@@ -225,6 +228,8 @@ class EffectKeeper:
             return r.is_paused(status)
         if kind == "playlist":
             return r.playing(status, {watch["playlist"]})
+        if kind == "bass":
+            return r.bass.active_for(watch.get("button"))
         return not r.is_off(status)        # stopped: active while the show still runs
 
     # --- kept across restarts ------------------------------------------------------------

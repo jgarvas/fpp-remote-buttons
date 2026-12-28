@@ -28,6 +28,13 @@ class FakeFPP:
         self.settings = {"TimeZone": "America/New_York"}
         self.saved_playlists = {}       # FPP's playlist files, through /api/playlist/<name>
         self.song = "Jingle_Bell Rock.mp3"
+        self.sequence = "Jingle_Bell Rock.fseq"
+        # FPP's Advanced audio: output groups (as /api/pipewire/audio/groups), PipeWire sinks
+        # ({name: index}), and every live EQ change the plugin asked for (see setup_eq).
+        self.audio_groups = []
+        self.sinks = {}
+        self.eq_calls = []
+        self.eq_status = "OK"
         self.song_started = time.time()
         self.paused_at = None           # song position while Pause Playlist holds it
         fake = self
@@ -53,6 +60,10 @@ class FakeFPP:
                         {"id": i, "name": n} for i, n in enumerate(sorted(fake.effects))]})
                 if self.path == "/api/playlists":
                     return self.reply(fake.playlists)
+                if self.path == "/api/pipewire/audio/groups":
+                    return self.reply({"groups": fake.audio_groups})
+                if self.path == "/api/pipewire/audio/sinks":
+                    return self.reply([{"index": str(i), "name": n, "driver": "PipeWire"} for n, i in fake.sinks.items()])
                 if self.path == "/api/pipewire/audio/stream/volumes":
                     return self.reply({"slots": fake.saved_levels or []})
                 if self.path.startswith("/api/playlist/"):
@@ -75,6 +86,9 @@ class FakeFPP:
                         fake.audio = (now + 0.7, now + 0.7 + fake.announcement_seconds)
                     return self.reply({"status": "OK"})
                 body = json.loads(raw)
+                if not fake.broken and self.path == "/api/pipewire/audio/eq/update":
+                    fake.eq_calls.append(body)
+                    return self.reply({"status": fake.eq_status})
                 if not fake.broken and self.path.startswith("/api/playlist/"):
                     fake.saved_playlists[self.path[14:]] = body
                     return self.reply({"Status": "OK"})
@@ -114,11 +128,48 @@ class FakeFPP:
             slots[0]["status"] = "paused"
         position = self.paused_at if self.paused_at is not None else time.time() - self.song_started
         return {"status": 5 if self.paused_at is not None else 1, "streamSlots": slots,
-                "current_sequence": "Jingle_Bell Rock.fseq", "current_song": self.song,
+                "current_sequence": self.sequence, "current_song": self.song,
                 "milliseconds_elapsed": int(position * 1000), "seconds_remaining": "540" if self.inserted else "90",
                 "current_playlist": {"playlist": self.inserted or "Main Show"},
                 "scheduler": {"status": "playing", "currentPlaylist": {
                     "playlistName": "Main Show", "actualEndTime": self.end}}}
+
+    FLAT = [{"type": "bq_lowshelf", "freq": 60, "gain": 0, "q": 0.7}, {"type": "bq_peaking", "freq": 250, "gain": 0, "q": 1},
+            {"type": "bq_peaking", "freq": 1000, "gain": 0, "q": 1}, {"type": "bq_peaking", "freq": 4000, "gain": 0, "q": 1},
+            {"type": "bq_highshelf", "freq": 12000, "gain": 0, "q": 0.7}]
+
+    def setup_eq(self, conf_path, card="S3", name="Sound Blaster Play! 3", enabled=True, applied=True, bands=None):
+        """Advanced mode with one output group holding this card, its EQ on and applied (as FPP's
+        Save & Apply leaves it): writes FPP's generated PipeWire config to conf_path."""
+        bands = bands if bands is not None else [dict(b) for b in self.FLAT]
+        self.settings["MediaBackend"] = "pipewire"
+        node, target = f"fpp_fx_g1_{card.lower()}", f"fpp_alsa_{card.lower()}"
+        self.audio_groups = [{"enabled": True, "id": 1, "name": "Main Output", "members": [
+            {"cardId": card, "cardName": name, "channels": 2, "nodeTarget": target,
+             "eq": {"enabled": enabled, "bands": bands}}]}]
+        self.sinks = {target: 38, node: 49}
+        eq = "".join(f'          {{ type = builtin label = {b["type"]} name = eq_{ch}_{i} control = {{ "Freq" = {b["freq"]} }} }}\n'
+                     for ch in "lr" for i, b in enumerate(bands)) if applied else ""
+        conf_path.write_text(f"""context.modules = [
+  {{ name = libpipewire-module-filter-chain
+    args = {{
+      filter.graph = {{
+        nodes = [
+          {{ type = builtin label = delay name = delay_l config = {{ "max-delay" = 5 }} control = {{ "Delay (s)" = 0 }} }}
+{eq}        ]
+      }}
+      capture.props = {{
+        node.name = "{node}"
+        media.class = Audio/Sink
+      }}
+      playback.props = {{
+        node.name = "{node}_out"
+        node.target = "{target}"
+      }}
+    }}
+  }}
+]
+""")
 
     def run(self, command, args):
         print("FPP:", command, args, flush=True)
