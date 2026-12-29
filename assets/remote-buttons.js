@@ -288,7 +288,7 @@
         '<span class="rb-check-text">' + it.text + '</span>' +
         // Something to do: a filled button. Otherwise an outlined one, to look or change things.
         (it.tab ? '<button type="button" class="btn btn-sm ' + (it.kind === 'todo' || it.kind === 'warn' ? 'btn-primary' : 'btn-outline-primary') +
-                  ' text-nowrap ' + (it.tab === BASS_GUIDE ? 'rb-bass-guide-open"' : 'rb-goto" data-tab="' + it.tab + '"') +
+                  ' text-nowrap rb-check-go ' + (it.tab === BASS_GUIDE ? 'rb-bass-guide-open"' : 'rb-goto" data-tab="' + it.tab + '"') +
                   '><span>' + it.tabName + '</span><i class="fas fa-arrow-right" aria-hidden="true"></i></button>' : '') +
         '</li>';
     }).join(''));
@@ -377,6 +377,8 @@
   // The button page hides it until there is one. Unknown until FPP's file list has loaded.
   // The announcement a pause or stop button plays after it (its "then"), or ''.
   function thenClip(a) { return a.then && a.then.type === 'announce' ? clipPath(a.then.file) : ''; }
+  // A bass button people don't see: FPP's EQ isn't set up for it (known once the check has answered).
+  function bassMissing(b) { return (b.action || {}).type === 'bass' && !!lists.bass && !bassReady(); }
   function missingFile(b) {
     var a = b.action || {};
     if (a.type !== 'announce' || !lists.music) { return false; }
@@ -442,7 +444,8 @@
       var b = draft.buttons[i], kind = (b.action || {}).type, bg = b.color || DEFAULT_COLORS[kind] || '#245c9c';
       var lock = state.pins[profile.id] && riskOf(b.action) === 'caution';
       // hiddenNote: people don't see this button now (dashed). hint: they do; it just behaves specially.
-      var hiddenNote = missingFile(b) ? 'Hidden until it has an audio file' : kind === 'resume' ? 'Only shown while the show is paused' : '';
+      var hiddenNote = missingFile(b) ? 'Hidden until it has an audio file' : bassMissing(b) ? 'Hidden until bass reduction is set up' :
+        kind === 'resume' ? 'Only shown while the show is paused' : '';
       var hint = kind === 'pause' || (isTapeStop(b.action) && b.action.after === 'pause') ? 'Becomes "Resume show now" while paused' : '';
       var note = hiddenNote || hint;
       html += '<button type="button" class="rb-pv-btn' + (kind === 'pause' ? ' rb-pv-pause' : '') + (hiddenNote ? ' rb-pv-hidden' : '') +
@@ -495,6 +498,11 @@
       var swatch = b.color ? '<span class="rb-swatch me-2" data-color="' + esc(b.color) + '"></span>' : '';
       if (missingFile(b)) {
         risk += ' <span class="badge text-bg-danger" title="People don\'t see this button until its audio file is in FPP\'s music folder">needs an audio file</span>';
+      }
+      if (bassMissing(b)) {
+        risk += ' <span class="badge text-bg-danger" title="People don\'t see this button until bass reduction is set up in FPP (setup guide: Status tab checklist)">needs bass setup</span>';
+      } else if (b.bass && lists.bass && !bassReady()) {
+        risk += ' <span class="badge text-bg-secondary" title="It works, but doesn\'t turn the bass down until bass reduction is set up in FPP (setup guide: Status tab checklist)">no bass cut</span>';
       }
       var clip = (b.action || {}).type === 'announce' ? b.action.file : thenClip(b.action || {});
       var clipThere = clip && lists.music.indexOf(clipPath(clip)) >= 0;
@@ -749,7 +757,7 @@
     return '<div class="col-12"><details id="rb-e-bass"' + (open ? ' open' : '') + '><summary>Also reduce the bass' +
       (on ? ': <span class="text-body-secondary">' + esc(bassLabel(x.strength || 'light').split(' (')[0] + ', ' +
         whens.filter(function (w) { return w[0] === when; })[0][1].toLowerCase() + (when === 'during' ? '' : ', ' + bassUntilText(x))) + '</span>' : ' (optional)') +
-      (ready ? '' : info('Grayed out until FPP\'s EQ is set up for bass reduction. See the setup guide on the Buttons tab.')) + '</summary>' +
+      (ready ? '' : info('Grayed out until FPP\'s EQ is set up for bass reduction. See the setup guide, from the checklist on the Status tab.')) + '</summary>' +
       '<div class="form-text mb-2">Turns the bass down in the show\'s audio with this button, for visitors who play the show so loud that it\'s felt in nearby homes.</div>' +
       (ready ? '' : bassNotReady()) +
       '<fieldset' + (ready || on ? '' : ' disabled') + '><div class="row g-3">' +
@@ -826,12 +834,12 @@
             'The words on the button, as people see it on their phone. Keep it to a few words.') +
       field('rb-e-type', 'What it does', '<select class="form-select" id="rb-e-type">' + typeOptions + '</select>', esc(t.help), 6,
             'The action this button performs. Actions marked "caution" can change or end the show, so give them only to people you trust.' +
-            (bassOff ? ' Bass reduction is grayed out until FPP\'s EQ is set up for it: see the setup guide on the Buttons tab.' : ''));
+            (bassOff ? ' Bass reduction is grayed out until FPP\'s EQ is set up for it: see the setup guide, from the checklist on the Status tab.' : ''));
     if (a.type === 'announce') {
       var vol = a.volume === undefined ? 100 : a.volume;
       html += field('rb-e-file', 'Audio file', '<div class="input-group">' + pick('rb-e-file', lists.music, a.file) +
                     '<button type="button" class="btn btn-outline-success rb-listen" data-from="#rb-e-file" aria-pressed="false" title="Play the chosen clip here, in your browser (not through the show)"><i class="fas fa-play me-1"></i>Listen</button></div>',
-                    missingFile(b) ? '<span class="text-danger">This file isn\'t in FPP\'s music folder, so people don\'t see this button yet. Upload it in Content Setup &gt; File Manager, or choose another.</span>'
+                    a.file && missingFile(b) ? '<span class="text-danger">This file isn\'t in FPP\'s music folder, so people don\'t see this button yet. Upload it in Content Setup &gt; File Manager, or choose another.</span>'
                                    : 'From FPP\'s music folder (Content Setup > File Manager).', 6,
                     'The recording to play. Upload it in FPP under Content Setup > File Manager > Audio. Short clips work best: 3 to 10 seconds.') +
         field('rb-e-room', 'How the show makes room', '<select class="form-select" id="rb-e-room">' +

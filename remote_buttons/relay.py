@@ -304,6 +304,9 @@ class Relay:
         announcement's level from the editor's slider, not yet saved."""
         action = self.actions[button_id]
         if not action.ready():
+            if action.type == "bass":
+                return "not_ready", ("Bass reduction isn't set up in FPP. Open the setup guide from the "
+                                     "checklist on the Status tab.")
             return "missing file", "Its audio file isn't in FPP's music folder."
         if self.resume_button(self.owner_link(), self.fpp.status()) == button_id:
             return self.resume(self.owner_link())       # it is "Resume show now" on the phone too

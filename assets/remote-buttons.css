@@ -68,10 +68,10 @@
    buttons lined up in one column. On a phone the button drops below the text instead of squeezing it. */
 #rb #rb-checklist { width: fit-content; max-width: min(100%, 60rem); }
 #rb .rb-check { display: grid; grid-template-columns: 1rem 1fr auto; align-items: center; column-gap: 0.9rem; row-gap: 0.3rem; }
-#rb .rb-check .rb-goto { grid-column: 3; min-width: 10.5rem; justify-content: space-between; display: inline-flex; align-items: center; gap: 0.5rem; }
+#rb .rb-check .rb-check-go { grid-column: 3; min-width: 10.5rem; justify-content: space-between; display: inline-flex; align-items: center; gap: 0.5rem; }
 @media (max-width: 575.98px) {
   #rb .rb-check { grid-template-columns: 1rem 1fr; align-items: start; }
-  #rb .rb-check .rb-goto { grid-column: 2; justify-self: start; }
+  #rb .rb-check .rb-check-go { grid-column: 2; justify-self: start; }
 }
 #rb .rb-hour-box { width: 6rem; flex: none; }
 #rb .rb-l-profile { min-width: 8rem; }

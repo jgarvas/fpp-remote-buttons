@@ -483,3 +483,12 @@ def test_tool_bass_status(fpp, conf, capsys, monkeypatch):
     out = json.loads(capsys.readouterr().out)
     assert out["ok"] and out["ready"] and out["cards"][0]["name"] == "Sound Blaster Play! 3"
     assert out["strengths"]["light"] == "Light (-18 dB below 100 Hz)"
+
+
+def test_the_owners_trigger_says_bass_isnt_set_up(build, fpp):
+    app = build(eq=False)
+    assert app.relay.test_press("bass") == (
+        "not_ready", "Bass reduction isn't set up in FPP. Open the setup guide from the checklist on the Status tab.")
+    # A button with the bass option still does its own job, just without the bass cut.
+    app = build(with_option(when="now"), eq=False)
+    assert app.relay.test_press("radio")[0] == "ok" and app.relay.bass.state() is None
