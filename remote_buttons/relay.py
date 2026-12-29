@@ -297,24 +297,27 @@ class Relay:
         return result, message
 
     def test_press(self, button_id, volume=None):
-        """The owner's test from the Buttons tab: runs the button as a press would, but ignores its
-        hours, its wait and hourly caps, and doesn't start its wait for guests. volume: an
+        """The owner's Trigger on the Buttons tab: a real press, exactly as a phone's would run (a bass
+        reduction lasts its full time), but it ignores the button's hours, its wait and hourly caps,
+        and doesn't start its wait for guests. A button showing "Resume show now" or "Restore normal
+        bass" on the phone does that here too. volume: an
         announcement's level from the editor's slider, not yet saved."""
         action = self.actions[button_id]
         if not action.ready():
             return "missing file", "Its audio file isn't in FPP's music folder."
-        if action.type == "announce" and (self.tapestop.state() or {}).get("button") == button_id \
-                and self.tapestop.held(self.fpp.status()):
+        if self.resume_button(self.owner_link(), self.fpp.status()) == button_id:
             return self.resume(self.owner_link())       # it is "Resume show now" on the phone too
+        if action.type == "bass" and self.bass.active_for(button_id):
+            # It is "Restore normal bass" on the phone, and on the Buttons tab, while its reduction is on.
+            done = self.bass.restore("the owner pressed Restore normal bass")
+            return "ok", "Normal bass is back." if done else "Bass was already normal."
         if volume is not None and action.type == "announce":
             result, message = action.run(self.owner_link(), volume=volume)
-        elif action.type == "bass":         # a test goes back to normal by itself
-            result, message = action.run(self.owner_link(), seconds=bass_mod.TEST_SECONDS)
         else:
             result, message = action.run(self.owner_link())
         if result == "ok":
             self.effects.pressed(button_id)
-            self.bass.pressed(button_id, test=True)
+            self.bass.pressed(button_id)
         return result, message
 
     def audit(self, who, action, result, ip=None, detail=None, button=None, message=None,

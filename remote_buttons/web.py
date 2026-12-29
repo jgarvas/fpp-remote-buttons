@@ -468,6 +468,29 @@ def create_app(config_path=None, secrets_path=None, data_dir=None, alerts=None,
         relay.audit(link["name"], button_id, result, "this player", button=button["label"], message=message)
         return jsonify(ok=result == "ok", result=result, message=message)
 
+    @app.get("/rb-owner/now")
+    def owner_now():
+        """For the Buttons tab, on this player only, with the key: what its buttons should show now,
+        as on the phone. "bass": the reduction on ({"strength", "until", "button", "source", "left"})
+        or null. "resume": {"button", "kind", "left"} while a pause, a held tape stop or a playlist
+        button's playlist is on, "button" being the one that shows "Resume show now" (the Buttons
+        tab sees every button), or null."""
+        if not from_this_player_with_key():
+            abort(404)
+        relay = app.relay
+        try:
+            status = relay.fpp.status()
+        except FPPError:
+            return jsonify(ok=True, bass=relay.bass.state(), resume=None)
+        resume = None
+        button = relay.resume_button(relay.owner_link(), status)
+        if button:
+            held = relay.tapestop.held(status)
+            kind = "paused" if relay.is_paused(status) else "playlist"
+            resume = {"button": button, "kind": kind,
+                      "left": None if held else int(float(status.get("seconds_remaining") or 0))}
+        return jsonify(ok=True, bass=relay.bass.state(status), resume=resume)
+
     @app.post("/rb-owner/bass")
     def owner_bass():
         """From the settings page, on this player only, with the key (as a test press):

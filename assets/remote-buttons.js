@@ -120,6 +120,7 @@
     });
     $.getJSON('/api/plugin/fpp-AnnouncementAssistant/slots').done(function (r) { lists.aaSlots = r; });
     loadBass();
+    loadNow();
   }
 
   function renderAll() {
@@ -164,6 +165,7 @@
     $('#rb-hours-start').val(hours ? hours.start : '17:00').prop('disabled', !hours);
     $('#rb-hours-end').val(hours ? hours.end : '23:00').prop('disabled', !hours);
   }
+  var BASS_GUIDE = '!bass-guide';     // a Status checklist row whose button opens the guide below
   // The bass reduction setup guide's live checklist (content.php, #rb-bass-guide).
   function renderGuideSteps() {
     var b = lists.bass, st = (b && b.steps) || {};
@@ -181,6 +183,7 @@
   // Status tab: what's set up and what still needs doing, each with a link to the right tab.
   function renderChecklist() {
     var items = [];
+    // tab: the tab its button goes to, or BASS_GUIDE for a button that opens the bass setup guide.
     var add = function (kind, text, tab, tabName) {
       items.push({kind: kind, text: text, tab: tab, tabName: tabName});
     };
@@ -268,13 +271,12 @@
     if (lists.bass) {
       var bassUsers = draft.buttons.filter(usesBass);
       if (lists.bass.ready) {
-        add('done', 'Bass reduction is ready <span class="rb-muted">(' + esc((lists.bass.cards || []).map(function (c) { return c.name; }).join(', ')) + ')</span>.', 'buttons', 'Buttons');
+        add('done', 'Bass reduction is ready <span class="rb-muted">(' + esc((lists.bass.cards || []).map(function (c) { return c.name; }).join(', ')) + ')</span>.', BASS_GUIDE, 'Setup guide');
       } else if (bassUsers.length) {
         add('warn', '<b>Bass reduction isn\'t working</b>, so ' + bassUsers.map(function (b) { return '"' + esc(b.label) + '"'; }).join(', ') +
-            ' can\'t turn the bass down. ' + esc(lists.bass.reason) + ' <a href="#" class="rb-bass-guide-open">Setup guide</a>', 'buttons', 'Buttons');
+            ' can\'t turn the bass down. ' + esc(lists.bass.reason), BASS_GUIDE, 'Fix');
       } else {
-        add('info', 'Bass reduction isn\'t set up <span class="rb-muted">(optional; only needed for buttons that lower the bass)</span>. ' +
-            '<a href="#" class="rb-bass-guide-open">Setup guide</a>');
+        add('info', 'Bass reduction isn\'t set up <span class="rb-muted">(optional; only needed for buttons that lower the bass)</span>.', BASS_GUIDE, 'Set up');
       }
     }
     if (state.pushover) { add('done', 'Phone alerts are on.', 'alerts', 'Alerts'); }
@@ -286,7 +288,8 @@
         '<span class="rb-check-text">' + it.text + '</span>' +
         // Something to do: a filled button. Otherwise an outlined one, to look or change things.
         (it.tab ? '<button type="button" class="btn btn-sm ' + (it.kind === 'todo' || it.kind === 'warn' ? 'btn-primary' : 'btn-outline-primary') +
-                  ' text-nowrap rb-goto" data-tab="' + it.tab + '"><span>' + it.tabName + '</span><i class="fas fa-arrow-right" aria-hidden="true"></i></button>' : '') +
+                  ' text-nowrap ' + (it.tab === BASS_GUIDE ? 'rb-bass-guide-open"' : 'rb-goto" data-tab="' + it.tab + '"') +
+                  '><span>' + it.tabName + '</span><i class="fas fa-arrow-right" aria-hidden="true"></i></button>' : '') +
         '</li>';
     }).join(''));
   }
@@ -410,7 +413,8 @@
   // Phone preview: the button page as someone with the chosen profile sees it. Same colors, order and
   // rules as remote_buttons/web.py and templates/index.html (keep them in step).
   var DEFAULT_COLORS = {aa: '#245c9c', announce: '#245c9c', pause: '#7a5200', resume: '#1f6b43',
-                        playlist: '#e8edf2', stop: '#a32626', command: '#4b5563', effect: '#5b3f99', offline: '#7f1d1d'};
+                        playlist: '#e8edf2', stop: '#a32626', command: '#4b5563', effect: '#5b3f99', bass: '#0f5e66',
+                        offline: '#7f1d1d'};
   // Who took the button page off the internet: the safety switch, or someone's emergency off button.
   function offBy(safe) { return safe.manual ? 'with the emergency off button' : 'by the safety switch'; }
   function textColor(bg) {
@@ -505,7 +509,11 @@
         '<div class="small text-body-secondary">' + esc(t.name) + ': ' + esc(describe(b)) + '</div></div>' +
         '<div class="d-flex gap-2 flex-shrink-0">' + (clipThere
           ? '<button type="button" class="btn btn-sm btn-outline-success rb-listen" data-file="' + esc(clip) + '" aria-pressed="false" title="Play this clip here, in your browser (not through the show)"><i class="fas fa-play me-1"></i>Play</button>' : '') +
-        '<button type="button" class="btn btn-sm btn-outline-warning rb-trigger" data-i="' + i + '" title="Press this button now, on the show, to test it"><i class="fas fa-bolt me-1"></i>Trigger</button>' +
+        (resumeFor(b)
+          ? '<button type="button" class="btn btn-sm btn-success rb-trigger" data-i="' + i + '" title="This button\'s pause or playlist is on. Press to resume the show, as on the phone"><i class="fas fa-play me-1"></i>Resume show now</button>'
+          : bassActiveFor(b)
+          ? '<button type="button" class="btn btn-sm btn-info rb-trigger" data-i="' + i + '" title="This button has the bass turned down. Press to put normal bass back, as on the phone"><i class="fas fa-undo me-1"></i>Restore normal bass</button>'
+          : '<button type="button" class="btn btn-sm btn-outline-warning rb-trigger" data-i="' + i + '" title="Press this button now, on the show, exactly as a phone would"><i class="fas fa-bolt me-1"></i>Trigger</button>') +
         '<button type="button" class="btn btn-sm btn-outline-primary rb-edit" data-i="' + i + '">Edit</button>' +
         '<button type="button" class="btn btn-sm btn-outline-danger rb-del" data-i="' + i + '">Delete</button></div></li>');
     });
@@ -514,19 +522,83 @@
     list.find('.rb-swatch').each(function () { this.style.backgroundColor = $(this).attr('data-color'); });
   }
 
-  // Trigger: a real press on the show, run by the button page's service as a person's press would
-  // be (minus its hours, wait and caps), and logged on the Activity tab as "Owner (test)".
+  // Trigger: a real press on the show, run by the button page's service exactly as a person's press
+  // (minus its hours, wait and caps), and logged on the Activity tab as "Owner (test)". A bass
+  // button whose reduction is on shows "Restore normal bass" here as on the phone.
   function trigger(i, btn) {
     var b = draft.buttons[i];
     var saved = (state.settings.buttons || []).filter(function (s) { return s.id === b.id; })[0];
     if (!saved) { return toast('Save this button first, then trigger it.', true); }
     if (JSON.stringify(saved) !== JSON.stringify(b)) { return toast('This button has unsaved changes. Save first, then trigger it.', true); }
-    if (riskOf(b.action) === 'caution' && !confirm('Trigger "' + b.label + '" now? This really happens on the show: ' + describe(b) + '.')) { return; }
+    var restoring = bassActiveFor(b) || resumeFor(b);
+    if (!restoring && riskOf(b.action) === 'caution' && !confirm('Trigger "' + b.label + '" now? This really happens on the show: ' + describe(b) + '.')) { return; }
     var idle = $(btn).html();
-    $(btn).prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>Triggering');
+    $(btn).prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>' + (restoring ? (resumeFor(b) ? 'Resuming' : 'Restoring') : 'Triggering'));
     call('POST', 'trigger', {id: b.id})
       .then(function (r) { toast(b.label + ': ' + r.message); }, function (msg) { toast(b.label + ': ' + msg, true); })
-      .always(function () { $(btn).prop('disabled', false).html(idle); });
+      .always(function () {
+        $(btn).prop('disabled', false).html(idle);
+        loadNow();
+      });
+  }
+
+  // What the buttons show right now, as on the phone (GET now, from the running button page):
+  // now.bass, the bass reduction on, and now.resume, a pause or playlist button's activity, whose
+  // button shows "Resume show now". Bars above the list say so, with the time left and a button to
+  // end it; looked at again every 5 seconds while either is on.
+  var now = {bass: null, resume: null}, nowTimer = null, nowTicks = [];
+  function bassActiveFor(b) {
+    var a = now.bass;
+    return !!a && a.button === b.id && (b.action || {}).type === 'bass';
+  }
+  function resumeFor(b) { return !!now.resume && now.resume.button === b.id; }
+  function leftText(left) {
+    return Math.floor(left / 60) + ':' + ('0' + (left % 60)).slice(-2) + ' left';
+  }
+  function savedLabel(id) {
+    var b = state && (state.settings.buttons || []).filter(function (s) { return s.id === id; })[0];
+    return b ? '"' + b.label + '"' : 'a button';
+  }
+  function countDown(el, left) {
+    var end = Date.now() + left * 1000;
+    var show = function () { el.text(leftText(Math.max(0, Math.round((end - Date.now()) / 1000)))); };
+    show(); nowTicks.push(setInterval(show, 1000));
+  }
+  function renderNow() {
+    nowTicks.forEach(clearInterval); nowTicks = [];
+    var bar = $('#rb-bass-now'), a = now.bass;
+    if (!a) {
+      bar.prop('hidden', true).empty();
+    } else {
+      var who = a.source === 'test' ? 'the editor\'s Test' : savedLabel(a.button);
+      var until = {restore: 'until someone restores it', song: 'until this song ends', during: 'while its announcement or playlist plays'}[a.until] || '';
+      bar.html('<i class="fas fa-volume-down" aria-hidden="true"></i><span class="me-auto"><b>Bass is turned down</b> (' +
+        esc(bassLabel(a.strength)) + '), by ' + esc(who) + ' <span class="rb-now-left">' + esc(until) + '</span></span>' +
+        '<button type="button" class="btn btn-sm btn-info" id="rb-bass-restore"><i class="fas fa-undo me-1"></i>Restore normal bass</button>').prop('hidden', false);
+      if (typeof a.left === 'number') { countDown(bar.find('.rb-now-left'), a.left); }
+    }
+    var pbar = $('#rb-resume-now'), r = now.resume;
+    if (!r) {
+      pbar.prop('hidden', true).empty();
+    } else {
+      pbar.html('<i class="fas fa-pause" aria-hidden="true"></i><span class="me-auto"><b>' +
+        (r.kind === 'paused' ? 'The show is paused' : 'A playlist button\'s playlist is playing') + '</b>, by ' +
+        esc(savedLabel(r.button)) + ' <span class="rb-now-left">' + (r.left === null ? 'until someone resumes it' : '') + '</span></span>' +
+        '<button type="button" class="btn btn-sm btn-success" id="rb-resume-go"><i class="fas fa-play me-1"></i>Resume show now</button>').prop('hidden', false);
+      if (typeof r.left === 'number') { countDown(pbar.find('.rb-now-left'), r.left); }
+    }
+  }
+  function loadNow() {
+    clearTimeout(nowTimer); nowTimer = null;
+    return call('GET', 'now').then(function (r) {
+      var key = function () { return JSON.stringify([now.bass && now.bass.button, now.resume && now.resume.button]); };
+      var was = key();
+      now = {bass: r.bass || null, resume: r.resume || null};
+      if (state && key() !== was) { renderButtons(); }
+      renderNow();
+    }, function () {}).always(function () {
+      if (now.bass || now.resume) { nowTimer = setTimeout(loadNow, 5000); }
+    });
   }
 
   function options(values, selected, labels) {
@@ -2049,8 +2121,14 @@
     $('#rb').on('hide.bs.modal', '.modal', function () { dropTips(this); });
     $('#rb').on('change', '#rb-preview-profile', renderPreview);
     $('#rb').on('click', '#rb-progress-close', function () { startup = null; renderStartup(); });
+    // "Go to" buttons: data-tab is a tab's short name (the Status checklist: "alerts") or its full id
+    // (the import summary: "#rb-tab-remote"). One handler for both: with two, the first threw on the
+    // other's form and stopped the click (jQuery runs no further handlers after an error).
     $('#rb').on('click', '.rb-goto', function () {
-      bootstrap.Tab.getOrCreateInstance(document.querySelector('[data-bs-target="' + $(this).data('tab') + '"]')).show();
+      var tab = String($(this).data('tab') || '');
+      var link = document.querySelector('[data-bs-target="' + (tab.charAt(0) === '#' ? tab : '#rb-tab-' + tab) + '"]');
+      if (!link) { return; }
+      bootstrap.Tab.getOrCreateInstance(link).show();
       window.scrollTo(0, 0);
     });
     $('#rb').on('click', '#rb-restore-btn', function () {
@@ -2070,9 +2148,6 @@
       }
     });
     $('#rb').on('click', '.rb-pv-btn', function () { openEditor(parseInt($(this).attr('data-i'), 10)); });
-    $('#rb').on('click', '.rb-goto', function () {
-      bootstrap.Tab.getOrCreateInstance(document.querySelector('[data-bs-target="#rb-tab-' + $(this).data('tab') + '"]')).show();
-    });
     $('#rb-editor-fields').on('change', '#rb-e-alert', function () {
       $('#rb-e-high').prop('disabled', !$(this).prop('checked'));
       if (!$(this).prop('checked')) { $('#rb-e-high').prop('checked', false); }
@@ -2081,6 +2156,18 @@
     $('#rb-add-button').on('click', function () { openEditor(null); });
     $('#rb-bb-open').on('click', openBigButtons);
     $('#rb-bb-copy').on('click', copyBigButtons);
+    $(document).on('click', '#rb-bass-restore', function () {
+      $(this).prop('disabled', true);
+      call('POST', 'bass-test', {restore: true})
+        .then(function (r) { toast(r.message); }, function (msg) { toast(msg, true); })
+        .always(function () { loadNow(); });
+    });
+    $(document).on('click', '#rb-resume-go', function () {
+      var r = now.resume;
+      var i = r ? draft.buttons.map(function (b) { return b.id; }).indexOf(r.button) : -1;
+      if (i < 0) { return loadNow(); }
+      trigger(i, this);
+    });
     $('#rb-button-list').on('click', '.rb-edit', function () { openEditor($(this).data('i')); })
       .on('click', '.rb-del', function () { deleteButton($(this).data('i')); })
       .on('click', '.rb-trigger', function () { trigger($(this).data('i'), this); })
@@ -2100,6 +2187,7 @@
       var btn = $(this).prop('disabled', true);
       call('POST', 'bass-test', {strength: $('#rb-e-bass-strength').val() || 'light'}).then(function (r) {
         toast(r.message + ' It goes back to normal by itself.');
+        loadNow();
       }, fail).always(function () { setTimeout(function () { btn.prop('disabled', false); }, 10000); });
     });
     $(document).on('click', '.rb-bass-guide-open', function (e) {

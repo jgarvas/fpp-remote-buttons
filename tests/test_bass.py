@@ -291,11 +291,47 @@ def test_restore_waits_for_fpp_if_it_cant_be_reached(build, fpp):
     assert app.relay.bass.state() is None and is_flat(last_bands(fpp))
 
 
-def test_the_owners_test_goes_back_to_normal_by_itself(build, fpp):
+def test_the_owners_trigger_is_a_real_press(build, fpp):
     app = build()
-    result, message = app.relay.test_press("bass")
-    assert result == "ok" and message == "Bass reduced (light) for 10 seconds."
-    assert 8 <= app.relay.bass.state()["left"] <= 10
+    result, message = app.relay.test_press("bass5")
+    assert result == "ok" and message == "Bass reduced (strong) for 5 minutes."
+    assert 298 <= app.relay.bass.state()["left"] <= 300
+    # On the phone, the same button is now "Restore normal bass".
+    assert status(app)["bass"]["restore_with"] == "bass5"
+
+
+def test_the_owners_trigger_restores_like_the_phone(build, fpp):
+    app = build()
+    app.relay.test_press("bass")
+    assert app.relay.test_press("bass") == ("ok", "Normal bass is back.")
+    assert app.relay.bass.state() is None and is_flat(last_bands(fpp))
+    # Another bass button replaces the reduction instead of restoring it.
+    app.relay.test_press("bass")
+    assert app.relay.test_press("bass5")[1] == "Bass reduced (strong) for 5 minutes."
+    assert app.relay.bass.state()["button"] == "bass5"
+
+
+def test_the_owners_trigger_of_an_option_runs_its_full_time(build, fpp):
+    app = build(with_option(when="now", strength="medium", until="time", minutes=3))
+    assert app.relay.test_press("radio")[0] == "ok"
+    assert 178 <= app.relay.bass.state()["left"] <= 180
+    # Triggering the announcement button again never restores the bass: it's an announcement
+    # (here still playing, so "busy"), as on the phone.
+    assert app.relay.test_press("radio")[1] != "Normal bass is back."
+    assert app.relay.bass.state() is not None
+
+
+def test_the_buttons_tab_reads_the_reduction_on_now(build, fpp):
+    app = build()
+    get = lambda **kw: app.test_client().get("/rb-owner/now", environ_base={"REMOTE_ADDR": kw.get("addr", "127.0.0.1")},
+                                             headers={"X-Remote-Buttons-Owner": kw.get("key", app.owner_key)})
+    assert get().json == {"ok": True, "bass": None, "resume": None}
+    press(app, "bass5")
+    active = get().json["bass"]
+    assert active["button"] == "bass5" and active["strength"] == "strong" and 298 <= active["left"] <= 300
+    assert get(key="wrong").status_code == 404 and get(addr="192.168.1.20").status_code == 404
+    assert owner_bass(app, {"restore": True}).json["message"] == "Normal bass is back."
+    assert get().json["bass"] is None
 
 
 # The bass option on other buttons

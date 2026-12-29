@@ -369,13 +369,9 @@ class Bass(Action):
     def ready(self):
         return self.relay.bass.ready()
 
-    def run(self, link, seconds=None):
-        """seconds: the owner's test from the Buttons tab, which turns it back to normal by itself."""
+    def run(self, link):
         s = self.spec
         try:
-            if seconds is not None:
-                return self.relay.bass.reduce(s.get("strength", bass_mod.DEFAULT_STRENGTH), "time", seconds=seconds,
-                                              button=self.relay.button_of(self), source="test")
             return self.relay.bass.reduce(s.get("strength", bass_mod.DEFAULT_STRENGTH), s.get("until", "restore"),
                                           s.get("minutes"), button=self.relay.button_of(self))
         except bass_mod.NotReady as e:

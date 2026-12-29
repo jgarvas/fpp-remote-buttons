@@ -111,13 +111,13 @@ if ($rbPlugins !== '' && is_dir($rbPlugins . '/fpp-BigButtons')) { ?>
           <button type="button" id="rb-bb-open" class="buttons btn-outline-secondary text-nowrap"
                   title="Copy buttons you already made in the Big Buttons plugin">Copy from Big Buttons</button>
 <?php } ?>
-          <button type="button" class="buttons btn-outline-secondary text-nowrap rb-bass-guide-open"
-                  title="How to set up FPP's EQ so buttons can turn the bass down (optional)">Bass reduction setup</button>
           <button type="button" id="rb-add-button" class="buttons btn-outline-success text-nowrap">Add a button</button>
         </div>
       </div>
       <div class="row g-4">
       <div class="col-lg-7">
+      <div id="rb-resume-now" class="alert alert-success d-flex flex-wrap align-items-center gap-2 py-2" role="status" hidden></div>
+      <div id="rb-bass-now" class="alert alert-info d-flex flex-wrap align-items-center gap-2 py-2" role="status" hidden></div>
       <ul id="rb-button-list" class="list-group mb-3"></ul>
       </div>
       <div class="col-lg-5">

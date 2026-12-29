@@ -199,6 +199,22 @@ def test_resume_ends_only_the_pause(app, fpp):
     assert fpp.levels == 1 and state(app)["state"] == "playing"
 
 
+def owner_now(app):
+    return app.test_client().get("/rb-owner/now", environ_base={"REMOTE_ADDR": "127.0.0.1"},
+                                 headers={"X-Remote-Buttons-Owner": app.owner_key}).json
+
+
+def test_the_owners_trigger_of_a_pause_becomes_resume(app, fpp):
+    # The Buttons tab's Trigger is a press like a phone's: while paused, the pause button is
+    # "Resume show now" there too, and the tab can see it, with the time left.
+    assert owner_now(app) == {"ok": True, "bass": None, "resume": None}
+    assert app.relay.test_press("pause")[0] == "ok"
+    assert owner_now(app)["resume"] == {"button": "pause", "kind": "paused", "left": 540}
+    assert app.relay.test_press("pause") == ("ok", "The show is back on.")
+    assert fpp.levels == 1 and state(app)["state"] == "playing"
+    assert owner_now(app)["resume"] is None
+
+
 def test_resume_never_stops_a_running_show(app, fpp):
     assert not press(app, "resume").json["ok"]
     assert fpp.commands == []
@@ -318,3 +334,12 @@ def test_link_codes_never_reach_the_log(app, monkeypatch):
         logging.getLogger().removeHandler(handler)
     text = out.getvalue()
     assert "error on the" in text and "No space left" in text and TOKEN not in text
+
+
+def test_the_settings_page_previews_the_same_default_colors():
+    # The Buttons tab's preview keeps its own copy of the phone page's default button colors.
+    import re
+    from remote_buttons.web import DEFAULT_COLORS
+    js = (Path(__file__).parent.parent / "assets" / "remote-buttons.js").read_text()
+    block = re.search(r"var DEFAULT_COLORS = \{(.*?)\};", js, re.S).group(1)
+    assert dict(re.findall(r"(\w+): '(#[0-9a-f]{6})'", block)) == DEFAULT_COLORS

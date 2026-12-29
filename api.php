@@ -18,6 +18,7 @@ function getEndpointsfppremotebuttons() {
         array('POST', 'trigger', 'fppremotebuttonsTrigger'),
         array('POST', 'clip-volume', 'fppremotebuttonsClipVolume'),
         array('GET', 'bass', 'fppremotebuttonsBassStatus'),
+        array('GET', 'now', 'fppremotebuttonsNow'),
         array('POST', 'bass-test', 'fppremotebuttonsBassTest'),
         array('POST', 'service', 'fppremotebuttonsSetService'),
         array('GET', 'activity', 'fppremotebuttonsActivity'),
@@ -664,18 +665,45 @@ function fppremotebuttonsBassStatus() {
     $out = fppremotebuttonsTool('bass-status', json_encode(array('fpp' => $fpp)));
     $result = $out === null ? null : json_decode($out, true);
     if (!is_array($result)) {
-        return fppremotebuttonsReply(array('ok' => true, 'ready' => false, 'steps' => (object)array(), 'cards' => array(),
-                                           'reason' => 'Couldn\'t check FPP\'s audio settings.', 'strengths' => (object)array()));
+        $result = array('ok' => true, 'ready' => false, 'steps' => (object)array(), 'cards' => array(),
+                        'reason' => 'Couldn\'t check FPP\'s audio settings.', 'strengths' => (object)array());
     }
     return fppremotebuttonsReply($result);
 }
 
+// GET now: what the Buttons tab's buttons should show right now, as on the phone, from the running
+// button page: {bass, resume} (see /rb-owner/now in web.py); both null when it's off.
+function fppremotebuttonsNow() {
+    $none = array('ok' => true, 'bass' => null, 'resume' => null);
+    if (fppremotebuttonsSetting('RemoteButtonsEnabled', '0') !== '1') {
+        return fppremotebuttonsReply($none);
+    }
+    $key = @file_get_contents(fppremotebuttonsPath('data') . '/owner.key');
+    if ($key === false || trim($key) === '') {
+        return fppremotebuttonsReply($none);
+    }
+    $ctx = stream_context_create(array('http' => array(
+        'method' => 'GET', 'timeout' => 5, 'ignore_errors' => true,
+        'header' => "X-Remote-Buttons-Owner: " . trim($key) . "\r\n")));
+    $port = intval(fppremotebuttonsSetting('RemoteButtonsPort', '8098'));
+    $reply = @file_get_contents('http://127.0.0.1:' . $port . '/rb-owner/now', false, $ctx);
+    $result = $reply === false ? null : json_decode($reply, true);
+    if (!is_array($result)) {
+        return fppremotebuttonsReply($none);
+    }
+    return fppremotebuttonsReply(array('ok' => true,
+        'bass' => isset($result['bass']) && is_array($result['bass']) ? $result['bass'] : null,
+        'resume' => isset($result['resume']) && is_array($result['resume']) ? $result['resume'] : null));
+}
+
 // POST bass-test {strength}: the button editor's Test, through the running button page, which turns the
-// bass down for a few seconds and then back to normal by itself.
+// bass down for a few seconds and then back to normal by itself. {restore: true}: the Buttons tab's
+// "Restore normal bass", which ends whatever reduction is on.
 function fppremotebuttonsBassTest() {
     $body = fppremotebuttonsBody();
+    $restore = !empty($body['restore']);
     $strength = isset($body['strength']) ? (string)$body['strength'] : '';
-    if (!in_array($strength, array('light', 'medium', 'strong'), true)) {
+    if (!$restore && !in_array($strength, array('light', 'medium', 'strong'), true)) {
         return fppremotebuttonsReply(array('ok' => false, 'error' => 'Choose a strength.'));
     }
     $off = array('ok' => false, 'error' => 'Remote Buttons is off. Turn it on (Status tab) to test.');
@@ -686,7 +714,7 @@ function fppremotebuttonsBassTest() {
     if ($key === false || trim($key) === '') {
         return fppremotebuttonsReply($off);
     }
-    $send = json_encode(array('strength' => $strength));
+    $send = json_encode($restore ? array('restore' => true) : array('strength' => $strength));
     $ctx = stream_context_create(array('http' => array(
         'method' => 'POST', 'timeout' => 20, 'ignore_errors' => true, 'content' => $send,
         'header' => "X-Remote-Buttons-Owner: " . trim($key) . "\r\nContent-Type: application/json\r\n" .

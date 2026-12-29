@@ -387,17 +387,17 @@ class BassKeeper:
 
     # --- a press of a button with the bass option ----------------------------------------
 
-    def pressed(self, button_id, test=False):
-        """After a press that worked. Never raises: the button's own result stands. test: the owner's
-        test from the Buttons tab, after which the bass goes back to normal by itself."""
+    def pressed(self, button_id):
+        """After a press that worked (from a phone or the owner's Trigger). Never raises: the
+        button's own result stands."""
         try:
-            self._pressed(button_id, test)
+            self._pressed(button_id)
         except (NotReady, FPPError) as e:
             log.warning("bass reduction for button %s: %s", button_id, e)
         except Exception as e:      # noqa: BLE001
             log.warning("bass reduction for button %s: %s", button_id, e)
 
-    def _pressed(self, button_id, test=False):
+    def _pressed(self, button_id):
         r = self.relay
         button, action = r.buttons.get(button_id), r.actions.get(button_id)
         spec = (button or {}).get("bass")
@@ -406,12 +406,9 @@ class BassKeeper:
         when = spec.get("when", "now")
         strength = spec.get("strength", DEFAULT_STRENGTH)
         hold = {"strength": strength, "until": spec.get("until", "restore"), "minutes": spec.get("minutes")}
-        if test:
-            hold.update(until="time", minutes=None, seconds=TEST_SECONDS)
-        source = "test" if test else "option"
+        source = "option"
         if when == "now":
-            self.reduce(strength, hold["until"], hold["minutes"], button=button_id, source=source,
-                        seconds=hold.get("seconds"))
+            self.reduce(strength, hold["until"], hold["minutes"], button=button_id, source=source)
             return
         watch = r.effects._watch(action)
         job = {"phase": when, "watch": watch, "since": time.time(), "seen": False, "button": button_id,

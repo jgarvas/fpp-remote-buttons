@@ -230,11 +230,13 @@ plays, or once it has played. Each button chooses:
 - **how strong**: Light (−18 dB below 100 Hz) takes out the deepest rumble and keeps the music
   full, and is the default; Medium (−24 dB below 150 Hz); Strong (−30 dB below 200 Hz, and −12 dB
   at 250 Hz) takes out almost all the bass. **Test** in the button editor plays it through the show
-  for 10 seconds;
+  for 10 seconds, before you save;
 - **how long**: until someone restores it, until the song playing now ends, or for some minutes.
 
 While the bass is down, the button that did it becomes **Restore normal bass** on the phone, with
-the time left. Another bass button can still be pressed, and replaces it. Normal bass also comes
+the time left. **Trigger** on the Buttons tab is a real press, just like one from a phone, for the
+full time: while the bass is down, that button's Trigger becomes Restore normal bass too, and a bar
+above the list shows the time left and a Restore button. Another bass button can still be pressed, and replaces it. Normal bass also comes
 back when Remote Buttons is turned off, with the emergency off button or the safety switch, and
 whenever FPP's audio restarts.
 
@@ -259,8 +261,8 @@ buttons that use it need it.
 7. Click **Save & Apply**. The audio stops for a moment while FPP restarts it, so do this while the
    show is off. Then play a song and check it sounds as before.
 
-The plugin checks each step and shows what's missing in the button editor and the setup guide
-(Buttons tab). It changes FPP's EQ only while a reduction is on, through FPP's own API, and never
+The plugin checks each step and shows what's missing in the button editor and the setup guide,
+which opens from the bass reduction row of the checklist on the Status tab. It changes FPP's EQ only while a reduction is on, through FPP's own API, and never
 saves it: your saved EQ is what "normal" goes back to.
 
 **To undo the setup**, set Media Backend back to **Simple** and reboot. Simple mode ignores the
